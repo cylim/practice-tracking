@@ -241,7 +241,10 @@ async function startServer() {
 		} catch {
 			// Not listening yet.
 		}
-		if (Date.now() > end) throw new Error(`vite preview did not start in 30 s:\n${output}`)
+		if (Date.now() > end) {
+			stopServer(server)
+			throw new Error(`vite preview did not start in 30 s:\n${output}`)
+		}
 		await new Promise((r) => setTimeout(r, 200))
 	}
 }
@@ -278,11 +281,15 @@ async function main() {
 	await rm(OUT, { recursive: true, force: true })
 	await mkdir(FILES, { recursive: true })
 	const server = await startServer()
-	const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true })
+	// The server runs detached, so it outlives this process unless stopped. Stop it however the run ends.
 	try {
-		await runScenarios(browser)
+		const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true })
+		try {
+			await runScenarios(browser)
+		} finally {
+			await browser.close()
+		}
 	} finally {
-		await browser.close()
 		stopServer(server)
 	}
 
