@@ -304,8 +304,13 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 	const edit = (fn: (c: Catalog) => Catalog) => setDraft((d) => ({ base: d?.base ?? app.config.catalog, edited: fn(d?.edited ?? app.config.catalog) }))
 
 	const save = async () => {
+		const submitted = draft
 		await app.saveConfig({ ...app.config, catalog })
-		setDraft(null)
+		setDraft((d) => {
+			if (d === submitted) return null
+			// An edit made while the save was pending is a newer draft. Keep it, now based on the saved Catalog.
+			return d && d.base === submitted?.base ? { base: catalog, edited: d.edited } : d
+		})
 		toast({ message: 'Catalog saved' })
 	}
 

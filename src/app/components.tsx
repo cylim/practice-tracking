@@ -56,9 +56,10 @@ export function Stepper({
 					id={id}
 					className="stepper-input"
 					type="number"
-					inputMode="numeric"
+					inputMode="decimal"
 					min={min}
-					step={1}
+					// A Log CSV can carry decimals such as 15.5 minutes. step="any" keeps native validation from blocking the save.
+					step="any"
 					value={value ?? ''}
 					data-testid={testId}
 					onChange={(e) => {

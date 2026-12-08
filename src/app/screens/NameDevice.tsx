@@ -1,11 +1,13 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useApp } from '../state'
+import { useToast } from '../toast'
 
 /** A form that names this device. First launch shows it alone; Settings shows it again to rename. */
 export function DeviceNameForm({ submitLabel, onSaved }: { submitLabel: string; onSaved?: () => void }) {
 	const { device, setDeviceName } = useApp()
 	const [name, setName] = useState(device?.deviceName ?? '')
 	const [saving, setSaving] = useState(false)
+	const toast = useToast()
 	const id = useId()
 	const trimmed = name.trim()
 	const unchanged = trimmed === (device?.deviceName ?? '')
@@ -17,6 +19,9 @@ export function DeviceNameForm({ submitLabel, onSaved }: { submitLabel: string; 
 		try {
 			await setDeviceName(trimmed)
 			onSaved?.()
+		} catch (error: unknown) {
+			// The typed name stays in the field, so Save tries again.
+			toast({ message: 'Could not save the device name', detail: error instanceof Error ? error.message : String(error) })
 		} finally {
 			setSaving(false)
 		}

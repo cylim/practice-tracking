@@ -881,6 +881,175 @@ async function runScenarios(browser) {
 		assert(backOn[todayIndex(backOn)].split(' ').includes('hm-0'), `today, with no Shambhavi yet, is uncolored, got ${JSON.stringify(backOn[todayIndex(backOn)])}`)
 	})
 
+	await scenario('t', 'A location hash with a broken percent escape opens Today, before and after a reload', async () => {
+		const phone = devices.phone
+		await phone.page.goto(`${BASE}#/log/%E0%A4`)
+		await byTestId(phone, 'screen-today').waitFor()
+		await phone.page.reload()
+		await byTestId(phone, 'screen-today').waitFor()
+		await shot(phone, 'today-after-broken-hash')
+		await phone.page.goto(`${BASE}#/today`)
+	})
+
+	await scenario('u', 'A Shoonya of 15.5 minutes from a spreadsheet saves after a note-only edit', async () => {
+		const phone = devices.phone
+		const text = (await exportLog(phone)).buffer.subarray(3).toString('utf8')
+		const lines = text.split('\r\n')
+		const header = lines[0].split(',')
+		const added = header.map(() => '')
+		added[header.indexOf('practiceId')] = 'shoonya'
+		added[header.indexOf('performedAt')] = '2026-12-09T04:30:00+08:00'
+		added[header.indexOf('m:shoonya/minutes')] = '15.5'
+		lines.splice(lines.length - 1, 0, added.join(','))
+		const edited = { name: 'practice-log-decimal.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
+		await previewLogImport(phone, edited)
+		assertEqual(await count(phone, 'Spreadsheet edits to save'), 1, 'phone: spreadsheet edits in the preview')
+		await confirmLogImport(phone)
+
+		const rows = (await rowsFor(phone, 'Shoonya')).filter((r) => r.text.includes('15.5'))
+		assertEqual(rows.length, 1, 'phone: History rows with 15.5 Shoonya minutes')
+		await byTestId(phone, rows[0].id).click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		assertEqual(await byTestId(phone, 'measure-shoonya/minutes').inputValue(), '15.5', 'Shoonya minutes in the form')
+		await byTestId(phone, 'note').fill('Sat by the window')
+		await shot(phone, 'form-shoonya-decimal')
+		await saveForm(phone)
+		await byTestId(phone, rows[0].id).click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		assertEqual(await byTestId(phone, 'note').inputValue(), 'Sat by the window', 'note after the save')
+		assertEqual(await byTestId(phone, 'measure-shoonya/minutes').inputValue(), '15.5', 'Shoonya minutes after the save')
+		await byTestId(phone, 'form-back').click()
+	})
+
+	await scenario('v', 'A device rename that IndexedDB fails to save shows an error and keeps the typed name', async () => {
+		const laptop = devices.laptop
+		await openTab(laptop, 'settings')
+		await laptop.page.evaluate(() => {
+			const put = IDBObjectStore.prototype.put
+			IDBObjectStore.prototype.put = function (...args) {
+				if (this.name === 'settings' && args[1] === 'device') throw new DOMException('The disk is full', 'QuotaExceededError')
+				return put.apply(this, args)
+			}
+			window.restorePut = () => (IDBObjectStore.prototype.put = put)
+		})
+		await byTestId(laptop, 'device-name-input').fill('study laptop')
+		await byTestId(laptop, 'device-name-save').click()
+		const toast = await waitForText(byTestId(laptop, 'toast'), (t) => t.includes('Could not save the device name'), 'laptop: toast after the failed rename')
+		assert(toast.includes('The disk is full'), `the toast gives the reason, got ${JSON.stringify(toast)}`)
+		assertEqual(await byTestId(laptop, 'device-name-input').inputValue(), 'study laptop', 'laptop: the typed name after the failed rename')
+		assert(await byTestId(laptop, 'device-name-save').isEnabled(), 'laptop: Rename is enabled again after the failure')
+		await shot(laptop, 'settings-rename-failed')
+
+		await laptop.page.evaluate(() => window.restorePut())
+		await byTestId(laptop, 'device-name-input').fill('laptop')
+		assert(await byTestId(laptop, 'device-name-save').isDisabled(), 'laptop: the old name is unchanged, so Rename is disabled')
+	})
+
+	await scenario('w', 'A Catalog edit typed while Save Catalog is pending stays unsaved', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'settings')
+		const addPractice = async (name) => {
+			await byTestId(phone, 'catalog-practice-add').click()
+			await byTestId(phone, 'new-practice-name').fill(name)
+			await byTestId(phone, 'new-practice-add').click()
+		}
+		await addPractice('Nadi Shuddhi')
+		// Hold back every IndexedDB commit, so the Catalog write stays pending until the test releases it.
+		await phone.page.evaluate(() => {
+			const add = EventTarget.prototype.addEventListener
+			const held = []
+			IDBTransaction.prototype.addEventListener = function (type, listener, options) {
+				const late = type === 'complete' ? (e) => held.push(() => listener.call(this, e)) : listener
+				return add.call(this, type, late, options)
+			}
+			window.releaseCommits = () => {
+				delete IDBTransaction.prototype.addEventListener
+				for (const run of held.splice(0)) run()
+			}
+		})
+		await byTestId(phone, 'catalog-save').click()
+		await addPractice('Bhramari')
+		await phone.page.evaluate(() => window.releaseCommits())
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Catalog saved'), 'phone: Catalog saved toast')
+		await byTestId(phone, 'edit-practice-bhramari').waitFor()
+		assert(await byTestId(phone, 'catalog-save').isVisible(), 'phone: the edit typed during the save is still unsaved')
+		assertEqual(await byTestId(phone, 'catalog-stale').count(), 0, 'phone: the stale warning after the save of this same draft')
+		await shot(phone, 'settings-catalog-edit-during-save', byTestId(phone, 'catalog-save'))
+		await byTestId(phone, 'catalog-save').click()
+		await byTestId(phone, 'catalog-save').waitFor({ state: 'detached' })
+		await openPracticeForm(phone, 'bhramari')
+		await byTestId(phone, 'form-back').click()
+	})
+
+	await scenario('x', 'Heatmap days are selectable by keyboard', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'stats')
+		const days = phone.page.locator('.heatmap-svg rect')
+		const readout = phone.page.locator('.heatmap-readout')
+		const tabStops = await days.evaluateAll((els) => els.map((el) => el.getAttribute('tabindex')))
+		assertEqual(tabStops.filter((t) => t === '0').length, 1, 'heatmap days in the Tab order')
+		assert(
+			tabStops.every((t) => t === '0' || t === '-1'),
+			`every other day is focusable by arrow keys only, got ${JSON.stringify([...new Set(tabStops)])}`,
+		)
+		const todayLabel = await phone.page.locator('.heatmap-svg rect.hm-today').getAttribute('aria-label')
+		assert(todayLabel?.includes('Entr'), `today has a label with its share or Entries, got ${JSON.stringify(todayLabel)}`)
+
+		// Tab from the control just before the heatmap reaches the selected day, which is today.
+		await phone.page.locator('.heatmap-svg rect[tabindex="0"]').evaluate((el) => {
+			const all = [...document.querySelectorAll('a[href], button:not([disabled]), input, select, textarea, [tabindex="0"]')]
+			all[all.indexOf(el) - 1].focus()
+		})
+		await phone.page.keyboard.press('Tab')
+		const focused = () => phone.page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null)
+		assertEqual(await focused(), todayLabel, 'the focused element after Tab')
+
+		await phone.page.keyboard.press('ArrowLeft')
+		const weekBefore = await focused()
+		assert(weekBefore && weekBefore !== todayLabel, `ArrowLeft focuses another day, got ${JSON.stringify(weekBefore)}`)
+		await waitForText(readout, (t) => t === weekBefore, 'readout after ArrowLeft')
+		await phone.page.keyboard.press('ArrowUp')
+		const dayBefore = await focused()
+		await waitForText(readout, (t) => t === dayBefore, 'readout after ArrowUp')
+		await phone.page.keyboard.press('ArrowDown')
+		await waitForText(readout, (t) => t === weekBefore, 'readout after ArrowDown')
+		await shot(phone, 'stats-heatmap-keyboard', readout)
+
+		// A pointer can select another day while focus stays; Enter and Space select the focused day again.
+		const box = await days.first().boundingBox()
+		await phone.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+		await waitForText(readout, (t) => t !== weekBefore, 'readout after hovering the first day')
+		await phone.page.keyboard.press('Enter')
+		await waitForText(readout, (t) => t === weekBefore, 'readout after Enter')
+		await phone.page.mouse.move(0, 0)
+		await phone.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+		await waitForText(readout, (t) => t !== weekBefore, 'readout after hovering the first day again')
+		await phone.page.keyboard.press(' ')
+		await waitForText(readout, (t) => t === weekBefore, 'readout after Space')
+		await phone.page.keyboard.press('ArrowRight')
+		await waitForText(readout, (t) => t === todayLabel, 'readout after ArrowRight back to today')
+		await phone.page.mouse.move(0, 0)
+	})
+
+	await scenario('y', 'At 1280 px wide the navigation rail stays in view while the screen scrolls', async () => {
+		const phone = devices.phone
+		await phone.page.setViewportSize({ width: 1280, height: 800 })
+		try {
+			await openTab(phone, 'settings')
+			const scrolled = await phone.page.evaluate(() => {
+				window.scrollTo(0, document.documentElement.scrollHeight)
+				return window.scrollY
+			})
+			assert(scrolled > 200, `Settings scrolls at 1280x800, scrollY ${scrolled}`)
+			const top = await phone.page.locator('.tabbar').evaluate((el) => el.getBoundingClientRect().top)
+			assertEqual(top, 0, 'navigation rail top in px after scrolling to the bottom')
+			await shot(phone, 'settings-1280-scrolled')
+			await phone.page.evaluate(() => window.scrollTo(0, 0))
+		} finally {
+			await phone.page.setViewportSize({ width: 390, height: 844 })
+		}
+	})
+
 	await scenario('k', 'Every screen renders at 390 px wide in light and dark with no sideways scroll', async () => {
 		for (const scheme of ['light', 'dark']) {
 			for (const device of Object.values(devices)) {

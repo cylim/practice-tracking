@@ -281,16 +281,16 @@ textarea {
 	.shell {
 		display: grid;
 		grid-template-columns: 200px 1fr;
-		padding-bottom: 48px;
+		/* The bottom space sits in .content, so the sticky rail has the full shell height to stick in. */
+		padding-bottom: 0;
 	}
 	.shell-form {
 		display: block;
 	}
 	.tabbar {
 		position: sticky;
-		top: 0;
+		inset: 0 auto auto;
 		align-self: start;
-		inset: auto;
 		flex-direction: column;
 		height: 100dvh;
 		padding: 28px 12px;
@@ -330,6 +330,7 @@ textarea {
 	}
 	.content {
 		padding-top: 12px;
+		padding-bottom: 48px;
 	}
 }
 
@@ -1231,6 +1232,11 @@ textarea {
 .hm-selected {
 	stroke: var(--ink);
 	stroke-width: 1.5;
+}
+.hm:focus-visible {
+	outline: none;
+	stroke: var(--focus);
+	stroke-width: 2.5;
 }
 .heatmap-readout {
 	min-height: 1.5em;

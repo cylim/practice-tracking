@@ -99,6 +99,9 @@ function level(cell: HeatmapCell, maxEntries: number): number {
 	return Math.min(3, Math.ceil(share * 3))
 }
 
+/** How far each arrow key moves the selected day. Columns are weeks and rows are weekdays. */
+const ARROW_DAYS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }
+
 function describeCell(cell: HeatmapCell): string {
 	const entries = plural(cell.entryCount, 'Entry', 'Entries')
 	if (cell.routineShare === null) return `${formatDay(cell.day)}: ${entries}, no Routines`
@@ -147,7 +150,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 			<svg
 				className="heatmap-svg"
 				viewBox={`0 0 ${width} ${height}`}
-				role="img"
+				role="radiogroup"
 				aria-label={`Last ${WEEKS} weeks: ${plural(activeDays, 'day')} with Entries${hasRoutines ? `, ${plural(fullDays, 'day')} with every Routine met` : ''}.`}
 				onPointerLeave={() => setSelected(now)}
 			>
@@ -163,8 +166,28 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 							height={CELL}
 							rx={2.5}
 							className={`hm hm-${level(cell, maxEntries)}${cell.day === now ? ' hm-today' : ''}${cell.day === selected ? ' hm-selected' : ''}`}
+							role="radio"
+							aria-checked={cell === selectedCell}
+							aria-label={describeCell(cell)}
+							// The selected day is the one Tab stop. Arrow keys move among the others.
+							tabIndex={cell === selectedCell ? 0 : -1}
 							onPointerEnter={() => setSelected(cell.day)}
 							onPointerDown={() => setSelected(cell.day)}
+							onKeyDown={(e) => {
+								if (e.key === 'Enter' || e.key === ' ') {
+									e.preventDefault()
+									setSelected(cell.day)
+									return
+								}
+								const move = ARROW_DAYS[e.key]
+								if (move === undefined) return
+								e.preventDefault()
+								const next = cells[i + move]
+								if (!next) return
+								setSelected(next.day)
+								const target = e.currentTarget.parentElement?.children.item(i + move)
+								if (target instanceof SVGElement) target.focus()
+							}}
 						>
 							<title>{describeCell(cell)}</title>
 						</rect>
