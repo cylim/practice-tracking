@@ -68,15 +68,15 @@ const routineJson = (r: Routine) => ({
 	practiceId: r.practiceId,
 	timesPerDay: r.timesPerDay,
 	since: r.since,
+	...(r.until !== undefined ? { until: r.until } : {}),
 	...(r.mandala ? { mandala: { startDate: r.mandala.startDate, days: r.mandala.days } } : {}),
-	active: r.active,
 })
 
 export type ConfigParseResult = { readonly ok: true; readonly config: Config } | { readonly ok: false; readonly errors: readonly string[] }
 
 /**
  * Parses and validates Config JSON from a file. Rejects unknown `v`, duplicate ids,
- * and Routines that name unknown Practices.
+ * Routines that name unknown Practices, and a Routine `until` before its `since`.
  * `measureKeys` is append only, so the result keeps every key the current Config has, in its
  * position, even when the file lacks it. Then come new keys from the file, then keys of
  * Practices the file's list lacks.
@@ -289,7 +289,10 @@ function parseRoutine(x: unknown, i: number, practiceIds: ReadonlySet<string>, e
 	if (typeof x.practiceId !== 'string' || !practiceIds.has(x.practiceId)) errors.push(`${where}: Practice ${show(x.practiceId)} is not in the Catalog`)
 	if (!isPositiveInteger(x.timesPerDay)) errors.push(`${where}: timesPerDay must be a whole number of at least 1, got ${show(x.timesPerDay)}`)
 	if (!isLocalDate(x.since)) errors.push(`${where}: since must be a date such as "2026-12-08", got ${show(x.since)}`)
-	if (typeof x.active !== 'boolean') errors.push(`${where}: active must be true or false, got ${show(x.active)}`)
+	if (x.until !== undefined) {
+		if (!isLocalDate(x.until)) errors.push(`${where}: until must be a date such as "2026-12-08", got ${show(x.until)}`)
+		else if (isLocalDate(x.since) && x.until < x.since) errors.push(`${where}: until ${x.until} is before since ${x.since}`)
+	}
 	let mandala: Mandala | undefined
 	if (x.mandala !== undefined) {
 		if (!isObj(x.mandala)) errors.push(`${where}: mandala must be an object, got ${show(x.mandala)}`)
@@ -306,8 +309,8 @@ function parseRoutine(x: unknown, i: number, practiceIds: ReadonlySet<string>, e
 		practiceId: x.practiceId as PracticeId,
 		timesPerDay: x.timesPerDay as number,
 		since: x.since as LocalDate,
+		...(x.until !== undefined ? { until: x.until as LocalDate } : {}),
 		...(mandala ? { mandala } : {}),
-		active: x.active as boolean,
 	}
 }
 
@@ -370,6 +373,8 @@ export function diffConfig(before: Config, after: Config): string[] {
 		}
 		const changes = routineChanges(old, r, practiceName)
 		if (changes.length > 0) lines.push(`Change Routine ${practiceName(r.practiceId)}: ${changes.join(', ')}`)
+		if (r.until !== undefined && r.until !== old.until) lines.push(`Ended Routine ${practiceName(r.practiceId)} on ${r.until}`)
+		if (r.until === undefined && old.until !== undefined) lines.push(`Turned Routine ${practiceName(r.practiceId)} back on`)
 	}
 	const newRoutines = byId(after.routines)
 	for (const r of before.routines) if (!newRoutines.has(r.id)) lines.push(`Remove Routine ${describeRoutine(r, practiceName(r.practiceId))}`)
@@ -394,7 +399,7 @@ const timesPerDay = (n: number) => (n === 1 ? 'once a day' : `${n} times a day`)
 const mandalaText = (m: Mandala | undefined) => (m ? `${m.days}-day Mandala from ${m.startDate}` : 'no Mandala')
 
 function describeRoutine(r: Routine, name: string): string {
-	return `${name} ${timesPerDay(r.timesPerDay)} since ${r.since}${r.mandala ? `, ${mandalaText(r.mandala)}` : ''}${r.active ? '' : ', paused'}`
+	return `${name} ${timesPerDay(r.timesPerDay)} since ${r.since}${r.mandala ? `, ${mandalaText(r.mandala)}` : ''}${r.until !== undefined ? `, ended ${r.until}` : ''}`
 }
 
 function routineChanges(old: Routine, now: Routine, practiceName: (id: string) => string): string[] {
@@ -403,6 +408,5 @@ function routineChanges(old: Routine, now: Routine, practiceName: (id: string) =
 	if (old.timesPerDay !== now.timesPerDay) changes.push(`${timesPerDay(old.timesPerDay)} → ${timesPerDay(now.timesPerDay)}`)
 	if (old.since !== now.since) changes.push(`since ${old.since} → ${now.since}`)
 	if (mandalaText(old.mandala) !== mandalaText(now.mandala)) changes.push(`${mandalaText(old.mandala)} → ${mandalaText(now.mandala)}`)
-	if (old.active !== now.active) changes.push(now.active ? 'resumed' : 'paused')
 	return changes
 }

@@ -1,8 +1,8 @@
 // Log CSV codec. Format spec: docs/adr/0001-append-only-csv-of-revisions.md.
 import { entryMinutes, findPractice } from '../domain/catalog'
 import { instant, isoWeek, localDate, normalizeNote, toLocalDateTime, winningRevisions } from '../domain/entries'
-import { base32, isEntryId, isRevisionId } from '../domain/ids'
-import type { Catalog, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId, UtcDateTime } from '../domain/types'
+import { base32, isDeviceId, isEntryId, isRevisionId } from '../domain/ids'
+import type { Catalog, DeviceId, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId, UtcDateTime } from '../domain/types'
 
 /**
  * One parsed CSV row.
@@ -28,7 +28,7 @@ export interface ParsedLog {
 }
 
 const READING_COLUMNS = ['live', 'day', 'week', 'month', 'practice', 'totalMinutes'] as const
-const TRAILING_COLUMNS = ['note', 'deleted', 'device', 'entryId', 'revisionId', 'parentRevisionId', 'recordedAt', 'pairedWith', 'v', 'sum'] as const
+const TRAILING_COLUMNS = ['note', 'deleted', 'device', 'deviceId', 'entryId', 'revisionId', 'parentRevisionId', 'recordedAt', 'pairedWith', 'v', 'sum'] as const
 const MEASURE_PREFIX = 'm:'
 const BOM = '﻿'
 const UNIT_SEPARATOR = '\u001f'
@@ -79,6 +79,7 @@ export async function encodeLogCsv(revisions: readonly Revision[], catalog: Cata
 			guardNote(normalizeNote(r.note)),
 			r.deleted ? '1' : '0',
 			r.device,
+			r.deviceId,
 			r.entryId,
 			r.revisionId,
 			r.parentRevisionId ?? '',
@@ -133,6 +134,7 @@ function canonicalForm(r: Revision): string {
 		r.parentRevisionId ?? '',
 		parseRecordedAt(r.recordedAt) ?? r.recordedAt,
 		r.device,
+		r.deviceId,
 		r.deleted ? '1' : '0',
 		r.practiceId,
 		parsePerformedAt(r.performedAt) ?? r.performedAt,
@@ -316,6 +318,7 @@ async function parseRow(
 		parentRevisionId: optional(cell('parentRevisionId'), (s) => parseRevisionId(s, 'parentRevisionId')),
 		recordedAt,
 		device: cell('device'),
+		deviceId: parseDeviceId(cell('deviceId').trim()),
 		deleted,
 		practiceId: practiceIdText as PracticeId,
 		performedAt,
@@ -351,6 +354,12 @@ function parseFlag(raw: string, column: string): boolean {
 
 function parseEntryId(text: string, column: string): EntryId {
 	if (!isEntryId(text)) throw new RowProblem(`${column} "${text}" is not an Entry id.`)
+	return text
+}
+
+function parseDeviceId(text: string): DeviceId {
+	if (text === '') throw new RowProblem('deviceId is blank.')
+	if (!isDeviceId(text)) throw new RowProblem(`deviceId "${text}" is not a device id.`)
 	return text
 }
 

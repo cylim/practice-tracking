@@ -1,4 +1,4 @@
-import type { EntryId, MeasureId, MeasureKey, PracticeId, RevisionId, StepId } from './types'
+import type { DeviceId, EntryId, MeasureId, MeasureKey, PracticeId, RevisionId, StepId } from './types'
 
 const CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz'
 
@@ -29,6 +29,8 @@ export function base32(bytes: Uint8Array): string {
 
 export const newEntryId = (): EntryId => `e${randomBase32(12)}` as EntryId
 export const newRevisionId = (): RevisionId => `r${randomBase32(16)}` as RevisionId
+export const newDeviceId = (): DeviceId => `d${randomBase32(10)}` as DeviceId
+export const newRoutineId = (): string => `rt${randomBase32(10)}`
 
 /**
  * An EntryId derived from `text` with 64-bit FNV-1a. Two devices that import the same
@@ -47,6 +49,7 @@ export function entryIdFromText(text: string): EntryId {
 
 export const isEntryId = (s: string): s is EntryId => /^e[0-9a-hjkmnp-tv-z]{12}$/.test(s)
 export const isRevisionId = (s: string): s is RevisionId => /^r[0-9a-hjkmnp-tv-z]{16}$/.test(s)
+export const isDeviceId = (s: string): s is DeviceId => /^d[0-9a-hjkmnp-tv-z]{10}$/.test(s)
 
 export function measureKey(practiceId: PracticeId, measureId: MeasureId, stepId?: StepId): MeasureKey {
 	return (stepId ? `${practiceId}/${stepId}/${measureId}` : `${practiceId}/${measureId}`) as MeasureKey

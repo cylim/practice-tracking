@@ -2,6 +2,7 @@
 // derives Entries, Conflicts, and likely duplicates, and performs every write.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { currentEntries, today, winningRevisions } from '../domain/entries'
+import { newDeviceId } from '../domain/ids'
 import type { Config, DeviceSettings, Entry, EntryDraft, EntryId, Revision, RevisionId, UtcDateTime } from '../domain/types'
 import { decodeFileBytes, encodeLogCsv, parseLogCsv, type ParsedLog, type RowError } from '../log/csv'
 import { findConflicts, findDuplicates, planImport, type Conflict, type DuplicatePair, type ImportPlan } from '../log/merge'
@@ -126,7 +127,11 @@ export function AppProvider({ children, loading, failed }: { children: ReactNode
 function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppState {
 	const { store, revisions, config, device } = data
 	const deviceName = device?.deviceName ?? ''
-	const ctx = (): WriteContext => ({ now: new Date(), device: deviceName })
+	// The App shows only the naming form until the device has a name, so no write runs before then.
+	const ctx = (): WriteContext => {
+		if (!device) throw new Error('Name this device before logging.')
+		return { now: new Date(), device: device.deviceName, deviceId: device.deviceId }
+	}
 	const history = (entryId: EntryId) => revisions.filter((r) => r.entryId === entryId)
 	const winners = winningRevisions(revisions)
 	const conflicts = findConflicts(revisions)
@@ -172,12 +177,14 @@ function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppS
 		},
 		answerDuplicate: async (pair, answer) => writeOne(revise.answerDuplicate(await fresh(pair.a.entryId), await fresh(pair.b.entryId), answer, ctx())),
 		saveConfig,
-		setDeviceName: (name) => setDevice({ deviceName: name.trim(), lastExportedAt: device?.lastExportedAt ?? null }),
+		// The first name makes the deviceId. A rename keeps it, so Revisions from before and after stay one device's.
+		setDeviceName: (name) =>
+			setDevice({ deviceName: name.trim(), deviceId: device?.deviceId ?? newDeviceId(), lastExportedAt: device?.lastExportedAt ?? null }),
 		exportLog: async () => {
 			const now = new Date()
 			const csv = await encodeLogCsv(revisions, config.catalog)
 			downloadText(logFileName(deviceName, today(now)), csv, 'text/csv;charset=utf-8')
-			await setDevice({ deviceName, lastExportedAt: now.toISOString() as UtcDateTime })
+			if (device) await setDevice({ ...device, lastExportedAt: now.toISOString() as UtcDateTime })
 		},
 		exportConfig: () => downloadText(configFileName(today()), encodeConfigJson(config), 'application/json'),
 		planLogImport: async (file) => {

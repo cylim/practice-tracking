@@ -53,6 +53,7 @@ function sameRevision(a: Revision, b: Revision): boolean {
 		a.parentRevisionId === b.parentRevisionId &&
 		a.recordedAt === b.recordedAt &&
 		a.device === b.device &&
+		a.deviceId === b.deviceId &&
 		a.deleted === b.deleted &&
 		a.pairedWith === b.pairedWith &&
 		sameContent({ ...a, deleted: false }, { ...b, deleted: false })
@@ -275,6 +276,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 				parentRevisionId: superseded ? winner.revisionId : found.revisionId,
 				recordedAt: nextRecordedAt(history, ctx),
 				device: ctx.device,
+				deviceId: ctx.deviceId,
 				deleted: content.deleted,
 				practiceId: content.practiceId,
 				performedAt: content.performedAt,
@@ -394,6 +396,7 @@ const DUPLICATE_WINDOW_MS = 30 * 60 * 1000
 /**
  * Live Entries of the same Practice whose performedAt are within 30 minutes and whose
  * first Revisions came from different devices, minus pairs already answered through pairedWith.
+ * Devices differ by deviceId, so a renamed device never pairs with itself.
  */
 export function findDuplicates(revisions: readonly Revision[]): DuplicatePair[] {
 	const firstDevice = new Map<EntryId, Revision>()
@@ -415,7 +418,7 @@ export function findDuplicates(revisions: readonly Revision[]): DuplicatePair[] 
 			if (!b) continue
 			if (instant(b.performedAt) - instant(a.performedAt) > DUPLICATE_WINDOW_MS) break
 			if (a.practiceId !== b.practiceId) continue
-			if (firstDevice.get(a.entryId)?.device === firstDevice.get(b.entryId)?.device) continue
+			if (firstDevice.get(a.entryId)?.deviceId === firstDevice.get(b.entryId)?.deviceId) continue
 			if (answered.has(pairKey(a.entryId, b.entryId))) continue
 			const aFirst = instant(a.performedAt) < instant(b.performedAt) || (instant(a.performedAt) === instant(b.performedAt) && a.entryId < b.entryId)
 			out.push(aFirst ? { a, b } : { a: b, b: a })

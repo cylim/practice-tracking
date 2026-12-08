@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { SEED_CATALOG } from '../domain/catalog'
-import type { EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId, UtcDateTime } from '../domain/types'
+import { base32 } from '../domain/ids'
+import type { DeviceId, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId, UtcDateTime } from '../domain/types'
 import { decodeFileBytes, encodeLogCsv, parseLogCsv, revisionChecksum } from './csv'
 import type { ParsedRow } from './csv'
 
 const k = (key: string) => key as MeasureKey
+const PHONE = 'd0000000001' as DeviceId
+const LAPTOP = 'd0000000002' as DeviceId
 
 const rev = (over: Partial<Revision> & Pick<Revision, 'revisionId' | 'entryId' | 'practiceId'>): Revision => ({
 	v: 1,
 	parentRevisionId: null,
 	recordedAt: '2026-12-07T22:10:04.120Z' as UtcDateTime,
 	device: 'phone',
+	deviceId: PHONE,
 	deleted: false,
 	performedAt: '2026-12-08T06:10:00+08:00' as LocalDateTime,
 	values: {},
@@ -47,6 +51,7 @@ const suryaShakti = rev({
 	recordedAt: '2026-12-07T22:30:00.000Z' as UtcDateTime,
 	values: { [k('surya-shakti/slow/cycles')]: 3, [k('surya-shakti/fast/cycles')]: 9 },
 	device: 'laptop',
+	deviceId: LAPTOP,
 })
 const yogasanas = rev({
 	revisionId: R(3),
@@ -116,6 +121,7 @@ const HEADER = [
 	'note',
 	'deleted',
 	'device',
+	'deviceId',
 	'entryId',
 	'revisionId',
 	'parentRevisionId',
@@ -197,6 +203,21 @@ describe('parseLogCsv round trip', () => {
 		expect(parsed.rows.map((r) => r.kind)).toEqual(LOG.map(() => 'intact'))
 		expect(intactRevisions(parsed.rows)).toEqual(LOG)
 		expect(parsed.rows.map((r) => r.line)).toEqual([2, 3, 4, 5, 6, 7])
+	})
+
+	it('keeps the deviceId of each Revision in its own column after device', async () => {
+		const renamed = rev({ ...shoonya, device: 'pixel' })
+		const csv = await encodeLogCsv([sck, suryaShakti, renamed], SEED_CATALOG)
+		const t = table(csv)
+		expect(t.header.indexOf('deviceId')).toBe(t.header.indexOf('device') + 1)
+		expect(t.rows.map((r) => [r[t.header.indexOf('device')], r[t.header.indexOf('deviceId')]])).toEqual([
+			['phone', PHONE],
+			['laptop', LAPTOP],
+			['pixel', PHONE],
+		])
+		const parsed = await parseLogCsv(csv, SEED_CATALOG)
+		expect(parsed.rows.map((r) => r.kind)).toEqual(['intact', 'intact', 'intact'])
+		expect(parsed.rows.map((r) => r.kind === 'intact' && r.revision.deviceId)).toEqual([PHONE, LAPTOP, PHONE])
 	})
 
 	it('keeps a note with a comma, double quotes, a line break, and Tamil text', async () => {
@@ -353,6 +374,27 @@ describe('parseLogCsv spreadsheet edits', () => {
 		expect(parsed.rows).toEqual([{ kind: 'intact', line: 5, revision: shoonya }])
 	})
 
+	it('reports a row with a missing or malformed deviceId as a RowError', async () => {
+		const t = table(await encodeLogCsv([sck, suryaShakti, shoonya], SEED_CATALOG))
+		setCell(t, 0, 'deviceId', '')
+		setCell(t, 1, 'deviceId', 'laptop')
+		const parsed = await parseLogCsv(toCsv(t.header, t.rows), SEED_CATALOG)
+		expect(parsed.errors).toEqual([
+			{ line: 2, message: 'deviceId is blank.' },
+			{ line: 3, message: 'deviceId "laptop" is not a device id.' },
+		])
+		expect(parsed.rows).toEqual([{ kind: 'intact', line: 4, revision: shoonya }])
+	})
+
+	it('reports a row with no deviceId column as a RowError', async () => {
+		const t = table(await encodeLogCsv([sck], SEED_CATALOG))
+		const i = t.header.indexOf('deviceId')
+		const without = { header: t.header.filter((_, j) => j !== i), rows: t.rows.map((r) => r.filter((_, j) => j !== i)) }
+		const parsed = await parseLogCsv(toCsv(without.header, without.rows), SEED_CATALOG)
+		expect(parsed.errors).toEqual([{ line: 2, message: 'deviceId is blank.' }])
+		expect(parsed.rows).toEqual([])
+	})
+
 	it('reports an unclosed quote as an error on its line', async () => {
 		const t = table(await encodeLogCsv([shoonya], SEED_CATALOG))
 		setCell(t, 0, 'note', '"never closed')
@@ -378,6 +420,18 @@ describe('revisionChecksum', () => {
 		expect(await revisionChecksum(reformatted)).toBe(sum)
 		expect(await revisionChecksum({ ...sck, note: 'x' })).not.toBe(sum)
 		expect(await revisionChecksum({ ...sck, deleted: true })).not.toBe(sum)
+	})
+
+	it('changes when deviceId changes, with the same device name', async () => {
+		expect(await revisionChecksum({ ...sck, deviceId: LAPTOP })).not.toBe(await revisionChecksum(sck))
+	})
+
+	it('hashes deviceId right after device in the canonical form', async () => {
+		const r = { ...suryaShakti, note: 'n', pairedWith: E(9) }
+		const fields = ['1', r.revisionId, r.entryId, '', r.recordedAt, r.device, r.deviceId, '0', r.practiceId, r.performedAt, r.note, r.pairedWith]
+		const measures = ['surya-shakti/fast/cycles=9', 'surya-shakti/slow/cycles=3']
+		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode([...fields, ...measures].join('\u001f')))
+		expect(await revisionChecksum(r)).toBe('s' + base32(new Uint8Array(digest)).slice(0, 12))
 	})
 })
 

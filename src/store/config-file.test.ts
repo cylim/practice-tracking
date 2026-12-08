@@ -42,7 +42,6 @@ const shambhaviTwice = {
 	timesPerDay: 2,
 	since: '2026-12-01',
 	mandala: { startDate: '2026-12-01', days: 40 },
-	active: true,
 }
 
 describe('encodeConfigJson', () => {
@@ -51,8 +50,15 @@ describe('encodeConfigJson', () => {
 		expect(text.endsWith('}\n')).toBe(true)
 		expect(text.startsWith('{\n  "v": 1,\n  "catalog": {\n    "groups": [\n      {\n        "id": "hatha-yoga",\n        "name": "Hatha Yoga"\n      },')).toBe(true)
 		expect(text).toContain('"kind": "count",\n                "id": "repetitions",\n                "unit": "repetitions",\n                "default": 8,\n                "allowed": [\n                  4,\n                  6,\n                  8\n                ]')
-		const shuffled: Routine = { active: true, since: '2026-12-01', mandala: { days: 40, startDate: '2026-12-01' }, timesPerDay: 2, practiceId: 'shambhavi', id: 'shambhavi-twice' } as Routine
+		const shuffled: Routine = { since: '2026-12-01', mandala: { days: 40, startDate: '2026-12-01' }, timesPerDay: 2, practiceId: 'shambhavi', id: 'shambhavi-twice' } as Routine
 		expect(encodeConfigJson({ ...SEED_CONFIG, routines: [shuffled] })).toBe(text)
+		expect(text).not.toContain('until')
+		expect(text).not.toContain('active')
+	})
+
+	it('writes until right after since, only when the Routine has ended', () => {
+		const ended = { ...shambhaviTwice, until: '2026-12-08' } as Routine
+		expect(encodeConfigJson({ ...SEED_CONFIG, routines: [ended] })).toContain('"since": "2026-12-01",\n      "until": "2026-12-08",\n      "mandala"')
 	})
 
 	it('round-trips through parseConfigJson unchanged', () => {
@@ -62,7 +68,7 @@ describe('encodeConfigJson', () => {
 				...SEED_CONFIG.catalog,
 				groups: SEED_CONFIG.catalog.groups.map((g, i) => (i === 1 ? { ...g, hidden: true } : g)),
 			},
-			routines: [shambhaviTwice as Routine, { id: 'shoonya', practiceId: 'shoonya', timesPerDay: 1, since: '2026-11-20', active: false } as Routine],
+			routines: [shambhaviTwice as Routine, { id: 'shoonya', practiceId: 'shoonya', timesPerDay: 1, since: '2026-11-20', until: '2026-12-08' } as Routine],
 		}
 		const parsed = parseConfigJson(encodeConfigJson(config), SEED_CONFIG)
 		expect(parsed).toEqual({ ok: true, config })
@@ -103,6 +109,16 @@ describe('parseConfigJson rejects', () => {
 			'a since date that does not exist',
 			seedWith(['routines.+', { ...shambhaviTwice, since: '2026-02-30' }]),
 			['Routine "shambhavi-twice": since must be a date such as "2026-12-08", got "2026-02-30"'],
+		],
+		[
+			'an until that is not a date',
+			seedWith(['routines.+', { ...shambhaviTwice, until: '2026-12-32' }]),
+			['Routine "shambhavi-twice": until must be a date such as "2026-12-08", got "2026-12-32"'],
+		],
+		[
+			'an until before since',
+			seedWith(['routines.+', { ...shambhaviTwice, until: '2026-11-30' }]),
+			['Routine "shambhavi-twice": until 2026-11-30 is before since 2026-12-01'],
 		],
 		[
 			'a malformed Mandala startDate',
@@ -191,8 +207,20 @@ describe('diffConfig', () => {
 	it('describes added, changed, and removed Routines', () => {
 		const withRoutine = edited(['routines.+', shambhaviTwice])
 		expect(diffConfig(SEED_CONFIG, withRoutine)).toEqual(['Add Routine Shambhavi Mahamudra Kriya 2 times a day since 2026-12-01, 40-day Mandala from 2026-12-01'])
-		const changed = edited(['routines.+', { ...shambhaviTwice, timesPerDay: 1, active: false }])
-		expect(diffConfig(withRoutine, changed)).toEqual(['Change Routine Shambhavi Mahamudra Kriya: 2 times a day → once a day, paused'])
+		const changed = edited(['routines.+', { ...shambhaviTwice, timesPerDay: 1 }])
+		expect(diffConfig(withRoutine, changed)).toEqual(['Change Routine Shambhavi Mahamudra Kriya: 2 times a day → once a day'])
 		expect(diffConfig(withRoutine, SEED_CONFIG)).toEqual(['Remove Routine Shambhavi Mahamudra Kriya 2 times a day since 2026-12-01, 40-day Mandala from 2026-12-01'])
+	})
+
+	it('describes an ended Routine and one turned back on', () => {
+		const running = edited(['routines.+', shambhaviTwice])
+		const ended = edited(['routines.+', { ...shambhaviTwice, until: '2026-12-08' }])
+		expect(diffConfig(running, ended)).toEqual(['Ended Routine Shambhavi Mahamudra Kriya on 2026-12-08'])
+		expect(diffConfig(ended, running)).toEqual(['Turned Routine Shambhavi Mahamudra Kriya back on'])
+		expect(diffConfig(SEED_CONFIG, ended)).toEqual(['Add Routine Shambhavi Mahamudra Kriya 2 times a day since 2026-12-01, 40-day Mandala from 2026-12-01, ended 2026-12-08'])
+	})
+
+	it('ignores a leftover active field', () => {
+		expect(diffConfig(edited(['routines.+', shambhaviTwice]), edited(['routines.+', { ...shambhaviTwice, active: false }]))).toEqual([])
 	})
 })

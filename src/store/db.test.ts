@@ -15,6 +15,7 @@ const rev = (revisionId: string, over: Partial<Revision> = {}): Revision =>
 		parentRevisionId: null,
 		recordedAt: '2026-12-07T22:10:00.000Z',
 		device: 'phone',
+		deviceId: 'd0000000001',
 		deleted: false,
 		practiceId: 'sck',
 		performedAt: '2026-12-08T06:10:00+08:00',
@@ -85,9 +86,9 @@ describe('openStore', () => {
 		const name = freshName()
 		const config: Config = {
 			...SEED_CONFIG,
-			routines: [{ id: 'shambhavi-twice', practiceId: 'shambhavi', timesPerDay: 2, since: '2026-12-01', mandala: { startDate: '2026-12-01', days: 40 }, active: true } as Routine],
+			routines: [{ id: 'shambhavi-twice', practiceId: 'shambhavi', timesPerDay: 2, since: '2026-12-01', mandala: { startDate: '2026-12-01', days: 40 } } as Routine],
 		}
-		const device: DeviceSettings = { deviceName: 'Pixel', lastExportedAt: '2026-12-07T22:10:04.120Z' as DeviceSettings['lastExportedAt'] }
+		const device: DeviceSettings = { deviceName: 'Pixel', deviceId: 'd0000000001' as DeviceSettings['deviceId'], lastExportedAt: '2026-12-07T22:10:04.120Z' as DeviceSettings['lastExportedAt'] }
 		const first = await openStore(name)
 		await first.setConfig(config)
 		await first.setDevice(device)

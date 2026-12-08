@@ -13,6 +13,8 @@ export type MeasureId = Brand<string, 'MeasureId'>
 export type EntryId = Brand<string, 'EntryId'>
 /** `r` plus 16 Crockford base32 characters. */
 export type RevisionId = Brand<string, 'RevisionId'>
+/** `d` plus 10 Crockford base32 characters. Names one device for good; its name may change. */
+export type DeviceId = Brand<string, 'DeviceId'>
 
 /**
  * Names one measure inside a Practice:
@@ -96,15 +98,19 @@ export interface Mandala {
 	readonly days: number
 }
 
-/** A commitment to do a Practice a number of times per day. */
+/**
+ * A commitment to do a Practice a number of times per day. It is current on a day when
+ * since <= day and, if until is set, day <= until.
+ */
 export interface Routine {
 	readonly id: string
 	readonly practiceId: PracticeId
 	readonly timesPerDay: number
 	/** The day the Routine began. Days before it are not counted. */
 	readonly since: LocalDate
+	/** The last day the Routine counts, inclusive. Absent while it runs. Never before since. */
+	readonly until?: LocalDate
 	readonly mandala?: Mandala
-	readonly active: boolean
 }
 
 /** Exported and imported as JSON. An import replaces the local Config. */
@@ -117,6 +123,8 @@ export interface Config {
 /** Per-device settings. Never exported, so a Config import cannot rename a device. */
 export interface DeviceSettings {
 	readonly deviceName: string
+	/** Made once when the Practitioner first names the device. A rename keeps it. */
+	readonly deviceId: DeviceId
 	readonly lastExportedAt: UtcDateTime | null
 }
 
@@ -131,8 +139,10 @@ export interface Revision {
 	readonly parentRevisionId: RevisionId | null
 	/** When this Revision was written. Orders Revisions of one Entry. */
 	readonly recordedAt: UtcDateTime
-	/** Name of the device that wrote this Revision. */
+	/** Name of the device that wrote this Revision, as it was then. A label: the device may be renamed later. */
 	readonly device: string
+	/** The device that wrote this Revision. Tells devices apart, whatever their names. */
+	readonly deviceId: DeviceId
 	readonly deleted: boolean
 	/** A delete Revision copies these from its parent. */
 	readonly practiceId: PracticeId

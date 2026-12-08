@@ -1,7 +1,8 @@
 import { useId, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { findPractice, pickablePractices } from '../../domain/catalog'
 import { today } from '../../domain/entries'
-import { randomBase32 } from '../../domain/ids'
+import { newRoutineId } from '../../domain/ids'
+import { canTurnBackOn, endRoutine, turnRoutineBackOn } from '../../domain/routines'
 import type { Catalog, GroupDef, GroupId, LocalDate, MeasureDef, PracticeDef, PracticeId, Routine, StepDef, StepId, Unit } from '../../domain/types'
 import {
 	addPractice,
@@ -19,6 +20,7 @@ import { ScreenHeader, Section } from '../components'
 import { formatDate, plural, UNIT_LABELS } from '../format'
 import { useApp } from '../state'
 import { useToast } from '../toast'
+import { useNow } from '../clock'
 import { DeviceNameForm } from './NameDevice'
 
 const UNITS = Object.keys(UNIT_LABELS) as Unit[]
@@ -41,7 +43,7 @@ export function Settings({ catalogDraft }: { catalogDraft: CatalogDraftState }) 
 			<ScreenHeader title="Settings" />
 			<Section title="This device">
 				<DeviceNameForm submitLabel="Rename" onSaved={() => toast({ message: 'Device renamed' })} />
-				<p className="fine">The name goes into every Revision this device writes. It never travels in the Config.</p>
+				<p className="fine">The name labels every Revision this device writes. A rename keeps the device's id, so its earlier Entries stay its own. Neither travels in the Config.</p>
 			</Section>
 			<Routines />
 			<CatalogEditor draftState={catalogDraft} />
@@ -96,14 +98,14 @@ function NumberField({ label, value, onChange, min = 0, testId }: { label: strin
 	)
 }
 
-function DateField({ label, value, onChange, testId }: { label: string; value: string; onChange: (v: LocalDate) => void; testId?: string }) {
+function DateField({ label, value, onChange, testId, max }: { label: string; value: string; onChange: (v: LocalDate) => void; testId?: string; max?: LocalDate }) {
 	const id = useId()
 	return (
 		<div className="field">
 			<label htmlFor={id} className="field-label">
 				{label}
 			</label>
-			<input id={id} className="text-input" type="date" value={value} required onChange={(e) => e.currentTarget.value && onChange(e.currentTarget.value as LocalDate)} data-testid={testId} />
+			<input id={id} className="text-input" type="date" value={value} max={max} required onChange={(e) => e.currentTarget.value && onChange(e.currentTarget.value as LocalDate)} data-testid={testId} />
 		</div>
 	)
 }
@@ -159,20 +161,24 @@ function Routines() {
 	const toast = useToast()
 	const { routines, catalog } = app.config
 	const [editing, setEditing] = useState<string | 'new' | null>(null)
+	const day = today(useNow())
+	// Running Routines first, then ended ones, which stay listed so they can be turned back on.
+	const running = routines.filter((r) => r.until === undefined)
+	const ended = routines.filter((r) => r.until !== undefined)
 
-	const save = async (next: readonly Routine[], done: string) => {
+	const save = async (next: readonly Routine[], done: string, detail?: string) => {
 		await app.saveConfig({ ...app.config, routines: next })
-		toast({ message: done })
+		toast({ message: done, ...(detail ? { detail } : {}) })
 		setEditing(null)
 	}
 	const upsert = (draft: RoutineDraft, existing: Routine | null) => {
 		if (!draft.practiceId) return
 		const routine: Routine = {
-			id: existing?.id ?? `rt${randomBase32(10)}`,
+			id: existing?.id ?? newRoutineId(),
 			practiceId: draft.practiceId,
 			timesPerDay: draft.timesPerDay,
 			since: draft.since,
-			active: existing?.active ?? true,
+			...(existing?.until !== undefined ? { until: existing.until } : {}),
 			...(draft.mandala ? { mandala: { startDate: draft.mandalaStart, days: draft.mandalaDays } } : {}),
 		}
 		void save(existing ? routines.map((r) => (r.id === existing.id ? routine : r)) : [...routines, routine], existing ? 'Routine saved' : 'Routine added')
@@ -192,7 +198,7 @@ function Routines() {
 			{editing === 'new' && <RoutineForm routine={null} catalog={catalog} onSave={(d) => upsert(d, null)} onCancel={() => setEditing(null)} />}
 			{routines.length === 0 && editing !== 'new' && <p className="empty">A Routine is a commitment to do a Practice a number of times a day, such as Shambhavi twice a day.</p>}
 			<ul className="settings-list">
-				{routines.map((r) => {
+				{[...running, ...ended].map((r) => {
 					const practice = findPractice(catalog, r.practiceId)
 					if (editing === r.id)
 						return (
@@ -200,28 +206,40 @@ function Routines() {
 								<RoutineForm routine={r} catalog={catalog} onSave={(d) => upsert(d, r)} onCancel={() => setEditing(null)} />
 							</li>
 						)
+					const notStarted = r.since > day
 					return (
-						<li key={r.id} className={r.active ? 'settings-row' : 'settings-row inactive'} data-testid={`routine-${r.practiceId}`}>
+						<li key={r.id} className={r.until === undefined ? 'settings-row' : 'settings-row inactive'} data-testid={r.until === undefined ? `routine-${r.practiceId}` : `routine-ended-${r.practiceId}`}>
 							<div className="settings-row-text">
 								<span className="settings-row-name">{practice?.name ?? r.practiceId}</span>
 								<span className="settings-row-sub">
 									{r.timesPerDay === 1 ? 'Once' : plural(r.timesPerDay, 'time')} a day since {formatDate(r.since)}
 									{r.mandala && `, Mandala of ${r.mandala.days} days from ${formatDate(r.mandala.startDate)}`}
-									{!r.active && ', inactive'}
+									{r.until !== undefined && (r.until > day ? `, ends ${formatDate(r.until)}` : `, ended ${formatDate(r.until)}`)}
 								</span>
 							</div>
 							<div className="settings-row-actions">
 								<button type="button" className="btn btn-small" onClick={() => setEditing(r.id)} data-testid={`routine-edit-${r.practiceId}`}>
 									Edit
 								</button>
-								<button
-									type="button"
-									className="btn btn-small"
-									onClick={() => void save(routines.map((x) => (x.id === r.id ? { ...x, active: !x.active } : x)), r.active ? 'Routine deactivated' : 'Routine active again')}
-									data-testid={`routine-toggle-${r.practiceId}`}
-								>
-									{r.active ? 'Deactivate' : 'Activate'}
-								</button>
+								{r.until === undefined ? (
+									<button
+										type="button"
+										className="btn btn-small"
+										onClick={() => void save(endRoutine(routines, r.id, day), notStarted ? 'Routine removed' : 'Routine deactivated', notStarted ? undefined : 'It still counts today and every day before.')}
+										data-testid={`routine-deactivate-${r.practiceId}`}
+									>
+										{notStarted ? 'Remove' : 'Deactivate'}
+									</button>
+								) : canTurnBackOn(routines, r.id, day) ? (
+									<button
+										type="button"
+										className="btn btn-small"
+										onClick={() => void save(turnRoutineBackOn(routines, r.id, day), 'Routine back on')}
+										data-testid={`routine-turn-on-${r.practiceId}`}
+									>
+										Turn back on
+									</button>
+								) : null}
 							</div>
 						</li>
 					)
@@ -252,7 +270,7 @@ function RoutineForm({ routine, catalog, onSave, onCancel }: { routine: Routine 
 			</SelectField>
 			<div className="field-pair">
 				<NumberField label="Times per day" value={d.timesPerDay} min={1} onChange={(v) => set({ timesPerDay: v })} testId="routine-times" />
-				<DateField label="Since" value={d.since} onChange={(v) => set({ since: v })} testId="routine-since" />
+				<DateField label="Since" value={d.since} max={routine?.until} onChange={(v) => set({ since: v })} testId="routine-since" />
 			</div>
 			<CheckField label="Keep a Mandala" checked={d.mandala} onChange={(v) => set({ mandala: v })} testId="routine-mandala" />
 			{d.mandala && (

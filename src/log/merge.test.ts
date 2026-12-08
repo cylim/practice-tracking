@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SEED_CATALOG } from '../domain/catalog'
 import { currentEntries, winningRevisions } from '../domain/entries'
-import type { EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
+import type { DeviceId, EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
 import { encodeLogCsv, parseLogCsv, type ParsedLog, type ParsedRow } from './csv'
 import { findConflicts, findDuplicates, planImport } from './merge'
 import { answerDuplicate, createEntry, deleteEntry, editEntry, restoreRevision } from './revise'
@@ -24,9 +24,11 @@ const shoonya = (time: string): EntryDraft => ({
 	note: '',
 })
 
-const at = (iso: string, device: string) => ({ now: new Date(iso), device })
-const phone = (iso: string) => at(iso, 'phone')
-const laptop = (iso: string) => at(iso, 'laptop')
+const PHONE = 'd0000000001' as DeviceId
+const LAPTOP = 'd0000000002' as DeviceId
+const at = (iso: string, device: string, deviceId: DeviceId) => ({ now: new Date(iso), device, deviceId })
+const phone = (iso: string) => at(iso, 'phone', PHONE)
+const laptop = (iso: string) => at(iso, 'laptop', LAPTOP)
 
 /** A file exported from a device holding `revisions`, read back with every row intact. */
 const exported = (revisions: readonly Revision[], extra: readonly ParsedRow[] = []): ParsedLog => ({
@@ -120,6 +122,7 @@ describe('planImport', () => {
 			parentRevisionId: original.revisionId,
 			recordedAt: '2026-12-08T01:00:00.000Z',
 			device: 'laptop',
+			deviceId: LAPTOP,
 			deleted: false,
 			values: { [MAHATH]: 15, [NAGA]: 6 },
 		})
@@ -160,7 +163,7 @@ describe('planImport', () => {
 		const plan = planImport([], { rows: [{ kind: 'new', line: 2, draft: shoonya('06:30'), deleted: false }], errors: [] }, SEED_CATALOG, laptop('2026-12-08T01:00:00.000Z'))
 		expect(plan.spreadsheetEdits).toHaveLength(1)
 		const created = plan.spreadsheetEdits[0]
-		expect(created).toMatchObject({ parentRevisionId: null, device: 'laptop', practiceId: 'shoonya', values: { [SHOONYA_MIN]: 15 } })
+		expect(created).toMatchObject({ parentRevisionId: null, device: 'laptop', deviceId: LAPTOP, practiceId: 'shoonya', values: { [SHOONYA_MIN]: 15 } })
 		const entryId = created?.entryId
 		expect(plan.changes).toEqual([
 			{ entryId, practiceId: 'shoonya', field: 'practiceId', before: null, after: 'shoonya' },
@@ -256,6 +259,16 @@ describe('findDuplicates', () => {
 	it('does not pair two Entries from one device', () => {
 		const second = createEntry(shoonya('06:32'), phone('2026-12-07T22:33:00.000Z'))
 		expect(findDuplicates([phoneShoonya, second])).toEqual([])
+	})
+
+	it('does not pair Entries 10 minutes apart from one device renamed between them', () => {
+		const pixelShoonya = createEntry(shoonya('06:40'), at('2026-12-07T22:41:00.000Z', 'pixel', PHONE))
+		expect(findDuplicates([phoneShoonya, pixelShoonya])).toEqual([])
+	})
+
+	it('pairs Entries 10 minutes apart from two devices that share a name', () => {
+		const otherPhone = createEntry(shoonya('06:40'), at('2026-12-07T22:41:00.000Z', 'phone', 'd0000000003' as DeviceId))
+		expect(findDuplicates([phoneShoonya, otherPhone])).toEqual([{ a: phoneShoonya, b: otherPhone }])
 	})
 
 	it('uses the device of the first Revision, even after another device edits', () => {

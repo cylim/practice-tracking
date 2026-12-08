@@ -50,6 +50,7 @@ const EXPECTED_HEADER = [
 	'note',
 	'deleted',
 	'device',
+	'deviceId',
 	'entryId',
 	'revisionId',
 	'parentRevisionId',
@@ -773,6 +774,104 @@ async function runScenarios(browser) {
 		await byTestId(phone, 'group-kriyas-and-meditations').locator('.cat-row').first().getByLabel('Hide').uncheck()
 		await byTestId(phone, 'catalog-save').click()
 		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Catalog saved'), 'phone: Catalog saved toast after showing the Group')
+	})
+
+	await scenario('r', 'A renamed phone stays one device: Shoonya 10 minutes after one logged under the old name is no likely duplicate', async () => {
+		const { phone, laptop } = devices
+		const shoonyaBefore = (await rowsFor(laptop, 'Shoonya')).length
+		await openPracticeForm(phone, 'shoonya')
+		await byTestId(phone, 'performed-at').fill('2026-12-08T09:00')
+		await saveForm(phone)
+
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'device-name-input').fill('pixel')
+		await byTestId(phone, 'device-name-save').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Device renamed'), 'phone: Device renamed toast')
+		await shot(phone, 'settings-renamed', byTestId(phone, 'device-name-input'))
+
+		await openPracticeForm(phone, 'shoonya')
+		await byTestId(phone, 'performed-at').fill('2026-12-08T09:10')
+		await saveForm(phone)
+
+		const file = await exportLog(phone)
+		const lines = file.buffer.subarray(3).toString('utf8').split('\r\n')
+		const header = lines[0].split(',')
+		assertEqual(header.indexOf('deviceId'), header.indexOf('device') + 1, 'the deviceId column follows device')
+		const rows = lines.slice(1).filter((l) => l !== '' && !l.includes('"')).map((l) => l.split(','))
+		const idsOf = (name) => [...new Set(rows.filter((r) => r[header.indexOf('device')] === name).map((r) => r[header.indexOf('deviceId')]))]
+		const phoneIds = idsOf('phone')
+		assertEqual(phoneIds.length, 1, `one deviceId on rows named phone, got ${JSON.stringify(phoneIds)}`)
+		assert(/^d[0-9a-hjkmnp-tv-z]{10}$/.test(phoneIds[0]), `the phone's deviceId ${phoneIds[0]} is d plus 10 base32 characters`)
+		assertEqual(idsOf('pixel'), phoneIds, 'rows named pixel carry the deviceId of rows named phone')
+		const laptopIds = idsOf('laptop')
+		assertEqual(laptopIds.length, 1, `one deviceId on rows named laptop, got ${JSON.stringify(laptopIds)}`)
+		assert(laptopIds[0] !== phoneIds[0], 'the laptop has its own deviceId')
+
+		await previewLogImport(laptop, file)
+		await confirmLogImport(laptop)
+		await syncLog(laptop, phone)
+		for (const device of [phone, laptop]) {
+			await openTab(device, 'sync')
+			await waitForCount(device.page.locator('[data-testid^="duplicate-e"]'), 0, `${device.name}: likely duplicates after the rename and a sync`)
+			await openTab(device, 'today')
+			await waitForCount(byTestId(device, 'badge-duplicates'), 0, `${device.name}: Today badge for likely duplicates`)
+		}
+		assertEqual((await rowsFor(laptop, 'Shoonya')).length, shoonyaBefore + 2, 'laptop: both new Shoonya Entries arrived')
+		await openTab(laptop, 'sync')
+		await shot(laptop, 'sync-after-rename')
+	})
+
+	await scenario('s', 'Deactivating a Routine met today keeps today colored; turning it back on tomorrow starts a second Routine', async () => {
+		const phone = devices.phone
+		/** Heatmap cell classes from the first day through today, in day order. */
+		const cells = () => phone.page.locator('.heatmap-svg rect').evaluateAll((els) => els.map((el) => el.getAttribute('class') ?? ''))
+		const todayIndex = (classes) => classes.findIndex((c) => c.split(' ').includes('hm-today'))
+
+		await openTab(phone, 'today')
+		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '2 of 2', 'Shambhavi is met today')
+		await openTab(phone, 'stats')
+		const before = await cells()
+		const met = todayIndex(before)
+		assert(before[met].split(' ').includes('hm-4'), `today is fully colored before the change, got ${JSON.stringify(before[met])}`)
+
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'routine-deactivate-shambhavi').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Routine deactivated'), 'phone: Routine deactivated toast')
+		const ended = byTestId(phone, 'routine-ended-shambhavi')
+		await waitForText(ended, (t) => t.includes('ended 8 Dec 2026'), 'phone: the Routine is listed as ended on 8 Dec 2026')
+		assert(await byTestId(phone, 'routine-turn-on-shambhavi').isVisible(), 'phone: an ended Routine offers Turn back on')
+		await shot(phone, 'settings-routine-ended', ended)
+
+		await openTab(phone, 'stats')
+		const after = await cells()
+		assert(after[met].split(' ').includes('hm-4'), `today stays fully colored after the Routine is deactivated, got ${JSON.stringify(after[met])}`)
+		const readout = (await phone.page.locator('.heatmap-readout').textContent()) ?? ''
+		assert(readout.includes('all Routines met'), `the heatmap readout for today, got ${JSON.stringify(readout)}`)
+		await shotPages(phone, 'stats-routine-ended')
+
+		await advance(24 * 60 * MINUTE)
+		await openTab(phone, 'today')
+		await byTestId(phone, 'routines-none-today').waitFor()
+		assertEqual(await byTestId(phone, 'routine-count-shambhavi').count(), 0, 'phone: no Shambhavi Routine on Today the day after it ended')
+		await shot(phone, 'today-routine-ended')
+		await openTab(phone, 'stats')
+		const nextDay = await cells()
+		const yesterday = todayIndex(nextDay) - 1
+		assert(nextDay[yesterday].split(' ').includes('hm-4'), `the day the Routine ended stays fully colored, got ${JSON.stringify(nextDay[yesterday])}`)
+		assertEqual(await byTestId(phone, 'mandala-shambhavi').count(), 0, 'phone: no Mandala for the ended Routine')
+
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'routine-turn-on-shambhavi').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Routine back on'), 'phone: Routine back on toast')
+		await byTestId(phone, 'routine-shambhavi').waitFor()
+		assertEqual(await byTestId(phone, 'routine-ended-shambhavi').count(), 1, 'phone: the ended Routine stays listed')
+		await shot(phone, 'settings-routine-back-on', byTestId(phone, 'routine-shambhavi'))
+		await openTab(phone, 'today')
+		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '0 of 2', 'phone: Shambhavi on Today after Turn back on')
+		await openTab(phone, 'stats')
+		const backOn = await cells()
+		assert(backOn[todayIndex(backOn) - 1].split(' ').includes('hm-4'), 'the day the first Routine ended stays fully colored after Turn back on')
+		assert(backOn[todayIndex(backOn)].split(' ').includes('hm-0'), `today, with no Shambhavi yet, is uncolored, got ${JSON.stringify(backOn[todayIndex(backOn)])}`)
 	})
 
 	await scenario('k', 'Every screen renders at 390 px wide in light and dark with no sideways scroll', async () => {

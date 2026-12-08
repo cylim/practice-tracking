@@ -82,9 +82,15 @@ export function Today() {
 
 			<Section title="Routines">
 				{routineDays.length === 0 ? (
-					<p className="empty">
-						No Routines yet. <a href="#/settings">Add a Routine</a> to see what is left today.
-					</p>
+					config.routines.length === 0 ? (
+						<p className="empty">
+							No Routines yet. <a href="#/settings">Add a Routine</a> to see what is left today.
+						</p>
+					) : (
+						<p className="empty" data-testid="routines-none-today">
+							No Routine runs today. <a href="#/settings">Turn one back on or add one</a> in Settings.
+						</p>
+					)
 				) : (
 					<ul className="routine-list">
 						{routineDays.map(({ routine, done, target }) => {

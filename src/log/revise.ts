@@ -1,11 +1,14 @@
 // Every way the app writes a new Revision. Rules: docs/adr/0001-append-only-csv-of-revisions.md.
 import { instant, normalizeNote, sameContent, winningRevisions } from '../domain/entries'
 import { newEntryId, newRevisionId } from '../domain/ids'
-import type { EntryDraft, EntryId, Revision, RevisionId, UtcDateTime } from '../domain/types'
+import type { DeviceId, EntryDraft, EntryId, Revision, RevisionId, UtcDateTime } from '../domain/types'
 
+/** The clock and the device that write a Revision. */
 export interface WriteContext {
 	readonly now: Date
+	/** The device's current name. */
 	readonly device: string
+	readonly deviceId: DeviceId
 }
 
 /**
@@ -27,6 +30,7 @@ export function createEntry(draft: EntryDraft, ctx: WriteContext): Revision {
 		parentRevisionId: null,
 		recordedAt: nextRecordedAt([], ctx),
 		device: ctx.device,
+		deviceId: ctx.deviceId,
 		deleted: false,
 		practiceId: draft.practiceId,
 		performedAt: draft.performedAt,
@@ -54,6 +58,7 @@ function childOf(history: readonly Revision[], parent: Revision, content: NewCon
 		parentRevisionId: parent.revisionId,
 		recordedAt: nextRecordedAt(history, ctx),
 		device: ctx.device,
+		deviceId: ctx.deviceId,
 		deleted: content.deleted,
 		practiceId: content.practiceId,
 		performedAt: content.performedAt,

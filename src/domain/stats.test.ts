@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { SEED_CATALOG } from './catalog'
+import { endRoutine, turnRoutineBackOn } from './routines'
 import { heatmap, mandalaProgress, routinesOnDay, streak, totals, warmupWarning } from './stats'
-import type { Entry, EntryDraft, EntryId, LocalDate, LocalDateTime, MeasureValues, PracticeId, RevisionId, Routine } from './types'
+import type { DeviceId, Entry, EntryDraft, EntryId, LocalDate, LocalDateTime, MeasureValues, PracticeId, RevisionId, Routine } from './types'
 
 let seq = 0
 const entry = (practiceId: string, performedAt: string, values: Record<string, number> = {}): Entry => {
@@ -13,6 +14,7 @@ const entry = (practiceId: string, performedAt: string, values: Record<string, n
 		parentRevisionId: null,
 		recordedAt: '2026-12-08T00:00:00.000Z' as Entry['recordedAt'],
 		device: 'phone',
+		deviceId: 'd0000000001' as DeviceId,
 		deleted: false,
 		practiceId: practiceId as PracticeId,
 		performedAt: performedAt as LocalDateTime,
@@ -28,7 +30,6 @@ const routine = (practiceId: string, timesPerDay: number, since: string, extra: 
 	practiceId: pid(practiceId),
 	timesPerDay,
 	since: day(since),
-	active: true,
 	...extra,
 })
 
@@ -85,9 +86,10 @@ describe('routinesOnDay', () => {
 		expect(heatmap(two, [shambhavi], day('2026-12-08'), day('2026-12-08'))[0]?.routineShare).toBe(1)
 	})
 
-	it('leaves out inactive Routines and days before since', () => {
-		const inactive = routine('shoonya', 1, '2026-12-01', { active: false })
-		expect(routinesOnDay([], [shambhavi, inactive], day('2026-12-08'))).toEqual([{ routine: shambhavi, done: 0, target: 2 }])
+	it('leaves out days before since and after until, and counts until itself', () => {
+		const ended = routine('shoonya', 1, '2026-12-01', { until: day('2026-12-05') })
+		expect(routinesOnDay([], [shambhavi, ended], day('2026-12-08'))).toEqual([{ routine: shambhavi, done: 0, target: 2 }])
+		expect(routinesOnDay([], [ended], day('2026-12-05'))).toEqual([{ routine: ended, done: 0, target: 1 }])
 		expect(routinesOnDay([], [shambhavi], day('2026-11-30'))).toEqual([])
 	})
 
@@ -95,6 +97,62 @@ describe('routinesOnDay', () => {
 		const entries = [entry('shambhavi', '2026-12-09T00:30:00+09:00')] // 2026-12-08T15:30Z
 		expect(routinesOnDay(entries, [shambhavi], day('2026-12-09'))[0]?.done).toBe(1)
 		expect(routinesOnDay(entries, [shambhavi], day('2026-12-08'))[0]?.done).toBe(0)
+	})
+})
+
+describe('ended Routines', () => {
+	const shoonya = routine('shoonya', 1, '2026-12-01')
+	const daily = (from: number, to: number) => range(from, to).map((d) => entry('shoonya', `2026-12-${String(d).padStart(2, '0')}T06:00:00+08:00`))
+
+	it('still color the past day a deactivated Routine was met on', () => {
+		const entries = daily(3, 3)
+		const ended = endRoutine([shoonya], shoonya.id, day('2026-12-05'))
+		expect(ended).toEqual([{ ...shoonya, until: '2026-12-05' }])
+		expect(heatmap(entries, ended, day('2026-12-03'), day('2026-12-06')).map((c) => c.routineShare)).toEqual([1, 0, 0, null])
+	})
+
+	it('still count the day they were deactivated on, when it was met', () => {
+		const ended = endRoutine([shoonya], shoonya.id, day('2026-12-08'))
+		expect(heatmap(daily(8, 8), ended, day('2026-12-08'), day('2026-12-08'))[0]?.routineShare).toBe(1)
+	})
+
+	it('keep their Mandala progress for past days', () => {
+		const withMandala = routine('shoonya', 1, '2026-12-01', { mandala: { startDate: day('2026-12-01'), days: 40 } })
+		const ended = endRoutine([withMandala], withMandala.id, day('2026-12-05'))[0]
+		if (!ended) throw new Error('the Routine is still listed')
+		expect(mandalaProgress(daily(1, 5), ended, day('2026-12-05'))).toEqual(mandalaProgress(daily(1, 5), withMandala, day('2026-12-05')))
+	})
+
+	it('turned back on a later day become a second Routine, and the days between are not counted', () => {
+		const ended = endRoutine([shoonya], shoonya.id, day('2026-12-05'))
+		const back = turnRoutineBackOn(ended, shoonya.id, day('2026-12-08'))
+		expect(back).toHaveLength(2)
+		expect(back[0]).toEqual({ ...shoonya, until: '2026-12-05' })
+		const second = back[1]
+		expect(second).toEqual({ id: expect.any(String), practiceId: 'shoonya', timesPerDay: 1, since: '2026-12-08' })
+		expect(second?.id).not.toBe(shoonya.id)
+		const cells = heatmap(daily(5, 8), back, day('2026-12-05'), day('2026-12-08'))
+		expect(cells.map((c) => c.routineShare)).toEqual([1, null, null, 1])
+		expect(routinesOnDay(daily(8, 8), back, day('2026-12-08'))).toEqual([{ routine: second, done: 1, target: 1 }])
+	})
+
+	it('turned back on a later day keep timesPerDay and the Mandala', () => {
+		const withMandala = routine('shambhavi', 2, '2026-12-01', { mandala: { startDate: day('2026-12-01'), days: 40 } })
+		const back = turnRoutineBackOn(endRoutine([withMandala], withMandala.id, day('2026-12-05')), withMandala.id, day('2026-12-08'))
+		expect(back[1]).toMatchObject({ practiceId: 'shambhavi', timesPerDay: 2, since: '2026-12-08', mandala: { startDate: '2026-12-01', days: 40 } })
+	})
+
+	it('turned back on the day they ended lose until and stay one Routine', () => {
+		const ended = endRoutine([shoonya], shoonya.id, day('2026-12-08'))
+		const back = turnRoutineBackOn(ended, shoonya.id, day('2026-12-08'))
+		expect(back).toEqual([shoonya])
+		expect(back[0]).not.toHaveProperty('until')
+		expect(heatmap(daily(8, 9), back, day('2026-12-08'), day('2026-12-09')).map((c) => c.routineShare)).toEqual([1, 1])
+	})
+
+	it('that have not started yet are removed when deactivated, since until may not come before since', () => {
+		const later = routine('shoonya', 1, '2026-12-10', { id: 'shoonya-later' })
+		expect(endRoutine([shoonya, later], later.id, day('2026-12-08'))).toEqual([shoonya])
 	})
 })
 

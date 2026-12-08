@@ -71,7 +71,7 @@ _Avoid_: settings, preferences
 ## Commitments
 
 **Routine**:
-A **Practitioner's** commitment to do a **Practice** at a target frequency, such as Shambhavi Mahamudra Kriya twice a day.
+A **Practitioner's** commitment to do a **Practice** at a target frequency, such as Shambhavi Mahamudra Kriya twice a day. A **Routine** counts from the day it began through its end day, when it has one. Ending a **Routine** never changes the days before.
 _Avoid_: schedule, plan, goal
 
 **Mandala**:

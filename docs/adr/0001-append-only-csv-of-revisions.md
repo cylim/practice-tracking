@@ -13,9 +13,11 @@ A device sets `recordedAt` to the later of its clock and 1 ms after the entry's 
 ## The CSV row
 
 - Columns on the left are for reading and totals: `live`, `day`, `week`, `month`, `practice`, `totalMinutes`. Import ignores them.
-- `device` names the device that wrote the revision. It is part of the revision, so it survives a merge.
+- `device` is the name the writing device had when it wrote the revision. It is a label for people, and the practitioner may rename the device later, so revisions from one device can carry different names.
+- `deviceId` follows `device` and identifies the device that wrote the revision: `d` plus 10 Crockford base32 characters, made when the practitioner first names the device and never changed by a rename. The app tells devices apart by `deviceId`, for example when it flags likely duplicates. A row with an `entryId` needs a valid `deviceId`, or import reports it as a row error. A new row from a spreadsheet gets the importing device's `deviceId`.
+- `device` and `deviceId` are part of the revision, so they survive a merge.
 - Each measure has its own column, named by stable ids, such as `m:surya-shakti/fast/cycles`. A rename never changes a column. The export writes every measure column the catalog has ever had, in creation order, so column positions never move.
-- `sum` is a checksum of the row's parsed values. A mismatch means the row was changed outside the app.
+- `sum` is a checksum of the row's parsed values, `deviceId` included, right after `device`. A mismatch means the row was changed outside the app.
 - `pairedWith` records the practitioner's answer to a likely-duplicate flag, so other devices do not ask again.
 - `v` is the row format version. Ids carry a letter prefix, so spreadsheets never read them as numbers.
 - The file is UTF-8 with a byte-order mark and RFC 4180 quoting. A note that starts with `=`, `+`, `-`, or `@` gets one leading apostrophe on export, and import removes it.
@@ -42,3 +44,4 @@ The practitioner may edit the CSV in a spreadsheet and import it back. Import tr
 - The CSV grows with every edit. An entry edited five times has six rows.
 - Spreadsheet totals must filter on `live = 1`, or they count superseded and deleted revisions.
 - A conflict goes to the device with the later clock, so a device with a fast clock can win a conflict it should lose. The conflict report shows every such case.
+- A "Different sessions" answer to a likely-duplicate flag is a revision of the answered entry. When another device edited that entry and has not synced yet, the answer can win over the edit by `recordedAt`. The edit then shows as a conflict with Restore, so nothing is lost. This is decision Q40.

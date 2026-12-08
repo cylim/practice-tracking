@@ -10,6 +10,7 @@ const rev = (over: Partial<Revision>): Revision =>
 		parentRevisionId: null,
 		recordedAt: '2026-12-07T22:10:00.000Z',
 		device: 'phone',
+		deviceId: 'd0000000001',
 		deleted: false,
 		practiceId: 'shoonya',
 		performedAt: '2026-12-08T06:10:00+08:00',

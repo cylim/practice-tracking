@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { winningRevisions } from '../domain/entries'
 import { isEntryId, isRevisionId } from '../domain/ids'
-import type { EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
+import type { DeviceId, EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
 import { answerDuplicate, createEntry, deleteEntry, editEntry, nextRecordedAt, restoreRevision } from './revise'
 
 const NAGA = 'sck/naga/repetitions' as MeasureKey
@@ -21,11 +21,12 @@ const shoonya = (performedAt: string): EntryDraft => ({
 	note: '',
 })
 
-const at = (iso: string, device: string) => ({ now: new Date(iso), device })
+const DEVICE_IDS: Record<string, DeviceId> = { phone: 'd0000000001' as DeviceId, laptop: 'd0000000002' as DeviceId }
+const at = (iso: string, device: string) => ({ now: new Date(iso), device, deviceId: DEVICE_IDS[device] ?? ('d0000000009' as DeviceId) })
 const winner = (history: readonly Revision[]) => winningRevisions(history).get(history[0]?.entryId as Revision['entryId'])
 
 describe('createEntry', () => {
-	it('writes a first Revision with fresh ids, the device name, and a UTC recordedAt', () => {
+	it('writes a first Revision with fresh ids, the device name and id, and a UTC recordedAt', () => {
 		const r = createEntry(sck(8, 'calm'), at('2026-12-07T22:10:04.120Z', 'phone'))
 		expect(isEntryId(r.entryId)).toBe(true)
 		expect(isRevisionId(r.revisionId)).toBe(true)
@@ -34,6 +35,7 @@ describe('createEntry', () => {
 			parentRevisionId: null,
 			recordedAt: '2026-12-07T22:10:04.120Z',
 			device: 'phone',
+			deviceId: 'd0000000001',
 			deleted: false,
 			practiceId: 'sck',
 			performedAt: '2026-12-08T06:10:00+08:00',
@@ -93,6 +95,7 @@ describe('deleteEntry', () => {
 			parentRevisionId: first.revisionId,
 			recordedAt: '2026-12-07T22:40:00.000Z',
 			device: 'laptop',
+			deviceId: 'd0000000002',
 			deleted: true,
 			practiceId: 'sck',
 			performedAt: '2026-12-08T06:10:00+08:00',

@@ -444,7 +444,7 @@ function ConflictCard({ conflict, open }: { conflict: Conflict; open: boolean })
 		<li className="card" data-testid={open ? `conflict-${conflict.entryId}` : `conflict-resolved-${conflict.entryId}`}>
 			<p className="card-title">{practice?.name ?? head?.practiceId}</p>
 			<p className="fine">
-				{open ? `Changed on ${plural(new Set(conflict.revisions.map((r) => r.device)).size, 'device')} without seeing each other. The current version is the one saved last.` : 'Resolved: the current version settles these.'}
+				{open ? `Changed on ${plural(new Set(conflict.revisions.map((r) => r.deviceId)).size, 'device')} without seeing each other. The current version is the one saved last.` : 'Resolved: the current version settles these.'}
 			</p>
 			<div className="side-by-side">
 				{shown.map((r) => {

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { findPractice, practiceMeasureKeys } from '../../domain/catalog'
 import { isoWeek, today } from '../../domain/entries'
+import { isCurrentOn } from '../../domain/routines'
 import { heatmap, mandalaProgress, streak, totals, type HeatmapCell, type PeriodTotal } from '../../domain/stats'
 import type { Catalog, LocalDate, MeasureKey } from '../../domain/types'
 import { Empty, ScreenHeader, Section } from '../components'
@@ -17,7 +18,7 @@ export function Stats() {
 	const streaks = practicesWithEntries
 		.map((p) => ({ practice: p, days: streak(currentEntries, p.id, day) }))
 		.sort((a, b) => b.days - a.days)
-	const mandalas = config.routines.filter((r) => r.active && r.mandala)
+	const mandalas = config.routines.filter((r) => isCurrentOn(r, day) && r.mandala)
 
 	return (
 		<div className="screen" data-testid="screen-stats">
@@ -106,7 +107,7 @@ function describeCell(cell: HeatmapCell): string {
 }
 
 function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: LocalDate }) {
-	// Only days with an active Routine are colored by Routines, so an inactive Routine never changes the caption.
+	// Only days on which a Routine was current are colored by Routines.
 	const hasRoutines = cells.some((c) => c.routineShare !== null)
 	const [selected, setSelected] = useState<LocalDate>(now)
 	const first = cells[0]
@@ -185,7 +186,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 			</div>
 			<p className="fine">
 				{hasRoutines
-					? 'Color shows the share of Routines met each day. Days without an active Routine show how many Entries you logged.'
+					? 'Color shows the share of Routines met each day. Days without a Routine show how many Entries you logged.'
 					: 'Color shows how many Entries you logged each day. Add a Routine to see the share met instead.'}
 			</p>
 		</div>

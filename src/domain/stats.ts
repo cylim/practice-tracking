@@ -4,6 +4,7 @@
 import { entryMinutes } from './catalog'
 import { instant, isoWeek, localDate } from './entries'
 import { measureKey } from './ids'
+import { isCurrentOn } from './routines'
 import type { Catalog, Entry, EntryDraft, LocalDate, MeasureDef, MeasureKey, PracticeId, Routine } from './types'
 
 const DAY_MS = 86_400_000
@@ -51,20 +52,20 @@ export interface RoutineDay {
 	readonly target: number
 }
 
-/** How far each active Routine is on `day`, such as Shambhavi 1 of 2. */
+/** How far each Routine current on `day` is, such as Shambhavi 1 of 2. */
 export function routinesOnDay(entries: readonly Entry[], routines: readonly Routine[], day: LocalDate): RoutineDay[] {
 	const counts = new Map<PracticeId, number>()
 	for (const e of entries) {
 		if (localDate(e.performedAt) === day) counts.set(e.practiceId, (counts.get(e.practiceId) ?? 0) + 1)
 	}
 	return routines
-		.filter((r) => r.active && r.since <= day)
+		.filter((r) => isCurrentOn(r, day))
 		.map((routine) => ({ routine, done: counts.get(routine.practiceId) ?? 0, target: routine.timesPerDay }))
 }
 
 export interface HeatmapCell {
 	readonly day: LocalDate
-	/** Share of the day's active Routines met, 0 to 1. Null when the day had no active Routines. */
+	/** Share of the Routines current that day that were met, 0 to 1. Null when no Routine was current. */
 	readonly routineShare: number | null
 	readonly entryCount: number
 }
