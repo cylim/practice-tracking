@@ -194,6 +194,17 @@ describe('encodeLogCsv', () => {
 		const parsed = await parseLogCsv(await encodeLogCsv([odd], SEED_CATALOG), SEED_CATALOG)
 		expect(intactRevisions(parsed.rows)).toEqual([odd])
 	})
+
+	it('quotes a measure column name that holds a comma, a double quote, or a line break', async () => {
+		const keys = [k('odd/a,b'), k('odd/say "hi"'), k('odd/two\nlines')]
+		const catalog = { ...SEED_CATALOG, measureKeys: [...SEED_CATALOG.measureKeys, ...keys] }
+		const odd = rev({ ...shoonya, values: { [k('odd/a,b')]: 1, [k('odd/say "hi"')]: 2, [k('odd/two\nlines')]: 3 } })
+		const csv = await encodeLogCsv([odd], catalog)
+		expect(csv).toContain(',"m:odd/a,b","m:odd/say ""hi""","m:odd/two\nlines",note,')
+		const parsed = await parseLogCsv(csv, catalog)
+		expect(parsed.errors).toEqual([])
+		expect(intactRevisions(parsed.rows)).toEqual([odd])
+	})
 })
 
 describe('parseLogCsv round trip', () => {

@@ -58,7 +58,7 @@ export async function encodeLogCsv(revisions: readonly Revision[], catalog: Cata
 			compareText(a.revisionId, b.revisionId),
 	)
 
-	const lines = [[...READING_COLUMNS, 'performedAt', 'practiceId', ...measureKeys.map((k) => MEASURE_PREFIX + k), ...TRAILING_COLUMNS].join(',')]
+	const lines = [[...READING_COLUMNS, 'performedAt', 'practiceId', ...measureKeys.map((k) => MEASURE_PREFIX + k), ...TRAILING_COLUMNS].map(quoteField).join(',')]
 	for (const r of sorted) {
 		const day = localDate(r.performedAt)
 		const live = !r.deleted && winners.get(r.entryId)?.revisionId === r.revisionId
