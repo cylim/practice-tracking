@@ -381,13 +381,17 @@ export function diffConfig(before: Config, after: Config): string[] {
 	return lines
 }
 
-/** Each field of a measure that the preview compares, in the order it reports changes. */
-const MEASURE_FIELDS: readonly [name: string, text: (m: MeasureDef) => string][] = [
-	['kind', (m) => m.kind],
-	['unit', (m) => (m.kind === 'count' ? m.unit : 'none')],
-	['default', (m) => String(m.default)],
-	['allowed', (m) => (m.kind === 'count' && m.allowed ? m.allowed.join(', ') : 'any')],
-	['multiplies', (m) => (m.kind === 'count' && m.multiplies !== undefined ? m.multiplies : 'nothing')],
+/**
+ * Each field of a measure that the preview compares, in the order it reports changes.
+ * The preview compares the field's value and shows `absent` only in the message,
+ * because `absent` may also be a valid value, such as a measure id "nothing".
+ */
+const MEASURE_FIELDS: readonly [name: string, value: (m: MeasureDef) => string | undefined, absent: string][] = [
+	['kind', (m) => m.kind, ''],
+	['unit', (m) => (m.kind === 'count' ? m.unit : undefined), 'none'],
+	['default', (m) => String(m.default), ''],
+	['allowed', (m) => (m.kind === 'count' ? m.allowed?.join(', ') : undefined), 'any'],
+	['multiplies', (m) => (m.kind === 'count' && m.multiplies !== undefined ? `"${m.multiplies}"` : undefined), 'nothing'],
 ]
 
 function diffMeasures(before: readonly MeasureDef[], after: readonly MeasureDef[], owner: string, lines: string[]): void {
@@ -398,8 +402,10 @@ function diffMeasures(before: readonly MeasureDef[], after: readonly MeasureDef[
 			lines.push(`Add measure ${m.id} to ${owner}`)
 			continue
 		}
-		for (const [name, text] of MEASURE_FIELDS) {
-			if (text(was) !== text(m)) lines.push(`${owner} ${m.id}: ${name} ${text(was)} → ${text(m)}`)
+		for (const [name, value, absent] of MEASURE_FIELDS) {
+			const from = value(was)
+			const to = value(m)
+			if (from !== to) lines.push(`${owner} ${m.id}: ${name} ${from ?? absent} → ${to ?? absent}`)
 		}
 	}
 	const kept = new Set(after.map((m) => m.id))

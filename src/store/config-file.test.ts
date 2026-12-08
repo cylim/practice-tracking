@@ -221,8 +221,16 @@ describe('diffConfig', () => {
 
 	it('describes a measure that starts or stops multiplying another', () => {
 		const plain = edited(['catalog.practices.yogasanas.measures.1', { kind: 'count', id: 'seconds', unit: 'seconds', default: 15 }])
-		expect(diffConfig(SEED_CONFIG, plain)).toEqual(['Yogasanas seconds: multiplies postures → nothing'])
-		expect(diffConfig(plain, SEED_CONFIG)).toEqual(['Yogasanas seconds: multiplies nothing → postures'])
+		expect(diffConfig(SEED_CONFIG, plain)).toEqual(['Yogasanas seconds: multiplies "postures" → nothing'])
+		expect(diffConfig(plain, SEED_CONFIG)).toEqual(['Yogasanas seconds: multiplies nothing → "postures"'])
+	})
+
+	it('describes a measure that starts multiplying a measure whose id is nothing', () => {
+		const nothing = { kind: 'count', id: 'nothing', unit: 'postures', default: 1 }
+		const plain = edited(['catalog.practices.yogasanas.measures', [nothing, { kind: 'count', id: 'seconds', unit: 'seconds', default: 15 }]])
+		const multiplying = edited(['catalog.practices.yogasanas.measures', [nothing, { kind: 'count', id: 'seconds', unit: 'seconds', default: 15, multiplies: 'nothing' }]])
+		expect(diffConfig(plain, multiplying)).toEqual(['Yogasanas seconds: multiplies nothing → "nothing"'])
+		expect(diffConfig(multiplying, plain)).toEqual(['Yogasanas seconds: multiplies "nothing" → nothing'])
 	})
 
 	it('is empty for a Config imported from its own export', () => {
