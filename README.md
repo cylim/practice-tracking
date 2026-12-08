@@ -32,7 +32,7 @@ The end-to-end run drives the built app in Chromium as two devices, `phone` and 
 	npm run build
 	npm run e2e
 
-The script exits non-zero when any scenario fails. It saves 390x844 screenshots of every screen and every exported file to `/tmp/practice-tracking-e2e/`. The run lists each file it writes in `.practice-tracking-e2e-written` in that folder, and the next run deletes only the files on that list.
+The script exits non-zero when any scenario fails. Each run saves 390x844 screenshots of every screen and every exported file to a new `run-` folder inside `/tmp/practice-tracking-e2e/`, and prints its path at the end. It never deletes anything, so clear old runs yourself.
 
 Set `E2E_PORT` and `E2E_OUT` to run two copies at once, for example from two worktrees.
 
