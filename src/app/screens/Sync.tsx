@@ -154,6 +154,8 @@ function LogImport() {
 		}
 	}
 
+	const rowErrors = preview ? [...preview.errors, ...preview.plan.errors].sort((x, y) => x.line - y.line) : []
+
 	return (
 		<div className="import-block">
 			{!preview && <FilePicker label="Import Log CSV" accept=".csv,text/csv" testId="import-log" onFile={plan} />}
@@ -172,7 +174,7 @@ function LogImport() {
 							{preview.windows1252Lines.length <= 10 ? ` (${preview.windows1252Lines.join(', ')})` : ''}. Check names and notes on those lines for letters turned into "?" or into other letters.
 						</WarningNote>
 					)}
-					<PlanCounts plan={preview.plan} errorCount={preview.errors.length} />
+					<PlanCounts plan={preview.plan} errorCount={rowErrors.length} />
 					<ChangeList changes={preview.plan.changes} catalog={app.config.catalog} />
 					{preview.plan.warnings.length > 0 && (
 						<div className="preview-group">
@@ -186,11 +188,11 @@ function LogImport() {
 							</ul>
 						</div>
 					)}
-					{preview.errors.length > 0 && (
+					{rowErrors.length > 0 && (
 						<div className="preview-group">
 							<h4 className="preview-heading">Rows that will be skipped</h4>
 							<ul className="line-list error-list" data-testid="import-errors">
-								{preview.errors.map((e, i) => (
+								{rowErrors.map((e, i) => (
 									<li key={i}>
 										<span className="line-no">Line {e.line}</span> {e.message}
 									</li>
@@ -518,7 +520,7 @@ function DuplicateCard({ pair }: { pair: DuplicatePair }) {
 					Same session
 				</button>
 			</div>
-			<p className="fine">Same session keeps the earlier Entry and deletes the other on every device.</p>
+			<p className="fine">Same session keeps one of the two Entries and deletes the other on every device.</p>
 		</li>
 	)
 }

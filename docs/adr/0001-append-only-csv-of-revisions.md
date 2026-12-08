@@ -8,6 +8,8 @@ A practitioner logs on several devices with no server between them, so devices s
 2. For each `entryId`, the revision with the latest `recordedAt` wins. A tie goes to the larger `revisionId`.
 3. Two revisions with the same `parentRevisionId` are a conflict: two devices changed the entry without seeing each other's change. The app reports a conflict while a losing branch still holds content that differs from the winner, even when a later edit was built on top of the winning side. The practitioner can restore the losing revision. Sides with identical content, such as the same duplicate answer given on two devices, are not a conflict.
 
+A `parentRevisionId` that names a revision the device lacks is legal. One that leads back to its own revision, directly or through other revisions, is a row error at import, and the app stops any walk up the parents at a revision it has already visited.
+
 A device sets `recordedAt` to the later of its clock and 1 ms after the entry's latest revision, so an edit always sorts after the version it edits. It reads the entry's revisions from storage at write time, never from a copy held by the screen. Notes are stored in Unicode NFC form, so every device holds the same bytes. Importing the same file twice changes nothing, and two devices merge in either order to the same result.
 
 ## The CSV row
@@ -26,8 +28,8 @@ A device sets `recordedAt` to the later of its clock and 1 ms after the entry's 
 
 The practitioner may edit the CSV in a spreadsheet and import it back. Import treats the file as follows:
 
-- A row whose `sum` no longer matches its parsed values becomes a new revision of that entry, and it syncs like any edit made in the app. When the row is a superseded revision, only the cells the spreadsheet changed are applied, on top of the current winner. Rows whose content equals the original or the current winner write nothing.
-- A row with a blank `entryId` becomes a new entry. It needs `performedAt` and either `practiceId` or the practice name. Its `entryId` is derived from the row's content, so importing the same file on two devices creates one entry, not two. Two added rows with identical practice, time, values, and note become one entry.
+- A row whose `sum` no longer matches its parsed values becomes a new revision of that entry, and it syncs like any edit made in the app. When the row is a superseded revision, only the cells the spreadsheet changed are applied, on top of the current winner. Rows whose content equals the original or the current winner write nothing. Import applies these rows in the order of the revisions they were exported from, by `recordedAt` then `revisionId`, so row order in the file never changes the result.
+- A row with a blank `entryId` becomes a new entry. It needs `performedAt` and either `practiceId` or the practice name. Its `entryId` is derived from the row's content, with `performedAt` read as its clock time without the offset, so importing the same file on two devices creates one entry, not two, even when the cell has no offset and the devices are in different time zones. Two added rows with identical practice, clock time, values, and note become one entry.
 - A row with `deleted` set to 1 deletes the entry. A missing row means nothing, because a file from another device lacks rows for normal reasons.
 - Import ignores edits to the reading columns.
 - Before anything is saved, the practitioner sees every field change and confirms it. The preview is where a spreadsheet's damage, such as Tamil text turned into "?" or a dropped timezone offset, gets caught and rejected. If the log changed while the preview was open, confirming saves nothing and shows a new preview.
@@ -44,4 +46,5 @@ The practitioner may edit the CSV in a spreadsheet and import it back. Import tr
 - The CSV grows with every edit. An entry edited five times has six rows.
 - Spreadsheet totals must filter on `live = 1`, or they count superseded and deleted revisions.
 - A conflict goes to the device with the later clock, so a device with a fast clock can win a conflict it should lose. The conflict report shows every such case.
+- A "Same session" answer to a likely-duplicate flag keeps the entry with the smaller `entryId` and deletes the other. The rule reads nothing an edit can change, so two devices that answer separately delete the same entry. It does not keep the entry performed first.
 - A "Different sessions" answer to a likely-duplicate flag is a revision of the answered entry. When another device edited that entry and has not synced yet, the answer can win over the edit by `recordedAt`. The edit then shows as a conflict with Restore, so nothing is lost. This is decision Q40.

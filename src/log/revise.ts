@@ -1,5 +1,5 @@
 // Every way the app writes a new Revision. Rules: docs/adr/0001-append-only-csv-of-revisions.md.
-import { instant, normalizeNote, sameContent, winningRevisions } from '../domain/entries'
+import { normalizeNote, sameContent, winningRevisions } from '../domain/entries'
 import { newEntryId, newRevisionId } from '../domain/ids'
 import type { DeviceId, EntryDraft, EntryId, Revision, RevisionId, UtcDateTime } from '../domain/types'
 
@@ -121,8 +121,8 @@ export type DuplicateAnswer = 'same-session' | 'different-sessions'
 /**
  * Answers a likely-duplicate flag about Entries `a` and `b`.
  * `same-session`: deletes the Entry that is not the survivor, with pairedWith = survivor.
- * The survivor is the one with the earlier performedAt, then the smaller entryId,
- * so two devices that answer separately delete the same side.
+ * The survivor is the Entry with the smaller entryId. An entryId never changes, so two devices
+ * that answer separately delete the same side even when one of them edited a side first.
  * `different-sessions`: appends a copy of `a`'s winner with pairedWith = b.
  */
 export function answerDuplicate(
@@ -134,7 +134,5 @@ export function answerDuplicate(
 	const a = winnerOf(historyA)
 	const b = winnerOf(historyB)
 	if (answer === 'different-sessions') return successor(historyA, { ...a, pairedWith: b.entryId }, ctx)
-	const diff = instant(a.performedAt) - instant(b.performedAt)
-	const aSurvives = diff < 0 || (diff === 0 && a.entryId < b.entryId)
-	return aSurvives ? deleteWithPair(historyB, a.entryId, ctx) : deleteWithPair(historyA, b.entryId, ctx)
+	return a.entryId < b.entryId ? deleteWithPair(historyB, a.entryId, ctx) : deleteWithPair(historyA, b.entryId, ctx)
 }

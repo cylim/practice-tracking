@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { winningRevisions } from '../domain/entries'
 import { isEntryId, isRevisionId } from '../domain/ids'
-import type { DeviceId, EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
+import type { DeviceId, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
 import { answerDuplicate, createEntry, deleteEntry, editEntry, nextRecordedAt, restoreRevision } from './revise'
 
 const NAGA = 'sck/naga/repetitions' as MeasureKey
@@ -132,15 +132,17 @@ describe('answerDuplicate', () => {
 	const phoneEntry = createEntry(shoonya('2026-12-08T06:30:00+08:00'), at('2026-12-07T22:31:00.000Z', 'phone'))
 	const laptopEntry = createEntry(shoonya('2026-12-08T06:32:00+08:00'), at('2026-12-07T22:33:00.000Z', 'laptop'))
 
-	it('same-session deletes the later Entry whichever side is passed first', () => {
-		const onPhone = answerDuplicate([phoneEntry], [laptopEntry], 'same-session', at('2026-12-07T23:00:00.000Z', 'phone'))
-		const onLaptop = answerDuplicate([laptopEntry], [phoneEntry], 'same-session', at('2026-12-07T23:05:00.000Z', 'laptop'))
+	it('same-session deletes the Entry with the larger entryId whichever side is passed first, even when it was performed earlier', () => {
+		const earlier = { ...phoneEntry, entryId: 'e000000000002' as EntryId }
+		const later = { ...laptopEntry, entryId: 'e000000000001' as EntryId }
+		const onPhone = answerDuplicate([earlier], [later], 'same-session', at('2026-12-07T23:00:00.000Z', 'phone'))
+		const onLaptop = answerDuplicate([later], [earlier], 'same-session', at('2026-12-07T23:05:00.000Z', 'laptop'))
 		for (const answer of [onPhone, onLaptop]) {
 			expect(answer).toMatchObject({
-				entryId: laptopEntry.entryId,
-				parentRevisionId: laptopEntry.revisionId,
+				entryId: earlier.entryId,
+				parentRevisionId: earlier.revisionId,
 				deleted: true,
-				pairedWith: phoneEntry.entryId,
+				pairedWith: later.entryId,
 			})
 		}
 	})

@@ -3,7 +3,7 @@ import { findPractice } from '../domain/catalog'
 import { beats, currentEntries, instant, normalizeNote, sameContent, winningRevisions, type Content } from '../domain/entries'
 import { entryIdFromText, measureKey, newRevisionId } from '../domain/ids'
 import type { Catalog, EntryId, MeasureDef, MeasureKey, MeasureValues, PracticeId, Revision, RevisionId } from '../domain/types'
-import type { ParsedLog } from './csv'
+import type { ParsedLog, RowError } from './csv'
 import { createEntry, nextRecordedAt } from './revise'
 import type { WriteContext } from './revise'
 
@@ -40,6 +40,11 @@ export interface ImportPlan {
 	 * or an unknown practiceId.
 	 */
 	readonly warnings: readonly { readonly line: number; readonly message: string }[]
+	/**
+	 * Intact rows that cannot be saved: a Revision whose parentRevisionId leads back to itself,
+	 * directly or through other Revisions. The preview lists them with the file's row errors.
+	 */
+	readonly errors: readonly RowError[]
 }
 
 type Warning = { readonly line: number; readonly message: string }
@@ -83,12 +88,36 @@ function applyRowEdits(base: Revision, from: Revision, to: Content): Content {
 	return { deleted: false, practiceId: pick('practiceId'), performedAt: pick('performedAt'), note: pick('note'), values }
 }
 
-/** The id a `new` row's Entry gets, the same on every device that imports the row. */
+/**
+ * The id a `new` row's Entry gets, the same on every device that imports the row.
+ * It hashes performedAt's clock time without the offset: a cell written without an offset
+ * gets the importing device's offset, which differs between devices in different zones.
+ */
 function newRowEntryId(draft: Content): EntryId {
 	const values = Object.entries(draft.values)
 		.sort(([a], [b]) => compareStrings(a, b))
 		.map(([k, v]) => `${k}=${v}`)
-	return entryIdFromText([draft.practiceId, draft.performedAt, normalizeNote(draft.note), ...values].join('\u001f'))
+	const clockTime = draft.performedAt.slice(0, 19)
+	return entryIdFromText([draft.practiceId, clockTime, normalizeNote(draft.note), ...values].join('\u001f'))
+}
+
+/**
+ * `start`, its parent, that Revision's parent, and so on. Stops at a parent missing from `byId`
+ * or at a Revision already listed, so a parentRevisionId loop in stored data cannot hang a walk.
+ */
+function* lineage(start: Revision, byId: ReadonlyMap<RevisionId, Revision>): Generator<Revision> {
+	const seen = new Set<RevisionId>()
+	for (let cur: Revision | undefined = start; cur && !seen.has(cur.revisionId); cur = cur.parentRevisionId === null ? undefined : byId.get(cur.parentRevisionId)) {
+		seen.add(cur.revisionId)
+		yield cur
+	}
+}
+
+/** True when following parentRevisionId from `r` leads back to `r`. */
+function ownAncestor(r: Revision, byId: ReadonlyMap<RevisionId, Revision>): boolean {
+	let last = r
+	for (const x of lineage(r, byId)) last = x
+	return last.parentRevisionId === r.revisionId
 }
 
 /** True when `after` is `before`'s UTF-8 bytes read as Windows-1252, such as "நல்லது" turned into "à®¨à®²à¯...". */
@@ -221,7 +250,14 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			warnings.push({ line: row.line, message: `Revision ${r.revisionId} appears on line ${seen.line} with different content. Skipped both.` })
 		}
 	}
-	const incomingRows = [...fromFile.values()].filter((x) => !disputed.has(x.revision.revisionId))
+	const candidates = [...fromFile.values()].filter((x) => !disputed.has(x.revision.revisionId))
+	const ancestry = new Map([...local, ...candidates.map((x) => x.revision)].map((r) => [r.revisionId, r]))
+	const errors: RowError[] = []
+	const incomingRows = candidates.filter(({ line, revision }) => {
+		if (!ownAncestor(revision, ancestry)) return true
+		errors.push({ line, message: `Revision ${revision.revisionId} is its own ancestor: following parentRevisionId from it leads back to it.` })
+		return false
+	})
 	const incoming = incomingRows.map((x) => x.revision)
 	const unknownPractices = new Map<PracticeId, number>()
 	for (const { line, revision } of incomingRows) {
@@ -248,7 +284,13 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		add(r)
 	}
 
-	for (const row of parsed.rows) {
+	// Edited rows go in Revision order, oldest first, so a later Revision's row is applied last
+	// whatever the row order in the file. New rows follow.
+	const editedRows = parsed.rows
+		.filter((row) => row.kind === 'edited')
+		.sort((x, y) => (beats(x.found, y.found) ? 1 : beats(y.found, x.found) ? -1 : 0))
+	const newRows = parsed.rows.filter((row) => row.kind === 'new')
+	for (const row of [...editedRows, ...newRows]) {
 		if (row.kind === 'edited') {
 			const found = row.found
 			const edited = contentOf(found)
@@ -308,16 +350,16 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		.filter((w) => before.get(w.entryId)?.revisionId !== w.revisionId)
 		.sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1))
 	const lastLive = (r: Revision | undefined): Revision | undefined => {
-		let cur = r
-		while (cur?.deleted) cur = cur.parentRevisionId === null ? undefined : byId.get(cur.parentRevisionId)
-		return cur
+		if (r) for (const x of lineage(r, byId)) if (!x.deleted) return x
+		return undefined
 	}
 	const changes = changedWinners.flatMap((w) => {
 		const was = before.get(w.entryId)
 		return diffWinners(was, w, catalog, lastLive(was))
 	})
 
-	return { incoming, spreadsheetEdits, changes, unchangedEditedRows, alreadyPresent, warnings }
+	warnings.sort((a, b) => a.line - b.line)
+	return { incoming, spreadsheetEdits, changes, unchangedEditedRows, alreadyPresent, warnings, errors }
 }
 
 /** Two or more Revisions of one Entry that share a parent: changes made on devices that had not seen each other. */
@@ -356,20 +398,15 @@ export function findConflicts(revisions: readonly Revision[]): Conflict[] {
 		const children = new Map<RevisionId | null, Revision[]>()
 		for (const r of history) children.set(r.parentRevisionId, [...(children.get(r.parentRevisionId) ?? []), r])
 
-		const winnerLine = new Set<RevisionId>()
-		for (let cur: Revision | undefined = winner; cur; cur = cur.parentRevisionId === null ? undefined : byId.get(cur.parentRevisionId)) {
-			winnerLine.add(cur.revisionId)
-		}
+		const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId))
 		const losingAt = new Map<RevisionId | null, Revision[]>()
 		for (const leaf of history) {
 			if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue
 			// Walk up to where this branch leaves the winner's line.
 			let cur = leaf
-			for (;;) {
-				const parentId = cur.parentRevisionId
-				const parent = parentId === null ? undefined : byId.get(parentId)
-				if (!parent || winnerLine.has(parent.revisionId)) break
-				cur = parent
+			for (const r of lineage(leaf, byId)) {
+				if (winnerLine.has(r.revisionId)) break
+				cur = r
 			}
 			losingAt.set(cur.parentRevisionId, [...(losingAt.get(cur.parentRevisionId) ?? []), leaf])
 		}

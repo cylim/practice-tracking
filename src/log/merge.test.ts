@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SEED_CATALOG } from '../domain/catalog'
 import { currentEntries, winningRevisions } from '../domain/entries'
-import type { DeviceId, EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
+import type { DeviceId, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId } from '../domain/types'
 import { encodeLogCsv, parseLogCsv, type ParsedLog, type ParsedRow } from './csv'
 import { findConflicts, findDuplicates, planImport } from './merge'
 import { answerDuplicate, createEntry, deleteEntry, editEntry, restoreRevision } from './revise'
@@ -285,8 +285,25 @@ describe('findDuplicates', () => {
 		expect(phoneAnswer.entryId).toBe(laptopAnswer.entryId)
 
 		const merged = importInto([...both, laptopAnswer], exported([...both, phoneAnswer])).after
-		expect(currentEntries(merged).map((e) => e.entryId)).toEqual([phoneShoonya.entryId])
+		const smaller = phoneShoonya.entryId < laptopShoonya.entryId ? phoneShoonya.entryId : laptopShoonya.entryId
+		expect(currentEntries(merged).map((e) => e.entryId)).toEqual([smaller])
 		expect(findDuplicates(merged)).toEqual([])
+	})
+
+	it('keeps one Entry when a device moved one side before answering same-session and the other device had not seen the move', () => {
+		for (const [aId, bId] of [
+			['e000000000001', 'e000000000002'],
+			['e000000000002', 'e000000000001'],
+		] as [EntryId, EntryId][]) {
+			const a = { ...createEntry(shoonya('06:30'), phone('2026-12-07T22:31:00.000Z')), entryId: aId }
+			const b = { ...createEntry(shoonya('06:32'), laptop('2026-12-07T22:33:00.000Z')), entryId: bId }
+			const aMoved = editEntry([a], shoonya('06:35'), phone('2026-12-07T23:00:00.000Z'))
+			const phoneAnswer = answerDuplicate([a, aMoved], [b], 'same-session', phone('2026-12-07T23:01:00.000Z'))
+			const laptopAnswer = answerDuplicate([b], [a], 'same-session', laptop('2026-12-07T23:02:00.000Z'))
+
+			const merged = importInto([a, b, laptopAnswer], exported([a, b, aMoved, phoneAnswer])).after
+			expect(currentEntries(merged).map((e) => e.entryId)).toEqual([aId < bId ? aId : bId])
+		}
 	})
 
 	it('stops reporting a pair answered different-sessions', () => {
@@ -405,6 +422,43 @@ describe('planImport of spreadsheet edits', () => {
 		expect(findConflicts(merged)).toEqual([])
 	})
 
+	it('creates one Entry when devices in different zones import the same new row written without an offset', async () => {
+		const csv = await encodeLogCsv([], SEED_CATALOG)
+		const [header = ''] = csv.split('\r\n')
+		const cells: Record<string, string> = { performedAt: '2026-12-08 20:00', practiceId: 'shoonya', [`m:${SHOONYA_MIN}`]: '15' }
+		const row = header.replace(/^﻿/, '').split(',').map((column) => cells[column] ?? '')
+		const text = `${header}\r\n${row.join(',')}\r\n`
+
+		const importIn = async (zone: string, ctx: ReturnType<typeof phone>) => {
+			vi.stubEnv('TZ', zone)
+			try {
+				return importInto([], await parseLogCsv(text, SEED_CATALOG), ctx)
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		}
+		const onPhone = await importIn('Asia/Singapore', phone('2026-12-08T13:00:00.000Z'))
+		const onLaptop = await importIn('Asia/Kolkata', laptop('2026-12-08T13:05:00.000Z'))
+		expect(onPhone.plan.spreadsheetEdits).toHaveLength(1)
+		expect(onLaptop.plan.spreadsheetEdits).toHaveLength(1)
+
+		const merged = importInto(onLaptop.after, exported(onPhone.after)).after
+		expect(currentEntries(merged)).toHaveLength(1)
+	})
+
+	it('follows Revision order, not row order, when every edited row is of an Entry this device lacks', async () => {
+		const original = createEntry({ ...sck(8, 'after shambavi'), performedAt: '2026-12-08T07:00:00+08:00' as LocalDateTime }, phone('2026-12-07T23:10:00.123Z'))
+		const edit = editEntry([original], { ...sck(6, 'after shambavi'), performedAt: '2026-12-08T06:00:00+08:00' as LocalDateTime }, phone('2026-12-07T23:20:00.456Z'))
+		const file = await roundTrip([original, edit], (s) => s.replaceAll('shambavi', 'Shambhavi'))
+		expect(file.rows.map((r) => r.kind)).toEqual(['edited', 'edited'])
+		const reversed: ParsedLog = { rows: [...file.rows].reverse(), errors: [] }
+
+		for (const parsed of [file, reversed]) {
+			const { after } = importInto([], parsed, laptop('2026-12-09T00:00:00.000Z'))
+			expect(winningRevisions(after).get(original.entryId)).toMatchObject({ performedAt: '2026-12-08T06:00:00+08:00', values: { [NAGA]: 6 }, note: 'after Shambhavi' })
+		}
+	})
+
 	it('does not bring back a new row whose Entry was deleted after the first import', () => {
 		const file: ParsedLog = { rows: [{ kind: 'new', line: 2, draft: shoonya('20:00'), deleted: false }], errors: [] }
 		const first = importInto([], file, phone('2026-12-08T13:00:00.000Z')).after
@@ -472,5 +526,54 @@ describe('planImport of a file read as Windows-1252', () => {
 		const garbled = new TextDecoder('windows-1252').decode(new TextEncoder().encode('நல்லது'))
 		const plan = planImport([original], { rows: [{ kind: 'edited', line: 2, found: { ...original, note: garbled } }], errors: [] }, SEED_CATALOG, laptop('2026-12-08T01:00:00.000Z'))
 		expect(plan.warnings.map((w) => w.message)).toEqual([expect.stringMatching(/Windows-1252/)])
+	})
+})
+
+describe('Revisions whose parentRevisionId leads back to themselves', () => {
+	const first = createEntry(sck(8), phone('2026-12-07T22:00:00.000Z'))
+	const rid = (s: string) => s as RevisionId
+	const utc = (s: string) => s as Revision['recordedAt']
+	const lineOf = (file: ParsedLog, r: Revision) => file.rows.find((x) => x.kind === 'intact' && x.revision.revisionId === r.revisionId)?.line
+
+	it('are row errors at import and are not saved, while a missing parent stays legal', async () => {
+		const selfParent = { ...first, parentRevisionId: first.revisionId }
+		const a = { ...first, revisionId: rid('r000000000000000a'), parentRevisionId: rid('r000000000000000b'), recordedAt: utc('2026-12-07T22:01:00.000Z') }
+		const b = { ...first, revisionId: rid('r000000000000000b'), parentRevisionId: rid('r000000000000000a'), recordedAt: utc('2026-12-07T22:02:00.000Z') }
+		const orphan = { ...createEntry(shoonya('06:30'), laptop('2026-12-07T22:31:00.000Z')), parentRevisionId: rid('r00000000000000zz') }
+		const file = await roundTrip([selfParent, a, b, orphan])
+		expect(file.rows.every((r) => r.kind === 'intact')).toBe(true)
+
+		const plan = planImport([], file, SEED_CATALOG, laptop('2026-12-08T01:00:00.000Z'))
+		expect(plan.incoming).toEqual([orphan])
+		expect(plan.errors.map((e) => e.line).sort()).toEqual([lineOf(file, selfParent), lineOf(file, a), lineOf(file, b)].sort())
+		expect(plan.errors.every((e) => /parentRevisionId/.test(e.message))).toBe(true)
+	})
+
+	it('reject an incoming Revision that closes a loop through a stored one', async () => {
+		const x = { ...first, revisionId: rid('r000000000000000x'), parentRevisionId: rid('r000000000000000y') }
+		const y = { ...first, revisionId: rid('r000000000000000y'), parentRevisionId: rid('r000000000000000x'), recordedAt: utc('2026-12-07T22:05:00.000Z') }
+		const file = await roundTrip([y])
+		const plan = planImport([x], file, SEED_CATALOG, laptop('2026-12-08T01:00:00.000Z'))
+		expect(plan.incoming).toEqual([])
+		expect(plan.errors.map((e) => e.line)).toEqual([lineOf(file, y)])
+	})
+
+	it('do not stop findConflicts when already stored, and the branch below the loop stays restorable', () => {
+		const selfParent = { ...first, parentRevisionId: first.revisionId }
+		expect(findConflicts([selfParent])).toEqual([])
+
+		const a = { ...first, revisionId: rid('r000000000000000a'), parentRevisionId: rid('r000000000000000b'), recordedAt: utc('2026-12-07T22:01:00.000Z') }
+		const b = { ...first, revisionId: rid('r000000000000000b'), parentRevisionId: rid('r000000000000000a'), recordedAt: utc('2026-12-07T22:02:00.000Z') }
+		const c = { ...first, revisionId: rid('r000000000000000c'), parentRevisionId: rid('r000000000000000a'), recordedAt: utc('2026-12-07T22:03:00.000Z'), values: { ...first.values, [NAGA]: 4 } }
+		const w = { ...first, revisionId: rid('r000000000000000w'), recordedAt: utc('2026-12-07T23:00:00.000Z') }
+		expect(findConflicts([w, a, b, c]).flatMap((conflict) => conflict.losing)).toEqual([c])
+	})
+
+	it('do not stop planImport when a stored delete is its own parent', () => {
+		const loop = { ...first, deleted: true, values: {}, note: '', parentRevisionId: first.revisionId }
+		const restored = editEntry([loop], sck(6), laptop('2026-12-07T23:00:00.000Z'))
+		const plan = planImport([loop], exported([restored]), SEED_CATALOG, phone('2026-12-08T01:00:00.000Z'))
+		expect(plan.incoming).toEqual([restored])
+		expect(plan.changes).toContainEqual({ entryId: first.entryId, practiceId: 'sck', field: 'deleted', before: true, after: false })
 	})
 })
