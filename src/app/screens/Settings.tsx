@@ -32,6 +32,8 @@ const UNITS = Object.keys(UNIT_LABELS) as Unit[]
 export interface CatalogDraft {
 	readonly base: Catalog
 	readonly edited: Catalog
+	/** True while Save Catalog writes this draft. Save Catalog and Discard wait for it; edits do not. */
+	readonly saving?: boolean
 }
 
 export type CatalogDraftState = readonly [CatalogDraft | null, Dispatch<SetStateAction<CatalogDraft | null>>]
@@ -301,15 +303,24 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 	// The Catalog changed under the draft, such as by a Config import on the Sync screen.
 	const stale = dirty && draft.base !== app.config.catalog
 	const problems = dirty ? catalogProblems(catalog) : []
-	const edit = (fn: (c: Catalog) => Catalog) => setDraft((d) => ({ base: d?.base ?? app.config.catalog, edited: fn(d?.edited ?? app.config.catalog) }))
+	const saving = draft?.saving === true
+	const edit = (fn: (c: Catalog) => Catalog) => setDraft((d) => ({ ...d, base: d?.base ?? app.config.catalog, edited: fn(d?.edited ?? app.config.catalog) }))
 
 	const save = async () => {
-		const submitted = draft
-		await app.saveConfig({ ...app.config, catalog })
+		if (draft === null) return
+		const submitted = { ...draft, saving: true }
+		setDraft(submitted)
+		try {
+			await app.saveConfig({ ...app.config, catalog })
+		} catch (error) {
+			// Nothing was saved. Keep the draft, so Save Catalog can try again.
+			setDraft((d) => d && { base: d.base, edited: d.edited })
+			throw error
+		}
 		setDraft((d) => {
 			if (d === submitted) return null
 			// An edit made while the save was pending is a newer draft. Keep it, now based on the saved Catalog.
-			return d && d.base === submitted?.base ? { base: catalog, edited: d.edited } : d
+			return d && d.base === submitted.base ? { base: catalog, edited: d.edited } : d
 		})
 		toast({ message: 'Catalog saved' })
 	}
@@ -337,10 +348,10 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 					)}
 					<div className="save-bar-row">
 						<span className="save-bar-text">Unsaved changes</span>
-						<button type="button" className="btn" onClick={() => setDraft(null)} data-testid="catalog-discard">
+						<button type="button" className="btn" disabled={saving} onClick={() => setDraft(null)} data-testid="catalog-discard">
 							Discard
 						</button>
-						<button type="button" className="btn btn-primary" disabled={problems.length > 0} onClick={() => void save()} data-testid="catalog-save">
+						<button type="button" className="btn btn-primary" disabled={saving || problems.length > 0} onClick={() => void save()} data-testid="catalog-save">
 							Save Catalog
 						</button>
 					</div>

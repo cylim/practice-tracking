@@ -1053,6 +1053,45 @@ async function runScenarios(browser) {
 		await byTestId(phone, 'form-back').click()
 	})
 
+	await scenario('w2', 'A second Save Catalog clicked while the first is pending leaves no stale or unsaved Catalog', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'settings')
+		await addCatalogPractice(phone, 'Jala Neti')
+		await holdCommits(phone)
+		await byTestId(phone, 'catalog-save').click()
+		await addCatalogPractice(phone, 'Sutra Neti')
+		if (await byTestId(phone, 'catalog-save').isEnabled()) await byTestId(phone, 'catalog-save').click()
+		await phone.page.evaluate(() => window.releaseCommits())
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Catalog saved'), 'phone: Catalog saved toast')
+		await byTestId(phone, 'edit-practice-sutra-neti').waitFor()
+		await waitForCount(byTestId(phone, 'catalog-stale'), 0, 'phone: the stale warning after saving only drafts made here')
+		if (await byTestId(phone, 'catalog-save').isVisible()) await byTestId(phone, 'catalog-save').click()
+		await byTestId(phone, 'catalog-save').waitFor({ state: 'detached' })
+		await openPracticeForm(phone, 'jala-neti')
+		await byTestId(phone, 'form-back').click()
+		await openPracticeForm(phone, 'sutra-neti')
+		await byTestId(phone, 'form-back').click()
+	})
+
+	await scenario('w3', 'Discard clicked while Save Catalog is pending never lets a later save drop the saved changes', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'settings')
+		await addCatalogPractice(phone, 'Simha Kriya')
+		await holdCommits(phone)
+		await byTestId(phone, 'catalog-save').click()
+		if (await byTestId(phone, 'catalog-discard').isEnabled()) await byTestId(phone, 'catalog-discard').click()
+		await addCatalogPractice(phone, 'Hatha Kriya')
+		await phone.page.evaluate(() => window.releaseCommits())
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Catalog saved'), 'phone: Catalog saved toast')
+		await byTestId(phone, 'edit-practice-hatha-kriya').waitFor()
+		await shot(phone, 'settings-catalog-discard-during-save', byTestId(phone, 'catalog-save'))
+		await byTestId(phone, 'catalog-save').click()
+		await byTestId(phone, 'catalog-save').waitFor({ state: 'detached' })
+		await waitForCount(byTestId(phone, 'edit-practice-simha-kriya'), 1, 'phone: the Practice saved before the Discard is still in the Catalog')
+		await openPracticeForm(phone, 'simha-kriya')
+		await byTestId(phone, 'form-back').click()
+	})
+
 	await scenario('x', 'Heatmap days are selectable by keyboard', async () => {
 		const phone = devices.phone
 		await openTab(phone, 'stats')
