@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DeviceId, DeviceSettings, EntryDraft, LocalDateTime, MeasureKey, PracticeId } from '../domain/types'
+import type { DeviceId, DeviceSettings, EntryDraft, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
 import { encodeLogCsv } from '../log/csv'
+import { StaleDuplicateError } from '../log/revise'
 import { openStore, type Store } from '../store/db'
 import { downloadText } from './download'
 import { buildState } from './state'
@@ -30,10 +31,10 @@ afterEach(() => {
  * One browser tab: the app state built once from the Store. It never re-renders, so its
  * in-memory Log stays as it was when the tab loaded, like a tab that has not seen another tab's writes.
  */
-async function openTab(store: Store) {
+async function openTab(store: Store, set: Parameters<typeof buildState>[1] = () => {}) {
 	opened.push(store)
 	const [revisions, config, settings] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
-	return buildState({ store, revisions, config, device: settings }, () => {})
+	return buildState({ store, revisions, config, device: settings }, set)
 }
 
 async function storeWithDevice(name: string, settings: DeviceSettings) {
@@ -131,5 +132,26 @@ describe('editEntry', () => {
 		const after = await openTab(await openStore(name))
 		expect(after.conflicts).toEqual([])
 		expect(after.history(original.entryId)).toHaveLength(3)
+	})
+})
+
+describe('answerDuplicate', () => {
+	it('saves nothing, rejects as stale, and shows the current Log when another tab deleted the Entry Same session would keep', async () => {
+		const name = freshName()
+		const store = await storeWithDevice(name, device('phone', 'd0000000001'))
+		const setup = await openTab(store)
+		const first = await setup.logEntry(sck('first'))
+		const second = await setup.logEntry(sck('second'))
+		const [kept, other] = first.entryId < second.entryId ? [first, second] : [second, first]
+		let shown: readonly Revision[] = []
+		const tabA = await openTab(await openStore(name), (changes) => void (shown = changes.revisions ?? shown))
+		await (await openTab(await openStore(name))).deleteEntry(kept.entryId)
+		const before = await store.allRevisions()
+
+		await expect(tabA.answerDuplicate({ a: first, b: second }, 'same-session')).rejects.toBeInstanceOf(StaleDuplicateError)
+
+		expect(await store.allRevisions()).toHaveLength(before.length)
+		expect((await openTab(await openStore(name))).currentEntries.map((e) => e.entryId)).toEqual([other.entryId])
+		expect(shown).toHaveLength(before.length)
 	})
 })

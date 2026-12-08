@@ -1050,6 +1050,39 @@ async function runScenarios(browser) {
 		}
 	})
 
+	await scenario('z', 'Same session on a likely duplicate whose kept Entry another tab deleted saves nothing and says why', async () => {
+		const { phone, laptop } = devices
+		const before = new Set((await historyRows(phone)).map((r) => r.id))
+		await openPracticeForm(phone, 'shoonya')
+		await byTestId(phone, 'performed-at').fill('2026-12-08T18:00')
+		await saveForm(phone)
+		await openPracticeForm(laptop, 'shoonya')
+		await byTestId(laptop, 'performed-at').fill('2026-12-08T18:03')
+		await saveForm(laptop)
+		await syncLog(laptop, phone)
+		const pair = (await historyRows(phone)).filter((r) => !before.has(r.id)).map((r) => r.id.slice('entry-'.length))
+		assertEqual(pair.length, 2, 'phone: new Shoonya Entries after the sync')
+		const [kept, other] = [...pair].sort()
+		await openTab(phone, 'sync')
+		await waitForCount(phone.page.locator('[data-testid^="duplicate-e"]'), 1, 'phone: likely duplicates before the other tab deletes')
+
+		const tab = { name: 'phone-tab2', context: phone.context, page: await phone.context.newPage() }
+		tab.page.on('pageerror', (e) => pageErrors.push(`phone tab 2: ${e.message}`))
+		await tab.page.goto(BASE)
+		await openTab(tab, 'history')
+		await byTestId(tab, `entry-${kept}`).click()
+		await byTestId(tab, 'form-delete').click()
+		await byTestId(tab, 'screen-history').waitFor()
+		await tab.page.close()
+
+		await phone.page.locator('[data-testid^="duplicate-same-"]').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('deleted since this list was shown'), 'phone: toast for the stale likely duplicate')
+		await waitForCount(phone.page.locator('[data-testid^="duplicate-e"]'), 0, 'phone: likely duplicates after the refused answer')
+		const live = (await historyRows(phone)).map((r) => r.id.slice('entry-'.length))
+		assert(!live.includes(kept), `phone: the Entry the other tab deleted stays deleted, got ${JSON.stringify(live)}`)
+		assert(live.includes(other), `phone: the other Entry stays live, got ${JSON.stringify(live)}`)
+	})
+
 	await scenario('k', 'Every screen renders at 390 px wide in light and dark with no sideways scroll', async () => {
 		for (const scheme of ['light', 'dark']) {
 			for (const device of Object.values(devices)) {

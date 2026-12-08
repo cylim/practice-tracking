@@ -118,12 +118,21 @@ export function restoreRevision(history: readonly Revision[], revisionId: Revisi
 
 export type DuplicateAnswer = 'same-session' | 'different-sessions'
 
+/** A likely-duplicate answer about a pair whose Entries are no longer both live. */
+export class StaleDuplicateError extends Error {
+	constructor() {
+		super('One of these Entries was deleted since this list was shown, so nothing was saved.')
+		this.name = 'StaleDuplicateError'
+	}
+}
+
 /**
  * Answers a likely-duplicate flag about Entries `a` and `b`.
  * `same-session`: deletes the Entry that is not the survivor, with pairedWith = survivor.
  * The survivor is the Entry with the smaller entryId. An entryId never changes, so two devices
  * that answer separately delete the same side even when one of them edited a side first.
  * `different-sessions`: appends a copy of `a`'s winner with pairedWith = b.
+ * Throws StaleDuplicateError when either Entry is deleted, so a stale answer never deletes the other.
  */
 export function answerDuplicate(
 	historyA: readonly Revision[],
@@ -133,6 +142,7 @@ export function answerDuplicate(
 ): Revision {
 	const a = winnerOf(historyA)
 	const b = winnerOf(historyB)
+	if (a.deleted || b.deleted) throw new StaleDuplicateError()
 	if (answer === 'different-sessions') return successor(historyA, { ...a, pairedWith: b.entryId }, ctx)
 	return a.entryId < b.entryId ? deleteWithPair(historyB, a.entryId, ctx) : deleteWithPair(historyA, b.entryId, ctx)
 }

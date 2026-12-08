@@ -27,7 +27,7 @@ Run the type check and the unit tests:
 	npx tsc -b
 	npx vitest run
 
-The end-to-end run drives the built app in Chromium as two devices, `phone` and `laptop`, each with its own IndexedDB. It covers logging, the Warm-up warning, Log export and import, a Conflict, a likely duplicate, a spreadsheet edit, a Config import, a Routine with a Mandala, a reload, a device rename that creates no likely duplicate, a Routine ended and turned back on, a broken link hash, a decimal measure from a spreadsheet, a failed device rename, a Catalog edit during a save, keyboard selection on the heatmap, and the wide-screen navigation rail. It needs Chromium at `/usr/bin/chromium` and port 4317 free.
+The end-to-end run drives the built app in Chromium as two devices, `phone` and `laptop`, each with its own IndexedDB. It covers logging, the Warm-up warning, Log export and import, a Conflict, a likely duplicate, a likely duplicate answered after another tab deleted one side, a spreadsheet edit, a Config import, a Routine with a Mandala, a reload, a device rename that creates no likely duplicate, a Routine ended and turned back on, a broken link hash, a decimal measure from a spreadsheet, a failed device rename, a Catalog edit during a save, keyboard selection on the heatmap, and the wide-screen navigation rail. It needs Chromium at `/usr/bin/chromium` and port 4317 free.
 
 	npm run build
 	npm run e2e

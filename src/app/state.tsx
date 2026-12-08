@@ -138,10 +138,13 @@ export function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void
 
 	// Every change to an Entry reads its history from the Store, never from this render's `revisions`,
 	// and saves in the same transaction, so it builds on every earlier write, another tab's included.
+	// A failed write shows the Store too, so a change refused because another tab moved on shows what that tab did.
 	const reviseEntries = async <T extends readonly Revision[]>(entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => T): Promise<T> => {
-		const written = await store.reviseEntries(entryIds, build)
-		set({ revisions: await store.allRevisions() })
-		return written
+		try {
+			return await store.reviseEntries(entryIds, build)
+		} finally {
+			set({ revisions: await store.allRevisions() })
+		}
 	}
 	const reviseEntry = async (entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => Revision): Promise<Revision> =>
 		(await reviseEntries(entryIds, (historyOf) => [build(historyOf)] as const))[0]

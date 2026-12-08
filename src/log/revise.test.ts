@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { winningRevisions } from '../domain/entries'
 import { isEntryId, isRevisionId } from '../domain/ids'
 import type { DeviceId, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision } from '../domain/types'
-import { answerDuplicate, createEntry, deleteEntry, editEntry, nextRecordedAt, restoreRevision } from './revise'
+import { answerDuplicate, createEntry, deleteEntry, editEntry, nextRecordedAt, restoreRevision, StaleDuplicateError } from './revise'
 
 const NAGA = 'sck/naga/repetitions' as MeasureKey
 const MAHATH = 'sck/mahath-prana/repetitions' as MeasureKey
@@ -144,6 +144,22 @@ describe('answerDuplicate', () => {
 				deleted: true,
 				pairedWith: later.entryId,
 			})
+		}
+	})
+
+	it('writes nothing for either answer when one side is already deleted, whichever side is passed first', () => {
+		const smaller = { ...phoneEntry, entryId: 'e000000000001' as EntryId }
+		const larger = { ...laptopEntry, entryId: 'e000000000002' as EntryId }
+		const ctx = at('2026-12-07T23:10:00.000Z', 'phone')
+		for (const [deletedSide, liveSide] of [
+			[smaller, larger],
+			[larger, smaller],
+		] as const) {
+			const deletedHistory = [deletedSide, deleteEntry([deletedSide], at('2026-12-07T23:00:00.000Z', 'laptop'))]
+			for (const answer of ['same-session', 'different-sessions'] as const) {
+				expect(() => answerDuplicate(deletedHistory, [liveSide], answer, ctx)).toThrow(StaleDuplicateError)
+				expect(() => answerDuplicate([liveSide], deletedHistory, answer, ctx)).toThrow(StaleDuplicateError)
+			}
 		}
 	})
 
