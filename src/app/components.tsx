@@ -25,6 +25,17 @@ export function Flames({ done, target }: { done: number; target: number }) {
 	)
 }
 
+/** Decimal places of `n` as written, such as 2 for 15.25 and 7 for 1e-7. */
+function decimalPlaces(n: number): number {
+	const [mantissa = '', exponent = '0'] = String(n).split('e')
+	return Math.max(0, (mantissa.split('.')[1] ?? '').length - Number(exponent))
+}
+
+/** `value` plus a whole `delta`, kept to the decimal places of `value`: 2.3 - 1 is 1.3, not 1.2999999999999998. */
+function stepBy(value: number, delta: number): number {
+	return Number((value + delta).toFixed(Math.min(100, decimalPlaces(value))))
+}
+
 export function Stepper({
 	label,
 	value,
@@ -47,7 +58,7 @@ export function Stepper({
 				{label}
 			</label>
 			<div className="stepper">
-				<button type="button" className="stepper-btn" aria-label={`${label}: one less`} disabled={current <= min} onClick={() => onChange(Math.max(min, current - 1))}>
+				<button type="button" className="stepper-btn" aria-label={`${label}: one less`} disabled={current <= min} onClick={() => onChange(Math.max(min, stepBy(current, -1)))}>
 					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
 						<path d="M5 10h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
 					</svg>
@@ -70,7 +81,7 @@ export function Stepper({
 					}}
 					onFocus={(e) => e.currentTarget.select()}
 				/>
-				<button type="button" className="stepper-btn" aria-label={`${label}: one more`} onClick={() => onChange(current + 1)}>
+				<button type="button" className="stepper-btn" aria-label={`${label}: one more`} onClick={() => onChange(stepBy(current, 1))}>
 					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
 						<path d="M5 10h10M10 5v10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
 					</svg>

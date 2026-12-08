@@ -967,6 +967,26 @@ async function runScenarios(browser) {
 		await byTestId(phone, 'form-back').click()
 	})
 
+	await scenario('u2', 'The one less and one more buttons step a decimal measure to the exact decimal', async () => {
+		const phone = devices.phone
+		await openPracticeForm(phone, 'shoonya')
+		const minutes = byTestId(phone, 'measure-shoonya/minutes')
+		const stepper = minutes.locator('xpath=..')
+		await minutes.fill('2.3')
+		await stepper.getByRole('button', { name: /one less$/ }).click()
+		assertEqual(await minutes.inputValue(), '1.3', 'Shoonya minutes after one less from 2.3')
+		await minutes.fill('0.7')
+		await stepper.getByRole('button', { name: /one more$/ }).click()
+		assertEqual(await minutes.inputValue(), '1.7', 'Shoonya minutes after one more from 0.7')
+		await minutes.fill('15.125')
+		await stepper.getByRole('button', { name: /one more$/ }).click()
+		assertEqual(await minutes.inputValue(), '16.125', 'Shoonya minutes after one more from 15.125')
+		await minutes.fill('0.4')
+		await stepper.getByRole('button', { name: /one less$/ }).click()
+		assertEqual(await minutes.inputValue(), '0', 'Shoonya minutes after one less from 0.4 stops at 0')
+		await byTestId(phone, 'form-back').click()
+	})
+
 	await scenario('v', 'A device rename that IndexedDB fails to save shows an error and keeps the typed name', async () => {
 		const laptop = devices.laptop
 		await openTab(laptop, 'settings')
