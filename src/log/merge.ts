@@ -28,6 +28,8 @@ export interface ImportPlan {
 	readonly changes: readonly FieldChange[]
 	/** `edited` rows whose values equal what this device already has. Nothing to do. */
 	readonly unchangedEditedRows: number
+	/** Edited rows skipped because this device lacks the Revision they were exported from. */
+	readonly skippedEditedRows: number
 	/**
 	 * Rows this device already has: intact rows whose revisionId it holds, and `new` rows
 	 * whose practiceId, performedAt, values, and note equal a live Entry's.
@@ -227,6 +229,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 	const localById = new Map(local.map((r) => [r.revisionId, r]))
 	let alreadyPresent = 0
 	let unchangedEditedRows = 0
+	let skippedEditedRows = 0
 
 	// Intact rows. Content for a revisionId never depends on file order: a local copy wins,
 	// and two rows in the file that disagree are both left out.
@@ -284,11 +287,13 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		add(r)
 	}
 
-	// Edited rows go in Revision order, oldest first, so a later Revision's row is applied last
-	// whatever the row order in the file. New rows follow.
+	// Edited rows go in the order of the Revisions they were exported from, oldest first, so a later Revision's row is
+	// applied last whatever the row order in the file. The stored original decides, since a spreadsheet may have
+	// rounded the row's recordedAt. New rows follow.
+	const exportedFrom = (row: { readonly found: Revision }) => byId.get(row.found.revisionId) ?? row.found
 	const editedRows = parsed.rows
 		.filter((row) => row.kind === 'edited')
-		.sort((x, y) => (beats(x.found, y.found) ? 1 : beats(y.found, x.found) ? -1 : 0))
+		.sort((x, y) => (beats(exportedFrom(x), exportedFrom(y)) ? 1 : beats(exportedFrom(y), exportedFrom(x)) ? -1 : 0))
 	const newRows = parsed.rows.filter((row) => row.kind === 'new')
 	for (const row of [...editedRows, ...newRows]) {
 		if (row.kind === 'edited') {
@@ -304,11 +309,15 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 					line: row.line,
 					message: `Row was edited from a version of Entry ${found.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`,
 				})
+				skippedEditedRows++
 				continue
 			}
 			const superseded = original.revisionId !== winner.revisionId
 			const content = superseded ? applyRowEdits(winner, original, edited) : edited
-			if (sameContent(original, edited) || sameContent(winner, content)) {
+			// A Revision on the winner's line made from this row with the row's content means an earlier import applied it,
+			// and any later Revision is a newer decision.
+			const applied = [...lineage(winner, byId)].some((r) => r.parentRevisionId === found.revisionId && sameContent(r, edited))
+			if (applied || sameContent(original, edited) || sameContent(winner, content)) {
 				unchangedEditedRows++
 				continue
 			}
@@ -365,7 +374,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 	})
 
 	warnings.sort((a, b) => a.line - b.line)
-	return { incoming, spreadsheetEdits, changes, unchangedEditedRows, alreadyPresent, warnings, errors }
+	return { incoming, spreadsheetEdits, changes, unchangedEditedRows, skippedEditedRows, alreadyPresent, warnings, errors }
 }
 
 /** Two or more Revisions of one Entry that share a parent: changes made on devices that had not seen each other. */
@@ -408,6 +417,9 @@ export function findConflicts(revisions: readonly Revision[]): Conflict[] {
 		const losingAt = new Map<RevisionId | null, Revision[]>()
 		for (const leaf of history) {
 			if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue
+			// The same change made from the same version on the winner's line, such as one file imported on two devices.
+			const twin = (children.get(leaf.parentRevisionId) ?? []).some((s) => s !== leaf && winnerLine.has(s.revisionId) && sameContent(s, leaf))
+			if (twin) continue
 			// Walk up to where this branch leaves the winner's line.
 			let cur = leaf
 			for (const r of lineage(leaf, byId)) {

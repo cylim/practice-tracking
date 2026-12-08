@@ -491,6 +491,53 @@ describe('planImport of spreadsheet edits', () => {
 		}
 	})
 
+	it('applies edited rows in the order of their originals when a spreadsheet dropped milliseconds from recordedAt', async () => {
+		// Both Revisions fall in one second, so only their originals tell which came first. Repeat for random revisionIds.
+		for (let i = 0; i < 40; i++) {
+			const o = createEntry(sck(8, 'after shambavi'), phone('2026-12-07T23:10:00.500Z'))
+			const w = editEntry([o], sck(8, 'after shambavi, tired'), laptop('2026-12-07T23:05:00.000Z'))
+			const file = await roundTrip([o, w], (s) => dropMilliseconds(s).replaceAll('shambavi', 'Shambhavi'))
+			const { after } = importInto([o, w], file, phone('2026-12-09T00:00:00.000Z'))
+			expect(winningRevisions(after).get(o.entryId)?.note).toBe('after Shambhavi, tired')
+		}
+	})
+
+	it('does not reapply an imported row once the Entry was edited after that import', async () => {
+		const o = createEntry(sck(8), phone('2026-12-07T22:00:00.000Z'))
+		for (const change of [(s: string) => s.replace(/,8,/, ',6,'), (s: string) => s.replace(/,0,phone,/, ',1,phone,')]) {
+			const file = await roundTrip([o], change)
+			const imported = importInto([o], file, phone('2026-12-08T00:00:00.000Z')).after
+			const later = [...imported, editEntry(imported, sck(7), phone('2026-12-08T01:00:00.000Z'))]
+			const again = planImport(later, file, SEED_CATALOG, phone('2026-12-08T02:00:00.000Z'))
+			expect(again.spreadsheetEdits).toEqual([])
+			expect(again.unchangedEditedRows).toBe(1)
+
+			// A device that syncs that later edit before importing the file gets the same result.
+			const laptopFirst = importInto([o], exported(later), laptop('2026-12-08T03:00:00.000Z')).after
+			expect(planImport(laptopFirst, file, SEED_CATALOG, laptop('2026-12-08T04:00:00.000Z')).spreadsheetEdits).toEqual([])
+		}
+	})
+
+	it('shows no Conflict when two devices made the same change and one edited again later', async () => {
+		const o = createEntry(sck(8), phone('2026-12-07T22:00:00.000Z'))
+		const file = await roundTrip([o], (s) => s.replace(/,8,/, ',6,'))
+		const onPhone = importInto([o], file, phone('2026-12-08T00:00:00.000Z')).after
+		const onLaptop = importInto([o], file, laptop('2026-12-08T00:05:00.000Z')).after
+		const phoneLater = [...onPhone, editEntry(onPhone, sck(7), phone('2026-12-08T01:00:00.000Z'))]
+		expect(findConflicts(importInto(onLaptop, exported(phoneLater), laptop('2026-12-08T02:00:00.000Z')).after)).toEqual([])
+
+		const p6 = editEntry([o], sck(6), phone('2026-12-08T00:00:00.000Z'))
+		const l6 = editEntry([o], sck(6), laptop('2026-12-08T00:05:00.000Z'))
+		const p7 = editEntry([o, p6], sck(7), phone('2026-12-08T01:00:00.000Z'))
+		expect(findConflicts(importInto([o, l6], exported([o, p6, p7]), laptop('2026-12-08T02:00:00.000Z')).after)).toEqual([])
+	})
+
+	it('counts the edited rows it skipped for lack of an original', async () => {
+		const o = createEntry(sck(8), phone('2026-12-07T22:00:00.000Z'))
+		const plan = planImport([], await roundTrip([o], (s) => s.replace(/,8,/, ',6,')), SEED_CATALOG, laptop('2026-12-08T00:00:00.000Z'))
+		expect(plan.skippedEditedRows).toBe(1)
+	})
+
 	it('reports a concurrent edit back to an older value, and a concurrent delete after an Undo, as open Conflicts', () => {
 		const x0 = createEntry(sck(8), phone('2026-12-07T22:00:00.000Z'))
 		const x1 = editEntry([x0], sck(6), phone('2026-12-07T22:10:00.000Z'))

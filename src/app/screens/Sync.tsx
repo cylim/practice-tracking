@@ -221,6 +221,7 @@ function PlanCounts({ plan, errorCount }: { plan: ImportPlan; errorCount: number
 		['Spreadsheet edits to save', plan.spreadsheetEdits.length],
 		['Rows already on this device', plan.alreadyPresent],
 		['Edited rows that match this device', plan.unchangedEditedRows],
+		['Edited rows skipped, original missing', plan.skippedEditedRows],
 		['Rows with errors', errorCount],
 	]
 	return (
