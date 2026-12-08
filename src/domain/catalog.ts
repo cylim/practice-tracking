@@ -93,7 +93,8 @@ export function defaultValues(p: PracticeDef): Record<MeasureKey, number> {
 /**
  * Total minutes of one Entry, or null when its Practice records no time.
  * Minutes measures add up. A seconds measure that `multiplies` another measure
- * counts once per unit of it, so Yogasanas is postures x seconds.
+ * counts once per unit of it, so Yogasanas is postures x seconds. When the measure it
+ * multiplies was not recorded, the hold time adds nothing: a missing value is not 0.
  */
 export function entryMinutes(entry: Pick<Revision, 'practiceId' | 'values'>, catalog: Catalog): number | null {
 	const p = findPractice(catalog, entry.practiceId)
@@ -107,8 +108,8 @@ export function entryMinutes(entry: Pick<Revision, 'practiceId' | 'values'>, cat
 			if (value === undefined) continue
 			if (m.unit === 'minutes') add(value)
 			if (m.unit === 'seconds') {
-				const times = m.multiplies ? (entry.values[measureKey(p.id, m.multiplies, stepId)] ?? 0) : 1
-				add((value * times) / 60)
+				const times = m.multiplies ? entry.values[measureKey(p.id, m.multiplies, stepId)] : 1
+				if (times !== undefined) add((value * times) / 60)
 			}
 		}
 	}
