@@ -290,8 +290,6 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		.filter((row) => row.kind === 'edited')
 		.sort((x, y) => (beats(x.found, y.found) ? 1 : beats(y.found, x.found) ? -1 : 0))
 	const newRows = parsed.rows.filter((row) => row.kind === 'new')
-	// The newest version of each Entry known before any edit is applied: the Entry's winner here or a row in the file.
-	const newest = winningRevisions([...winningRevisions(byId.values()).values(), ...editedRows.map((row) => row.found)])
 	for (const row of [...editedRows, ...newRows]) {
 		if (row.kind === 'edited') {
 			const found = row.found
@@ -299,34 +297,25 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			const history = histories.get(found.entryId) ?? []
 			const winner = winningRevisions(history).get(found.entryId)
 			const original = byId.get(found.revisionId)
-			if (!original) {
-				// Without the original the changed cells are unknown, so only the newest version can be applied, as a whole.
-				// A Revision under this row with the row's content means an earlier import already applied it.
-				if (history.some((r) => r.parentRevisionId === found.revisionId && sameContent(r, edited))) {
-					unchangedEditedRows++
-					continue
-				}
-				if (newest.get(found.entryId) !== found) {
-					warnings.push({
-						line: row.line,
-						message: `Row was edited from an older version of Entry ${found.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the Log this file came from first, or edit the newest row of the Entry.`,
-					})
-					continue
-				}
+			if (!original || !winner) {
+				// Without the version the row was exported from, the cells the spreadsheet changed are unknown,
+				// and applying the whole row could undo a newer change. The edit arrives later through a device that has it.
+				warnings.push({
+					line: row.line,
+					message: `Row was edited from a version of Entry ${found.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`,
+				})
+				continue
 			}
-			const superseded = winner !== undefined && original !== undefined && original.revisionId !== winner.revisionId
+			const superseded = original.revisionId !== winner.revisionId
 			const content = superseded ? applyRowEdits(winner, original, edited) : edited
-			if ((original && sameContent(original, edited)) || (winner && sameContent(winner, content))) {
+			if (sameContent(original, edited) || sameContent(winner, content)) {
 				unchangedEditedRows++
 				continue
 			}
-			if (!winner) {
-				warnings.push({ line: row.line, message: `Edited row for Entry ${found.entryId}, which this device does not have.` })
-			} else if (superseded) {
+			if (superseded) {
 				warnings.push({ line: row.line, message: `Row was edited from an older version of Entry ${found.entryId}. The cells you changed were applied to the current version.` })
 			}
-			const before = original ?? winner
-			if (before) warnings.push(...damageWarnings(row.line, before, edited))
+			warnings.push(...damageWarnings(row.line, original, edited))
 			warnings.push(...contentWarnings(row.line, content, catalog))
 			write({
 				v: 1,
@@ -415,12 +404,10 @@ export function findConflicts(revisions: readonly Revision[]): Conflict[] {
 		const children = new Map<RevisionId | null, Revision[]>()
 		for (const r of history) children.set(r.parentRevisionId, [...(children.get(r.parentRevisionId) ?? []), r])
 
-		const winnerLineRevisions = [...lineage(winner, byId)]
-		const winnerLine = new Set(winnerLineRevisions.map((r) => r.revisionId))
+		const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId))
 		const losingAt = new Map<RevisionId | null, Revision[]>()
 		for (const leaf of history) {
-			// A leaf with the content of the winner or of a version the winner was built on loses nothing.
-			if (children.has(leaf.revisionId) || winnerLineRevisions.some((r) => sameContent(leaf, r))) continue
+			if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue
 			// Walk up to where this branch leaves the winner's line.
 			let cur = leaf
 			for (const r of lineage(leaf, byId)) {
