@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SEED_CATALOG, defaultValues, findPractice } from '../domain/catalog'
-import type { GroupId, MeasureId, MeasureKey, PracticeId, StepId } from '../domain/types'
+import type { Catalog, GroupId, MeasureId, MeasureKey, PracticeId, StepId } from '../domain/types'
 import { addPractice, addStep, canAddStep, catalogProblems, parseAllowed, uniqueId, updateMeasure, updatePractice, updateStep } from './catalog-edit'
 
 const HATHA = 'hatha-yoga' as GroupId
@@ -39,6 +39,12 @@ describe('addPractice', () => {
 		const { practiceId } = addPractice(hidden, { groupId: HATHA, name: 'Upa Yoga', measure: { kind: 'count', unit: 'minutes', default: 5 } })
 		expect(practiceId).toBe('upa-yoga-2')
 	})
+	it('never reuses the id of a Practice that a Config import dropped but measureKeys still names', () => {
+		const dropped: Catalog = { ...SEED_CATALOG, practices: SEED_CATALOG.practices.filter((p) => p.id !== 'upa-yoga') }
+		const { catalog, practiceId } = addPractice(dropped, { groupId: HATHA, name: 'Upa Yoga', measure: { kind: 'count', unit: 'minutes', default: 5 } })
+		expect(practiceId).toBe('upa-yoga-2')
+		expect(catalog.measureKeys.at(-1)).toBe('upa-yoga-2/minutes')
+	})
 })
 
 describe('addStep', () => {
@@ -47,6 +53,15 @@ describe('addStep', () => {
 		const p = findPractice(catalog, 'surya-shakti' as PracticeId)
 		expect(p?.steps.map((s) => s.name)).toEqual(['Slow', 'Fast', 'Cool down'])
 		expect(catalog.measureKeys).toEqual([...SEED_CATALOG.measureKeys, 'surya-shakti/cool-down/done'])
+	})
+	it('never reuses the id of a Step that a Config import dropped but measureKeys still names', () => {
+		const dropped: Catalog = {
+			...SEED_CATALOG,
+			practices: SEED_CATALOG.practices.map((p) => (p.id === 'surya-shakti' ? { ...p, steps: p.steps.filter((s) => s.id !== 'fast') } : p)),
+		}
+		const catalog = addStep(dropped, 'surya-shakti' as PracticeId, 'Fast', { kind: 'count', unit: 'cycles', default: 0 })
+		expect(findPractice(catalog, 'surya-shakti' as PracticeId)?.steps.map((s) => s.id)).toEqual(['slow', 'fast-2'])
+		expect(catalog.measureKeys).toEqual([...SEED_CATALOG.measureKeys, 'surya-shakti/fast-2/cycles'])
 	})
 	it('refuses a Practice that records values on itself', () => {
 		const upa = findPractice(SEED_CATALOG, 'upa-yoga' as PracticeId)

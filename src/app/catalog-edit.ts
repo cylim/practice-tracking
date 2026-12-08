@@ -35,6 +35,24 @@ function makeMeasure(m: NewMeasure): MeasureDef {
 		: { kind: 'count', id: m.unit as string as MeasureId, unit: m.unit, default: m.default }
 }
 
+// A Config import can drop a Practice or Step while `measureKeys` keeps its keys, and Entries in
+// the Log still use those keys. A new id must avoid every id the keys name, or old Entries would
+// attach to the new Practice or Step.
+
+/** Practice ids taken by the Catalog or named by a MeasureKey. */
+function takenPracticeIds(catalog: Catalog): string[] {
+	return [...catalog.practices.map((p) => p.id), ...catalog.measureKeys.map((k) => k.split('/')[0] ?? '')]
+}
+
+/** Step ids of a Practice taken by its Steps or named by a MeasureKey `<practiceId>/<stepId>/<measureId>`. */
+function takenStepIds(catalog: Catalog, practice: PracticeDef): string[] {
+	const inKeys = catalog.measureKeys.flatMap((k) => {
+		const [practiceId, stepId, measureId] = k.split('/')
+		return practiceId === practice.id && stepId !== undefined && measureId !== undefined ? [stepId] : []
+	})
+	return [...practice.steps.map((s) => s.id), ...inKeys]
+}
+
 function appendKeys(existing: readonly MeasureKey[], keys: readonly MeasureKey[]): MeasureKey[] {
 	const out = [...existing]
 	const seen = new Set(existing)
@@ -92,7 +110,7 @@ export type NewPractice =
 
 /** Adds a Practice at the end of its Group's list and appends its MeasureKeys. */
 export function addPractice(catalog: Catalog, input: NewPractice): { readonly catalog: Catalog; readonly practiceId: PracticeId } {
-	const id = uniqueId(input.name, catalog.practices.map((p) => p.id)) as PracticeId
+	const id = uniqueId(input.name, takenPracticeIds(catalog)) as PracticeId
 	const base = { id, groupId: input.groupId, name: input.name.trim() }
 	const practice: PracticeDef =
 		'measure' in input
@@ -124,7 +142,7 @@ export function addStep(catalog: Catalog, practiceId: PracticeId, name: string, 
 	let added: MeasureKey[] = []
 	const practices = catalog.practices.map((p) => {
 		if (p.id !== practiceId || !canAddStep(p)) return p
-		const stepId = uniqueId(name, p.steps.map((s) => s.id)) as StepId
+		const stepId = uniqueId(name, takenStepIds(catalog, p)) as StepId
 		const def = makeMeasure(measure)
 		added = [measureKey(p.id, def.id, stepId)]
 		return { ...p, steps: [...p.steps, { id: stepId, name: name.trim(), measures: [def] }] }
