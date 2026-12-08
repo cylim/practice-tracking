@@ -290,6 +290,8 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		.filter((row) => row.kind === 'edited')
 		.sort((x, y) => (beats(x.found, y.found) ? 1 : beats(y.found, x.found) ? -1 : 0))
 	const newRows = parsed.rows.filter((row) => row.kind === 'new')
+	// The newest version of each Entry known before any edit is applied: the Entry's winner here or a row in the file.
+	const newest = winningRevisions([...winningRevisions(byId.values()).values(), ...editedRows.map((row) => row.found)])
 	for (const row of [...editedRows, ...newRows]) {
 		if (row.kind === 'edited') {
 			const found = row.found
@@ -297,6 +299,21 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			const history = histories.get(found.entryId) ?? []
 			const winner = winningRevisions(history).get(found.entryId)
 			const original = byId.get(found.revisionId)
+			if (!original) {
+				// Without the original the changed cells are unknown, so only the newest version can be applied, as a whole.
+				// A Revision under this row with the row's content means an earlier import already applied it.
+				if (history.some((r) => r.parentRevisionId === found.revisionId && sameContent(r, edited))) {
+					unchangedEditedRows++
+					continue
+				}
+				if (newest.get(found.entryId) !== found) {
+					warnings.push({
+						line: row.line,
+						message: `Row was edited from an older version of Entry ${found.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the Log this file came from first, or edit the newest row of the Entry.`,
+					})
+					continue
+				}
+			}
 			const superseded = winner !== undefined && original !== undefined && original.revisionId !== winner.revisionId
 			const content = superseded ? applyRowEdits(winner, original, edited) : edited
 			if ((original && sameContent(original, edited)) || (winner && sameContent(winner, content))) {
@@ -398,10 +415,12 @@ export function findConflicts(revisions: readonly Revision[]): Conflict[] {
 		const children = new Map<RevisionId | null, Revision[]>()
 		for (const r of history) children.set(r.parentRevisionId, [...(children.get(r.parentRevisionId) ?? []), r])
 
-		const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId))
+		const winnerLineRevisions = [...lineage(winner, byId)]
+		const winnerLine = new Set(winnerLineRevisions.map((r) => r.revisionId))
 		const losingAt = new Map<RevisionId | null, Revision[]>()
 		for (const leaf of history) {
-			if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue
+			// A leaf with the content of the winner or of a version the winner was built on loses nothing.
+			if (children.has(leaf.revisionId) || winnerLineRevisions.some((r) => sameContent(leaf, r))) continue
 			// Walk up to where this branch leaves the winner's line.
 			let cur = leaf
 			for (const r of lineage(leaf, byId)) {

@@ -454,8 +454,60 @@ describe('planImport of spreadsheet edits', () => {
 		const reversed: ParsedLog = { rows: [...file.rows].reverse(), errors: [] }
 
 		for (const parsed of [file, reversed]) {
-			const { after } = importInto([], parsed, laptop('2026-12-09T00:00:00.000Z'))
+			const first = importInto([], parsed, laptop('2026-12-09T00:00:00.000Z'))
+			const { after } = first
 			expect(winningRevisions(after).get(original.entryId)).toMatchObject({ performedAt: '2026-12-08T06:00:00+08:00', values: { [NAGA]: 6 }, note: 'after Shambhavi' })
+			expect(first.plan.warnings.map((w) => w.message)).toContain(`Row was edited from an older version of Entry ${original.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the Log this file came from first, or edit the newest row of the Entry.`)
+			expect(findConflicts(after)).toEqual([])
+
+			// The same file again writes nothing and shows no Conflict.
+			for (const again of [file, reversed]) {
+				const second = planImport(after, again, SEED_CATALOG, laptop('2026-12-09T00:10:00.000Z'))
+				expect(second.spreadsheetEdits).toEqual([])
+				expect(second.changes).toEqual([])
+			}
+		}
+
+		// Two devices that each import the file, in opposite row orders, converge with no Conflict, also after a later edit.
+		const onPhone = importInto([], file, phone('2026-12-09T00:00:00.000Z')).after
+		const onLaptop = importInto([], reversed, laptop('2026-12-09T00:05:00.000Z')).after
+		const merged = importInto(onLaptop, exported(onPhone)).after
+		const mergedOtherWay = importInto(onPhone, exported(onLaptop), phone('2026-12-09T01:00:00.000Z')).after
+		expect(currentEntries(merged)).toEqual(currentEntries(mergedOtherWay))
+		expect(findConflicts(merged)).toEqual([])
+		const later = [...merged, editEntry(merged.filter((r) => r.entryId === original.entryId), { ...sck(4, 'after Shambhavi'), performedAt: '2026-12-08T06:00:00+08:00' as LocalDateTime }, laptop('2026-12-09T02:00:00.000Z'))]
+		expect(findConflicts(later)).toEqual([])
+		expect(planImport(later, file, SEED_CATALOG, laptop('2026-12-09T03:00:00.000Z')).spreadsheetEdits).toEqual([])
+	})
+
+	it('skips an edit made only to an older row when this device lacks that version', async () => {
+		const original = createEntry({ ...sck(8, 'after shambavi'), performedAt: '2026-12-08T07:00:00+08:00' as LocalDateTime }, phone('2026-12-07T23:10:00.000Z'))
+		const edit = editEntry([original], { ...sck(6, 'after shambavi'), performedAt: '2026-12-08T06:00:00+08:00' as LocalDateTime }, phone('2026-12-07T23:20:00.000Z'))
+		const oldRowOnly = await roundTrip([original, edit], (s) => s.split('\r\n').map((line) => (line.includes(`,${original.revisionId},`) && !line.includes(edit.revisionId) ? line.replace('shambavi', 'Shambhavi') : line)).join('\r\n'))
+		expect(oldRowOnly.rows.map((r) => r.kind).sort()).toEqual(['edited', 'intact'])
+		const { after, plan } = importInto([], oldRowOnly)
+		expect(plan.spreadsheetEdits).toEqual([])
+		expect(winningRevisions(after).get(original.entryId)).toMatchObject({ values: { [NAGA]: 6 }, note: 'after shambavi' })
+	})
+
+	it('skips an edited row whose original this device lacks when this device holds a newer version', async () => {
+		const original = createEntry(sck(8, 'after shambavi'), phone('2026-12-07T23:10:00.000Z'))
+		const file = await roundTrip([original], (s) => s.replaceAll('shambavi', 'Shambhavi'))
+		const newer = { ...editEntry([original], sck(5, 'evening'), laptop('2026-12-08T00:00:00.000Z')), parentRevisionId: null }
+		const { after, plan } = importInto([newer], file)
+		expect(plan.spreadsheetEdits).toEqual([])
+		expect(winningRevisions(after).get(original.entryId)).toMatchObject({ values: { [NAGA]: 5 }, note: 'evening' })
+	})
+
+	it('applies a spreadsheet edit on top of an offline edit in either sync order', async () => {
+		const r = createEntry(sck(8, 'after shambavi'), phone('2026-12-07T23:10:00.000Z'))
+		const file = await roundTrip([r], (s) => s.replaceAll('shambavi', 'Shambhavi'))
+		const phoneAfter = importInto([r], file, phone('2026-12-08T00:00:00.000Z')).after
+		const laptopEdit = editEntry([r], sck(7, 'after shambavi'), laptop('2026-12-08T00:30:00.000Z'))
+		const fileFirst = importInto(importInto([r, laptopEdit], file, laptop('2026-12-08T01:00:00.000Z')).after, exported(phoneAfter), laptop('2026-12-08T01:10:00.000Z')).after
+		const syncFirst = importInto(importInto([r, laptopEdit], exported(phoneAfter), laptop('2026-12-08T01:00:00.000Z')).after, file, laptop('2026-12-08T01:10:00.000Z')).after
+		for (const result of [fileFirst, syncFirst]) {
+			expect(winningRevisions(result).get(r.entryId)).toMatchObject({ values: { [NAGA]: 7 }, note: 'after Shambhavi' })
 		}
 	})
 
