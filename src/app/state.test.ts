@@ -1,0 +1,135 @@
+import 'fake-indexeddb/auto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DeviceId, DeviceSettings, EntryDraft, LocalDateTime, MeasureKey, PracticeId } from '../domain/types'
+import { encodeLogCsv } from '../log/csv'
+import { openStore, type Store } from '../store/db'
+import { downloadText } from './download'
+import { buildState } from './state'
+
+vi.mock('./download', () => ({ downloadText: vi.fn() }))
+
+let dbCount = 0
+const freshName = () => `practice-tracking-state-test-${++dbCount}`
+
+const device = (deviceName: string, deviceId: string): DeviceSettings => ({ deviceName, deviceId: deviceId as DeviceId, lastExportedAt: null })
+
+const sck = (note: string): EntryDraft => ({
+	practiceId: 'sck' as PracticeId,
+	performedAt: '2026-12-08T06:10:00+08:00' as LocalDateTime,
+	values: { ['sck/naga/repetitions' as MeasureKey]: 6 },
+	note,
+})
+
+const opened: Store[] = []
+afterEach(() => {
+	for (const store of opened.splice(0)) store.close()
+	vi.mocked(downloadText).mockClear()
+})
+
+/**
+ * One browser tab: the app state built once from the Store. It never re-renders, so its
+ * in-memory Log stays as it was when the tab loaded, like a tab that has not seen another tab's writes.
+ */
+async function openTab(store: Store) {
+	opened.push(store)
+	const [revisions, config, settings] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
+	return buildState({ store, revisions, config, device: settings }, () => {})
+}
+
+async function storeWithDevice(name: string, settings: DeviceSettings) {
+	const store = await openStore(name)
+	await store.setDevice(settings)
+	return store
+}
+
+/** A Store that, once armed, lets another tab commit right after the next call made through it returns. */
+function interleaved(store: Store) {
+	let otherTab: (() => Promise<unknown>) | null = null
+	const wrapped = {} as Record<string, unknown>
+	for (const [key, value] of Object.entries(store)) {
+		wrapped[key] = async (...args: unknown[]) => {
+			const result = await (value as (...a: unknown[]) => unknown)(...args)
+			const run = otherTab
+			otherTab = null
+			if (run) await run()
+			return result
+		}
+	}
+	return { store: wrapped as unknown as Store, arm: (run: () => Promise<unknown>) => void (otherTab = run) }
+}
+
+describe('exportLog', () => {
+	it("includes Revisions another tab saved after this tab loaded", async () => {
+		const name = freshName()
+		const tabA = await openTab(await storeWithDevice(name, device('phone', 'd0000000001')))
+		const tabB = await openTab(await openStore(name))
+		const saved = await tabB.logEntry(sck('from tab b'))
+
+		await tabA.exportLog()
+
+		const [call] = vi.mocked(downloadText).mock.calls
+		expect(call?.[1]).toContain(saved.revisionId)
+	})
+})
+
+describe('applyLogImport', () => {
+	async function previewSpreadsheetEdit(name: string) {
+		const store = await storeWithDevice(name, device('phone', 'd0000000001'))
+		const tab = await openTab(store)
+		const original = await tab.logEntry(sck('before sunrise'))
+		const config = await store.getConfig()
+		const edited = (await encodeLogCsv([original], config.catalog)).replace('before sunrise', 'after sunrise')
+		const preview = await tab.planLogImport(new File([edited], 'log.csv'))
+		expect(preview.plan.spreadsheetEdits).toHaveLength(1)
+		return { store, original, preview }
+	}
+
+	it('saves nothing and plans again when another tab saved since the preview', async () => {
+		const name = freshName()
+		const { store, preview } = await previewSpreadsheetEdit(name)
+		const tabB = await openTab(await openStore(name))
+		await tabB.logEntry(sck('from tab b'))
+		const before = await store.allRevisions()
+
+		const result = await (await openTab(store)).applyLogImport(preview)
+
+		expect('replanned' in result).toBe(true)
+		expect(await store.allRevisions()).toHaveLength(before.length)
+	})
+
+	it('never saves a plan that another tab made stale while the import was being confirmed', async () => {
+		const name = freshName()
+		const { store, original, preview } = await previewSpreadsheetEdit(name)
+		const tabB = await openTab(await openStore(name))
+		const racing = interleaved(store)
+		const tabA = await openTab(racing.store)
+		racing.arm(() => tabB.editEntry(original.entryId, sck('edited in tab b')))
+
+		await tabA.applyLogImport(preview)
+
+		// A plan saved onto a Log it was not made from branches off the old winner,
+		// so the import's edit and tab B's edit become a Conflict on one device.
+		const after = await openTab(await openStore(name))
+		expect(after.conflicts).toEqual([])
+		expect(after.history(original.entryId)).toHaveLength(3)
+	})
+})
+
+describe('editEntry', () => {
+	it('builds on an edit another tab saved while this tab was saving its own', async () => {
+		const name = freshName()
+		const store = await storeWithDevice(name, device('phone', 'd0000000001'))
+		const original = await (await openTab(store)).logEntry(sck('before sunrise'))
+		const tabB = await openTab(await openStore(name))
+		const racing = interleaved(store)
+		const tabA = await openTab(racing.store)
+		racing.arm(() => tabB.editEntry(original.entryId, sck('edited in tab b')))
+
+		await tabA.editEntry(original.entryId, sck('edited in tab a'))
+
+		// Each edit names the Revision it replaced, so two edits that both name the original are a Conflict.
+		const after = await openTab(await openStore(name))
+		expect(after.conflicts).toEqual([])
+		expect(after.history(original.entryId)).toHaveLength(3)
+	})
+})

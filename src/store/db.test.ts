@@ -36,13 +36,32 @@ describe('openStore', () => {
 		store.close()
 	})
 
-	it('reads the Revisions of one Entry', async () => {
+	it('hands build the Revisions of each named Entry and adds what it returns', async () => {
 		const store = await openStore(freshName())
 		const a = rev('r0000000000000001')
-		const b = rev('r0000000000000002', { parentRevisionId: a.revisionId } as Partial<Revision>)
 		const other = rev('r0000000000000003', { entryId: 'e000000000002' } as Partial<Revision>)
-		await store.addRevisions([a, other, b])
-		expect((await store.revisionsOf(a.entryId)).sort(byId)).toEqual([a, b])
+		await store.addRevisionsIfUnchanged(0, [a, other])
+		const b = rev('r0000000000000002', { parentRevisionId: a.revisionId } as Partial<Revision>)
+		const seen: Revision[][] = []
+		const written = await store.reviseEntries([a.entryId], (historyOf) => {
+			seen.push(historyOf(a.entryId), historyOf('e000000000009' as Revision['entryId']))
+			return [b]
+		})
+		expect(seen).toEqual([[a], []])
+		expect(written).toEqual([b])
+		expect((await store.allRevisions()).sort(byId)).toEqual([a, b, other])
+		store.close()
+	})
+
+	it('adds nothing when build throws', async () => {
+		const store = await openStore(freshName())
+		const a = rev('r0000000000000001')
+		await store.addRevisionsIfUnchanged(0, [a])
+		const failed = store.reviseEntries([a.entryId], () => {
+			throw new Error('no winner')
+		})
+		await expect(failed).rejects.toThrow('no winner')
+		expect(await store.allRevisions()).toEqual([a])
 		store.close()
 	})
 
@@ -51,18 +70,31 @@ describe('openStore', () => {
 		const a = rev('r0000000000000001')
 		const b = rev('r0000000000000002', { parentRevisionId: a.revisionId })
 		const c = rev('r0000000000000003', { entryId: 'e000000000002' as Revision['entryId'] })
-		expect(await store.addRevisions([a, b])).toBe(2)
-		expect(await store.addRevisions([b, c, c])).toBe(1)
-		expect(await store.addRevisions([])).toBe(0)
+		expect(await store.addRevisionsIfUnchanged(0, [a, b])).toBe(2)
+		expect(await store.addRevisionsIfUnchanged(2, [b, c, c])).toBe(1)
+		expect(await store.addRevisionsIfUnchanged(3, [])).toBe(0)
 		expect((await store.allRevisions()).sort(byId)).toEqual([a, b, c])
 		store.close()
+	})
+
+	it('adds nothing and returns null when another connection added Revisions since the basis', async () => {
+		const name = freshName()
+		const tabA = await openStore(name)
+		const tabB = await openStore(name)
+		const a = rev('r0000000000000001')
+		const b = rev('r0000000000000002', { entryId: 'e000000000002' as Revision['entryId'] })
+		await tabB.addRevisionsIfUnchanged(0, [a])
+		expect(await tabA.addRevisionsIfUnchanged(0, [b])).toBeNull()
+		expect(await tabA.allRevisions()).toEqual([a])
+		tabA.close()
+		tabB.close()
 	})
 
 	it('keeps the first stored copy when a revisionId comes again with other values', async () => {
 		const store = await openStore(freshName())
 		const a = rev('r0000000000000001')
-		await store.addRevisions([a])
-		expect(await store.addRevisions([rev('r0000000000000001', { note: 'changed' })])).toBe(0)
+		await store.addRevisionsIfUnchanged(0, [a])
+		expect(await store.addRevisionsIfUnchanged(1, [rev('r0000000000000001', { note: 'changed' })])).toBe(0)
 		expect(await store.allRevisions()).toEqual([a])
 		store.close()
 	})
@@ -77,7 +109,7 @@ describe('openStore', () => {
 			parentRevisionId: 'r0000000000000008' as Revision['revisionId'],
 		})
 		const yoga = rev('r000000000000000a', { practiceId: 'yogasanas' as Revision['practiceId'], values: { 'yogasanas/postures': 65, 'yogasanas/seconds': 15.5 } as Revision['values'] })
-		await store.addRevisions([deleted, yoga])
+		await store.addRevisionsIfUnchanged(0, [deleted, yoga])
 		expect((await store.allRevisions()).sort(byId)).toEqual([deleted, yoga])
 		store.close()
 	})
@@ -92,7 +124,7 @@ describe('openStore', () => {
 		const first = await openStore(name)
 		await first.setConfig(config)
 		await first.setDevice(device)
-		await first.addRevisions([rev('r0000000000000001')])
+		await first.addRevisionsIfUnchanged(0, [rev('r0000000000000001')])
 		first.close()
 
 		const second = await openStore(name)

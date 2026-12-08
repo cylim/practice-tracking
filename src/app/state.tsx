@@ -124,7 +124,7 @@ export function AppProvider({ children, loading, failed }: { children: ReactNode
 	return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }
 
-function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppState {
+export function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppState {
 	const { store, revisions, config, device } = data
 	const deviceName = device?.deviceName ?? ''
 	// The App shows only the naming form until the device has a name, so no write runs before then.
@@ -136,18 +136,15 @@ function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppS
 	const winners = winningRevisions(revisions)
 	const conflicts = findConflicts(revisions)
 
-	// Every write reads the Entry's history from the Store, never from this render's `revisions`,
-	// so an Undo or a second tap that runs after another write builds on that write.
-	const fresh = (entryId: EntryId) => store.revisionsOf(entryId)
-	const write = async (added: readonly Revision[]): Promise<number> => {
-		const count = await store.addRevisions(added)
+	// Every change to an Entry reads its history from the Store, never from this render's `revisions`,
+	// and saves in the same transaction, so it builds on every earlier write, another tab's included.
+	const reviseEntries = async <T extends readonly Revision[]>(entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => T): Promise<T> => {
+		const written = await store.reviseEntries(entryIds, build)
 		set({ revisions: await store.allRevisions() })
-		return count
+		return written
 	}
-	const writeOne = async (revision: Revision): Promise<Revision> => {
-		await write([revision])
-		return revision
-	}
+	const reviseEntry = async (entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => Revision): Promise<Revision> =>
+		(await reviseEntries(entryIds, (historyOf) => [build(historyOf)] as const))[0]
 	const saveConfig = async (next: Config) => {
 		await store.setConfig(next)
 		set({ config: next })
@@ -167,22 +164,20 @@ function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppS
 		openConflicts: conflicts.filter((c) => c.losing.length > 0),
 		duplicates: findDuplicates(revisions),
 		history,
-		logEntry: (draft) => writeOne(revise.createEntry(draft, ctx())),
-		editEntry: async (entryId, draft) => writeOne(revise.editEntry(await fresh(entryId), draft, ctx())),
-		deleteEntry: async (entryId) => writeOne(revise.deleteEntry(await fresh(entryId), ctx())),
-		restoreRevision: async (entryId, revisionId) => {
-			const written = revise.restoreRevision(await fresh(entryId), revisionId, ctx())
-			await write(written)
-			return written
-		},
-		answerDuplicate: async (pair, answer) => writeOne(revise.answerDuplicate(await fresh(pair.a.entryId), await fresh(pair.b.entryId), answer, ctx())),
+		logEntry: (draft) => reviseEntry([], () => revise.createEntry(draft, ctx())),
+		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf) => revise.editEntry(historyOf(entryId), draft, ctx())),
+		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf) => revise.deleteEntry(historyOf(entryId), ctx())),
+		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf) => revise.restoreRevision(historyOf(entryId), revisionId, ctx())),
+		answerDuplicate: (pair, answer) =>
+			reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => revise.answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),
 		saveConfig,
 		// The first name makes the deviceId. A rename keeps it, so Revisions from before and after stay one device's.
 		setDeviceName: (name) =>
 			setDevice({ deviceName: name.trim(), deviceId: device?.deviceId ?? newDeviceId(), lastExportedAt: device?.lastExportedAt ?? null }),
 		exportLog: async () => {
 			const now = new Date()
-			const csv = await encodeLogCsv(revisions, config.catalog)
+			// The Store, not this render's `revisions`, so the file holds what another tab saved too.
+			const csv = await encodeLogCsv(await store.allRevisions(), config.catalog)
 			downloadText(logFileName(deviceName, today(now)), csv, 'text/csv;charset=utf-8')
 			if (device) await setDevice({ ...device, lastExportedAt: now.toISOString() as UtcDateTime })
 		},
@@ -194,11 +189,12 @@ function buildState(data: Loaded, set: (changes: Partial<Loaded>) => void): AppS
 			return { fileName: file.name, windows1252Lines, parsed, plan: planImport(local, parsed, config.catalog, ctx()), errors: parsed.errors, basis: local.length }
 		},
 		applyLogImport: async (preview) => {
+			// The basis check and the save are one transaction, so another tab cannot write between them.
+			const saved = await store.addRevisionsIfUnchanged(preview.basis, [...preview.plan.incoming, ...preview.plan.spreadsheetEdits])
 			const local = await store.allRevisions()
-			if (local.length !== preview.basis) {
-				return { replanned: { ...preview, plan: planImport(local, preview.parsed, config.catalog, ctx()), basis: local.length } }
-			}
-			return { saved: await write([...preview.plan.incoming, ...preview.plan.spreadsheetEdits]) }
+			set({ revisions: local })
+			if (saved !== null) return { saved }
+			return { replanned: { ...preview, plan: planImport(local, preview.parsed, config.catalog, ctx()), basis: local.length } }
 		},
 		planConfigImport: async (file) => {
 			const result = parseConfigJson(await file.text(), config)
