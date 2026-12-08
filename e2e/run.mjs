@@ -2,7 +2,7 @@
 // Two browser contexts, "phone" and "laptop", each with its own IndexedDB, sync by exporting
 // and importing files, as docs/adr/0002-no-backend-files-are-the-sync.md describes.
 import { spawn } from 'node:child_process'
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -222,12 +222,6 @@ async function count(device, label) {
 // ---- Server ----
 
 async function startServer() {
-	try {
-		await access(join(ROOT, 'dist', 'index.html'))
-	} catch {
-		console.error('dist/index.html is missing. Run npm run build first.')
-		process.exit(1)
-	}
 	const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
 	let output = ''
 	server.stdout.on('data', (d) => (output += d))
@@ -277,9 +271,32 @@ async function scenario(id, title, run) {
 	}
 }
 
+/**
+ * Deletes the files an earlier run wrote and nothing else, since E2E_OUT may name any directory:
+ * screenshots such as 01-phone-name-device.png or failure-w-phone.png in OUT, and saved files such as
+ * laptop-12-practice-log.csv in FILES.
+ */
+async function clearEarlierRun() {
+	const own = [
+		[OUT, /^(\d{2,}|failure-\w+)-(phone|laptop)(-.+)?\.png$/],
+		[FILES, /^((phone|laptop)-\d+-.+|practice-log-edited\.csv)$/],
+	]
+	for (const [dir, pattern] of own) {
+		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			if (entry.isFile() && pattern.test(entry.name)) await rm(join(dir, entry.name))
+		}
+	}
+}
+
 async function main() {
-	await rm(OUT, { recursive: true, force: true })
+	try {
+		await access(join(ROOT, 'dist', 'index.html'))
+	} catch {
+		console.error('dist/index.html is missing. Run npm run build first.')
+		process.exit(1)
+	}
 	await mkdir(FILES, { recursive: true })
+	await clearEarlierRun()
 	const server = await startServer()
 	// The server runs detached, so it outlives this process unless stopped. Stop it however the run ends.
 	try {
