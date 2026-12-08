@@ -204,6 +204,33 @@ describe('diffConfig', () => {
 		])
 	})
 
+	it('describes a changed unit, kind, and multiplied measure, and a removed measure', () => {
+		const after = edited(
+			['catalog.practices.shoonya.measures.0.unit', 'seconds'],
+			['catalog.practices.sck.steps.nadha.measures.0', { kind: 'count', id: 'done', unit: 'times', default: 1 }],
+			['catalog.practices.yogasanas.measures', [{ kind: 'count', id: 'postures', unit: 'postures', default: 65 }]],
+		)
+		expect(diffConfig(SEED_CONFIG, after)).toEqual([
+			'Remove measure seconds from Yogasanas',
+			'Shakti Chalana Kriya Nadha Kriya done: kind done → count',
+			'Shakti Chalana Kriya Nadha Kriya done: unit none → times',
+			'Shoonya Meditation minutes: unit minutes → seconds',
+		])
+		expect(diffConfig(after, SEED_CONFIG)).toContain('Add measure seconds to Yogasanas')
+	})
+
+	it('describes a measure that starts or stops multiplying another', () => {
+		const plain = edited(['catalog.practices.yogasanas.measures.1', { kind: 'count', id: 'seconds', unit: 'seconds', default: 15 }])
+		expect(diffConfig(SEED_CONFIG, plain)).toEqual(['Yogasanas seconds: multiplies postures → nothing'])
+		expect(diffConfig(plain, SEED_CONFIG)).toEqual(['Yogasanas seconds: multiplies nothing → postures'])
+	})
+
+	it('is empty for a Config imported from its own export', () => {
+		const withRoutine = edited(['routines.+', shambhaviTwice])
+		const reimported = parseConfigJson(encodeConfigJson(withRoutine), withRoutine)
+		expect(reimported.ok && diffConfig(withRoutine, reimported.config)).toEqual([])
+	})
+
 	it('describes added, changed, and removed Routines', () => {
 		const withRoutine = edited(['routines.+', shambhaviTwice])
 		expect(diffConfig(SEED_CONFIG, withRoutine)).toEqual(['Add Routine Shambhavi Mahamudra Kriya 2 times a day since 2026-12-01, 40-day Mandala from 2026-12-01'])

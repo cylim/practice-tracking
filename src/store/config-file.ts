@@ -381,6 +381,15 @@ export function diffConfig(before: Config, after: Config): string[] {
 	return lines
 }
 
+/** Each field of a measure that the preview compares, in the order it reports changes. */
+const MEASURE_FIELDS: readonly [name: string, text: (m: MeasureDef) => string][] = [
+	['kind', (m) => m.kind],
+	['unit', (m) => (m.kind === 'count' ? m.unit : 'none')],
+	['default', (m) => String(m.default)],
+	['allowed', (m) => (m.kind === 'count' && m.allowed ? m.allowed.join(', ') : 'any')],
+	['multiplies', (m) => (m.kind === 'count' && m.multiplies !== undefined ? m.multiplies : 'nothing')],
+]
+
 function diffMeasures(before: readonly MeasureDef[], after: readonly MeasureDef[], owner: string, lines: string[]): void {
 	const old = new Map(before.map((m) => [m.id, m]))
 	for (const m of after) {
@@ -389,10 +398,12 @@ function diffMeasures(before: readonly MeasureDef[], after: readonly MeasureDef[
 			lines.push(`Add measure ${m.id} to ${owner}`)
 			continue
 		}
-		if (was.default !== m.default) lines.push(`${owner} ${m.id}: default ${was.default} → ${m.default}`)
-		const allowed = (d: MeasureDef) => (d.kind === 'count' && d.allowed ? d.allowed.join(', ') : 'any')
-		if (allowed(was) !== allowed(m)) lines.push(`${owner} ${m.id}: allowed ${allowed(was)} → ${allowed(m)}`)
+		for (const [name, text] of MEASURE_FIELDS) {
+			if (text(was) !== text(m)) lines.push(`${owner} ${m.id}: ${name} ${text(was)} → ${text(m)}`)
+		}
 	}
+	const kept = new Set(after.map((m) => m.id))
+	for (const m of before) if (!kept.has(m.id)) lines.push(`Remove measure ${m.id} from ${owner}`)
 }
 
 const timesPerDay = (n: number) => (n === 1 ? 'once a day' : `${n} times a day`)
