@@ -205,6 +205,32 @@ describe('encodeLogCsv', () => {
 		expect(parsed.errors).toEqual([])
 		expect(intactRevisions(parsed.rows)).toEqual([odd])
 	})
+
+	it('picks the comma delimiter when a quoted column name holds many semicolons and a line break', async () => {
+		const key = k(`odd/${';'.repeat(80)}\nend`)
+		const catalog = { ...SEED_CATALOG, measureKeys: [...SEED_CATALOG.measureKeys, key] }
+		const odd = rev({ ...shoonya, values: { [key]: 1 } })
+		const parsed = await parseLogCsv(await encodeLogCsv([odd], catalog), catalog)
+		expect(parsed.errors).toEqual([])
+		expect(intactRevisions(parsed.rows)).toEqual([odd])
+	})
+
+	it('picks the semicolon delimiter when a quoted column name holds many commas', async () => {
+		const key = k(`odd/${','.repeat(80)}`)
+		const catalog = { ...SEED_CATALOG, measureKeys: [...SEED_CATALOG.measureKeys, key] }
+		const odd = rev({ ...shoonya, values: { [key]: 1 } })
+		let quoted = false
+		const csv = [...(await encodeLogCsv([odd], catalog))]
+			.map((c) => {
+				if (c === '"') quoted = !quoted
+				return c === ',' && !quoted ? ';' : c
+			})
+			.join('')
+		expect(csv).toContain(`;"m:odd/${','.repeat(80)}";`)
+		const parsed = await parseLogCsv(csv, catalog)
+		expect(parsed.errors).toEqual([])
+		expect(intactRevisions(parsed.rows)).toEqual([odd])
+	})
 })
 
 describe('parseLogCsv round trip', () => {

@@ -387,12 +387,22 @@ function resolvePractice(practiceIdText: string, nameText: string, catalog: Cata
 	throw new RowProblem(`The Catalog has no Practice "${practiceIdText || nameText.trim()}".`)
 }
 
-/** Comma, or semicolon when the header line has more semicolons than commas, as Excel writes in some locales. */
+/**
+ * Comma, or semicolon when the header record has more semicolons than commas outside quotes, as Excel writes in some
+ * locales. A quoted column name can hold either character and a line break, so only unquoted characters count.
+ */
 function detectDelimiter(text: string): ',' | ';' {
-	const end = text.search(/[\r\n]/)
-	const header = end === -1 ? text : text.slice(0, end)
-	const count = (c: string) => header.split(c).length - 1
-	return count(';') > count(',') ? ';' : ','
+	let commas = 0
+	let semicolons = 0
+	let quoted = false
+	for (const c of text) {
+		if (c === '"') quoted = !quoted
+		else if (quoted) continue
+		else if (c === ',') commas++
+		else if (c === ';') semicolons++
+		else if (c === '\r' || c === '\n') break
+	}
+	return semicolons > commas ? ';' : ','
 }
 
 /** RFC 4180 records with the 1-based line each starts on. Accepts CRLF, LF, or CR record ends. */
