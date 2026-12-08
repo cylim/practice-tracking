@@ -116,7 +116,7 @@ function FilePicker({ label, accept, testId, onFile }: { label: string; accept: 
 			<button type="button" className="btn" onClick={() => input.current?.click()} data-testid={testId}>
 				{label}
 			</button>
-			<input ref={input} type="file" accept={accept} className="visually-hidden" tabIndex={-1} aria-label={label} onChange={pick} data-testid={`${testId}-input`} />
+			<input ref={input} type="file" accept={accept} className="visually-hidden" tabIndex={-1} aria-hidden="true" onChange={pick} data-testid={`${testId}-input`} />
 		</>
 	)
 }
