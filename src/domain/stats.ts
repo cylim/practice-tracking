@@ -109,14 +109,18 @@ export interface PeriodTotal {
 }
 
 export function totals(entries: readonly Entry[], catalog: Catalog, by: 'week' | 'month'): PeriodTotal[] {
-	const kinds = new Map<MeasureKey, MeasureDef['kind']>()
+	// The summed measures of each Practice. An Entry counts only its own Practice's measures,
+	// so a value under another Practice's MeasureKey stays in the Revision but adds to no total.
+	const kinds = new Map<PracticeId, Map<MeasureKey, MeasureDef['kind']>>()
 	const order = new Map<PracticeId, number>()
 	// A hold time per Posture is the same in every Entry, so it never adds up. `minutes` counts it.
 	const summed = (m: MeasureDef) => !(m.kind === 'count' && m.multiplies)
 	catalog.practices.forEach((p, i) => {
 		order.set(p.id, i)
-		for (const m of p.measures) if (summed(m)) kinds.set(measureKey(p.id, m.id), m.kind)
-		for (const s of p.steps) for (const m of s.measures) if (summed(m)) kinds.set(measureKey(p.id, m.id, s.id), m.kind)
+		const own = new Map<MeasureKey, MeasureDef['kind']>()
+		for (const m of p.measures) if (summed(m)) own.set(measureKey(p.id, m.id), m.kind)
+		for (const s of p.steps) for (const m of s.measures) if (summed(m)) own.set(measureKey(p.id, m.id, s.id), m.kind)
+		kinds.set(p.id, own)
 	})
 
 	interface Group {
@@ -137,8 +141,9 @@ export function totals(entries: readonly Entry[], catalog: Catalog, by: 'week' |
 			groups.set(id, g)
 		}
 		g.entries++
+		const own = kinds.get(e.practiceId)
 		for (const [key, value] of Object.entries(e.values) as [MeasureKey, number][]) {
-			const kind = kinds.get(key)
+			const kind = own?.get(key)
 			if (kind === 'count') g.sums[key] = (g.sums[key] ?? 0) + value
 			else if (kind === 'done') g.sums[key] = (g.sums[key] ?? 0) + (value === 1 ? 1 : 0)
 		}

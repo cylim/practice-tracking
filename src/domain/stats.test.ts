@@ -331,6 +331,16 @@ describe('warmupWarning', () => {
 	})
 })
 
+describe('totals of a value under another Practice\'s MeasureKey', () => {
+	it('leaves it out of the Entry\'s totals and keeps it in the Revision', () => {
+		const shoonya = entry('shoonya', '2026-12-08T06:00:00+08:00', { 'shoonya/minutes': 15, 'sck/naga/repetitions': 8 })
+		const [t] = totals([shoonya], SEED_CATALOG, 'week')
+		expect(t?.sums).toEqual({ 'shoonya/minutes': 15 })
+		expect(t?.minutes).toBe(15)
+		expect(shoonya.values).toEqual({ 'shoonya/minutes': 15, 'sck/naga/repetitions': 8 })
+	})
+})
+
 describe('totals of a per-Posture hold time', () => {
 	it('adds Postures and minutes across Entries but not the seconds each Posture is held', () => {
 		const yogasanas = () => entry('yogasanas', '2026-12-08T06:00:00+08:00', { 'yogasanas/postures': 65, 'yogasanas/seconds': 15 })
