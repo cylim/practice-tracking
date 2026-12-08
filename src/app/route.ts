@@ -11,8 +11,14 @@ export type Route =
 
 export const TABS: readonly Tab[] = ['today', 'history', 'stats', 'sync', 'settings']
 
+/** Reads a route from a location hash. A hash this app did not write, such as one with a broken `%` escape, opens Today. */
 export function parseHash(hash: string): Route {
-	const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
+	let parts: string[]
+	try {
+		parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
+	} catch {
+		return { screen: 'today' }
+	}
 	const [head, arg] = parts
 	if (head === 'log' && arg) return { screen: 'new-entry', practiceId: arg as PracticeId }
 	if (head === 'entry' && arg) return { screen: 'edit-entry', entryId: arg as EntryId }
