@@ -79,5 +79,5 @@ A fixed run of consecutive days, usually 40, over which a **Practitioner** keeps
 _Avoid_: challenge, streak
 
 **Streak**:
-The number of consecutive days, ending today, on which a **Practice** has at least one **Entry**.
+The number of consecutive days, counted back from today, on which a **Practice** has at least one **Entry**. Today without an **Entry** does not break the **Streak**. Until the **Practitioner** logs today, the count starts from yesterday.
 _Avoid_: run, chain

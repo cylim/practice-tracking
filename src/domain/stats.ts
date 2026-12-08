@@ -34,7 +34,7 @@ function countsByDay(entries: readonly Entry[], practiceId: PracticeId): Map<Loc
 	return counts
 }
 
-/** Consecutive days, ending today, with at least one Entry of the Practice. Today without an Entry does not break it if yesterday had one. */
+/** Consecutive days, counted back from today, with at least one Entry of the Practice. Today without an Entry does not break it if yesterday had one. */
 export function streak(entries: readonly Entry[], practiceId: PracticeId, today: LocalDate): number {
 	const counts = countsByDay(entries, practiceId)
 	let day = counts.has(today) ? today : addDays(today, -1)
