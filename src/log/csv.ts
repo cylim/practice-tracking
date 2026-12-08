@@ -32,7 +32,10 @@ const TRAILING_COLUMNS = ['note', 'deleted', 'device', 'deviceId', 'entryId', 'r
 const MEASURE_PREFIX = 'm:'
 const BOM = '﻿'
 const UNIT_SEPARATOR = '\u001f'
-/** A note starting with one of these gets one leading apostrophe, so a spreadsheet never runs it as a formula. */
+/**
+ * A text cell a person names (note, device, practice, practiceId) starting with one of these gets one
+ * leading apostrophe, so a spreadsheet never runs it as a formula. Import removes it.
+ */
 const FORMULA_START = /^[=+\-@']/
 
 // ---------------------------------------------------------------------------
@@ -68,17 +71,17 @@ export async function encodeLogCsv(revisions: readonly Revision[], catalog: Cata
 			day,
 			isoWeek(day),
 			day.slice(0, 7),
-			findPractice(catalog, r.practiceId)?.name ?? '',
+			guardText(findPractice(catalog, r.practiceId)?.name ?? ''),
 			minutes === null ? '' : String(Math.round(minutes * 100) / 100),
 			r.performedAt,
-			r.practiceId,
+			guardText(r.practiceId),
 			...measureKeys.map((k) => {
 				const value = r.values[k]
 				return value === undefined ? '' : String(value)
 			}),
-			guardNote(normalizeNote(r.note)),
+			guardText(normalizeNote(r.note)),
 			r.deleted ? '1' : '0',
-			r.device,
+			guardText(r.device),
 			r.deviceId,
 			r.entryId,
 			r.revisionId,
@@ -101,11 +104,11 @@ function quoteField(value: string): string {
 	return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
 }
 
-function guardNote(note: string): string {
-	return FORMULA_START.test(note) ? `'${note}` : note
+function guardText(text: string): string {
+	return FORMULA_START.test(text) ? `'${text}` : text
 }
 
-function unguardNote(cell: string): string {
+function unguardText(cell: string): string {
 	return cell.startsWith("'") && FORMULA_START.test(cell.slice(1)) ? cell.slice(1) : cell
 }
 
@@ -292,13 +295,13 @@ async function parseRow(
 		if (value === null) throw new RowProblem(`${name} is "${raw}", which is not a number.`)
 		values[name.slice(MEASURE_PREFIX.length) as MeasureKey] = value
 	}
-	const note = normalizeNote(unguardNote(cell('note')))
+	const note = normalizeNote(unguardText(cell('note')))
 	const deleted = parseFlag(cell('deleted'), 'deleted')
-	const practiceIdText = cell('practiceId').trim()
+	const practiceIdText = unguardText(cell('practiceId').trim())
 
 	const entryIdText = cell('entryId').trim()
 	if (entryIdText === '') {
-		const practiceId = resolvePractice(practiceIdText, cell('practice'), catalog)
+		const practiceId = resolvePractice(practiceIdText, unguardText(cell('practice').trim()), catalog)
 		return { kind: 'new', line, draft: { practiceId, performedAt, values, note }, deleted }
 	}
 
@@ -317,7 +320,7 @@ async function parseRow(
 		entryId: parseEntryId(entryIdText, 'entryId'),
 		parentRevisionId: optional(cell('parentRevisionId'), (s) => parseRevisionId(s, 'parentRevisionId')),
 		recordedAt,
-		device: cell('device'),
+		device: unguardText(cell('device')),
 		deviceId: parseDeviceId(cell('deviceId').trim()),
 		deleted,
 		practiceId: practiceIdText as PracticeId,

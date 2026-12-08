@@ -252,6 +252,42 @@ describe('parseLogCsv round trip', () => {
 		expect(intactRevisions(parsed.rows)).toEqual([formula, quoted, tired])
 	})
 
+	describe('with a device, Practice name, and Practice id that look like formulas', () => {
+		const shoonyaDef = SEED_CATALOG.practices.find((p) => p.id === 'shoonya')
+		if (!shoonyaDef) throw new Error('no shoonya in the seed Catalog')
+		const catalog = { ...SEED_CATALOG, practices: [...SEED_CATALOG.practices, { ...shoonyaDef, id: '+shoonya' as PracticeId, name: '=Shoonya' }] }
+		const formula = rev({ ...shoonya, practiceId: '+shoonya' as PracticeId, device: '=1+1' })
+		const quoted = rev({ ...suryaShakti, device: "'quoted" })
+		const dashed = rev({ ...yogasanas, device: '-phone' })
+		const at = rev({ ...sck, device: '@phone' })
+
+		it('writes each with one leading apostrophe', async () => {
+			const t = table(await encodeLogCsv([formula], catalog))
+			const row = t.rows[0] ?? []
+			expect([row[t.header.indexOf('practice')], row[t.header.indexOf('practiceId')], row[t.header.indexOf('device')]]).toEqual([
+				"'=Shoonya",
+				"'+shoonya",
+				"'=1+1",
+			])
+			const devices = table(await encodeLogCsv([at, quoted, dashed], catalog))
+			expect(devices.rows.map((r) => r[devices.header.indexOf('device')])).toEqual(["'@phone", "''quoted", "'-phone"])
+		})
+
+		it('reads them back as intact Revisions equal to the input', async () => {
+			const parsed = await parseLogCsv(await encodeLogCsv([formula, quoted, dashed, at], catalog), catalog)
+			expect(parsed.errors).toEqual([])
+			expect(parsed.rows.map((r) => r.kind)).toEqual(['intact', 'intact', 'intact', 'intact'])
+			expect(intactRevisions(parsed.rows)).toEqual([at, quoted, dashed, formula])
+		})
+
+		it('resolves a new row by the guarded Practice name it copied from an exported row', async () => {
+			const t = table(await encodeLogCsv([formula], catalog))
+			for (const column of ['practiceId', 'entryId', 'revisionId', 'deviceId', 'sum']) setCell(t, 0, column, '')
+			const [row] = (await parseLogCsv(toCsv(t.header, t.rows), catalog)).rows
+			expect(row?.kind === 'new' && row.draft.practiceId).toBe('+shoonya')
+		})
+	})
+
 	it('keeps an apostrophe a spreadsheet user typed before ordinary text', async () => {
 		const t = table(await encodeLogCsv([shoonya], SEED_CATALOG))
 		setCell(t, 0, 'note', "'quiet")

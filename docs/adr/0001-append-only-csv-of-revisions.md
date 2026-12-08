@@ -20,7 +20,7 @@ A device sets `recordedAt` to the later of its clock and 1 ms after the entry's 
 - `sum` is a checksum of the row's parsed values, `deviceId` included, right after `device`. A mismatch means the row was changed outside the app.
 - `pairedWith` records the practitioner's answer to a likely-duplicate flag, so other devices do not ask again.
 - `v` is the row format version. Ids carry a letter prefix, so spreadsheets never read them as numbers.
-- The file is UTF-8 with a byte-order mark and RFC 4180 quoting. A note that starts with `=`, `+`, `-`, or `@` gets one leading apostrophe on export, and import removes it.
+- The file is UTF-8 with a byte-order mark and RFC 4180 quoting, header included. A text cell that a person names, which is `note`, `device`, `practice`, or `practiceId`, gets one leading apostrophe on export when it starts with `=`, `+`, `-`, `@`, or an apostrophe, so a spreadsheet never runs it as a formula. Import removes that apostrophe, so `device` and `sum` round-trip unchanged. Measure cells stay numbers.
 
 ## Spreadsheet edits
 
