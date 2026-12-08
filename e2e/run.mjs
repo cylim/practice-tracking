@@ -214,6 +214,35 @@ async function syncLog(from, to) {
 	await confirmLogImport(to)
 }
 
+/**
+ * Holds back every IndexedDB commit on the device: 'complete' listeners wait until the page calls
+ * window.releaseCommits(), so a write stays pending while the test acts.
+ */
+async function holdCommits(device) {
+	await device.page.evaluate(() => {
+		const add = EventTarget.prototype.addEventListener
+		const held = []
+		let released = false
+		IDBTransaction.prototype.addEventListener = function (type, listener, options) {
+			const run = (e) => listener.call(this, e)
+			const late = type === 'complete' ? (e) => (released ? run(e) : held.push(() => run(e))) : listener
+			return add.call(this, type, late, options)
+		}
+		window.releaseCommits = () => {
+			released = true
+			delete IDBTransaction.prototype.addEventListener
+			for (const run of held.splice(0)) run()
+		}
+	})
+}
+
+/** Adds a Practice with the Settings add form, which leaves the Catalog edit unsaved. */
+async function addCatalogPractice(device, name) {
+	await byTestId(device, 'catalog-practice-add').click()
+	await byTestId(device, 'new-practice-name').fill(name)
+	await byTestId(device, 'new-practice-add').click()
+}
+
 async function count(device, label) {
 	const row = byTestId(device, 'import-counts').locator('.count', { hasText: label })
 	return Number(await row.locator('dd').textContent())
@@ -965,27 +994,33 @@ async function runScenarios(browser) {
 	await scenario('w', 'A Catalog edit typed while Save Catalog is pending stays unsaved', async () => {
 		const phone = devices.phone
 		await openTab(phone, 'settings')
-		const addPractice = async (name) => {
-			await byTestId(phone, 'catalog-practice-add').click()
-			await byTestId(phone, 'new-practice-name').fill(name)
-			await byTestId(phone, 'new-practice-add').click()
-		}
-		await addPractice('Nadi Shuddhi')
-		// Hold back every IndexedDB commit, so the Catalog write stays pending until the test releases it.
-		await phone.page.evaluate(() => {
-			const add = EventTarget.prototype.addEventListener
-			const held = []
-			IDBTransaction.prototype.addEventListener = function (type, listener, options) {
-				const late = type === 'complete' ? (e) => held.push(() => listener.call(this, e)) : listener
-				return add.call(this, type, late, options)
-			}
-			window.releaseCommits = () => {
-				delete IDBTransaction.prototype.addEventListener
-				for (const run of held.splice(0)) run()
-			}
-		})
+		await addCatalogPractice(phone, 'Nadi Shuddhi')
+		// A 'complete' listener on a transaction that ends after the release still runs.
+		await holdCommits(phone)
+		const lateListenerRan = await phone.page.evaluate(
+			() =>
+				new Promise((resolve) => {
+					const open = indexedDB.open('e2e-hold-check')
+					open.onupgradeneeded = () => open.result.createObjectStore('s')
+					open.onsuccess = () => {
+						const db = open.result
+						const tx = db.transaction('s', 'readwrite')
+						tx.objectStore('s').put(1, 'k')
+						const done = (ran) => {
+							db.close()
+							indexedDB.deleteDatabase('e2e-hold-check')
+							resolve(ran)
+						}
+						tx.addEventListener('complete', () => done(true))
+						window.releaseCommits()
+						setTimeout(() => done(false), 2000)
+					}
+				}),
+		)
+		assert(lateListenerRan, 'a complete listener added before releaseCommits() runs when its transaction ends after the release')
+		await holdCommits(phone)
 		await byTestId(phone, 'catalog-save').click()
-		await addPractice('Bhramari')
+		await addCatalogPractice(phone, 'Bhramari')
 		await phone.page.evaluate(() => window.releaseCommits())
 		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Catalog saved'), 'phone: Catalog saved toast')
 		await byTestId(phone, 'edit-practice-bhramari').waitFor()
