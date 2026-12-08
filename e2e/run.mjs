@@ -2,8 +2,8 @@
 // Two browser contexts, "phone" and "laptop", each with its own IndexedDB, sync by exporting
 // and importing files, as docs/adr/0002-no-backend-files-are-the-sync.md describes.
 import { spawn } from 'node:child_process'
-import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { access, appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
@@ -12,6 +12,8 @@ const PORT = Number(process.env.E2E_PORT ?? 4317)
 const BASE = `http://localhost:${PORT}/`
 const OUT = process.env.E2E_OUT ?? '/tmp/practice-tracking-e2e'
 const FILES = join(OUT, 'files')
+/** Lists, one per line, every file this harness wrote in OUT, so the next run deletes those and nothing else. */
+const WRITTEN = join(OUT, '.practice-tracking-e2e-written')
 const TIMEZONE = 'Asia/Singapore'
 /** Both devices start their clocks here, 10:00 local time on a Tuesday. */
 const START = new Date('2026-12-08T10:00:00+08:00')
@@ -125,7 +127,7 @@ async function newDevice(browser, name) {
 /** Saves what a 390x844 phone shows. `focus` scrolls that element into view first; otherwise the top of the screen. */
 async function shot(device, label, focus) {
 	shotNumber++
-	const file = join(OUT, `${String(shotNumber).padStart(2, '0')}-${device.name}-${label}.png`)
+	const file = await own(join(OUT, `${String(shotNumber).padStart(2, '0')}-${device.name}-${label}.png`))
 	if (focus) await focus.evaluate((el) => el.scrollIntoView({ block: 'center' }))
 	await device.page.screenshot({ path: file, animations: 'disabled' })
 }
@@ -185,7 +187,7 @@ async function download(device, testId) {
 	const path = await file.path()
 	const buffer = await readFile(path)
 	const name = file.suggestedFilename()
-	await writeFile(join(FILES, `${device.name}-${shotNumber}-${name}`), buffer)
+	await writeFile(await own(join(FILES, `${device.name}-${shotNumber}-${name}`)), buffer)
 	return { name, buffer }
 }
 
@@ -295,26 +297,30 @@ async function scenario(id, title, run) {
 		results.push({ id, title, ok: false, error })
 		console.log(`FAIL ${id}. ${title}\n  ${String(error instanceof AssertionError ? error.message : error.stack).replace(/\n/g, '\n  ')}`)
 		for (const device of Object.values(devices)) {
-			await device.page.screenshot({ path: join(OUT, `failure-${id}-${device.name}.png`), fullPage: true }).catch(() => {})
+			await device.page.screenshot({ path: await own(join(OUT, `failure-${id}-${device.name}.png`)), fullPage: true }).catch(() => {})
 		}
 	}
 }
 
+/** Records `path` in WRITTEN before the harness writes it, and returns it. */
+async function own(path) {
+	await appendFile(WRITTEN, `${relative(OUT, path)}\n`)
+	return path
+}
+
 /**
- * Deletes the files an earlier run wrote and nothing else, since E2E_OUT may name any directory:
- * screenshots such as 01-phone-name-device.png or failure-w-phone.png in OUT, and saved files such as
- * laptop-12-practice-log.csv in FILES.
+ * Deletes the files the last run listed in WRITTEN and nothing else, since E2E_OUT may name any directory.
+ * A listed path that leads outside OUT is ignored.
  */
 async function clearEarlierRun() {
-	const own = [
-		[OUT, /^(\d{2,}|failure-\w+)-(phone|laptop)(-.+)?\.png$/],
-		[FILES, /^((phone|laptop)-\d+-.+|practice-log-edited\.csv)$/],
-	]
-	for (const [dir, pattern] of own) {
-		for (const entry of await readdir(dir, { withFileTypes: true })) {
-			if (entry.isFile() && pattern.test(entry.name)) await rm(join(dir, entry.name))
-		}
+	const listed = await readFile(WRITTEN, 'utf8').catch(() => '')
+	for (const line of new Set(listed.split('\n'))) {
+		const path = resolve(OUT, line)
+		if (line === '' || relative(OUT, path).startsWith('..') || isAbsolute(line)) continue
+		// Without recursive, rm refuses a directory, so a listed directory is never removed.
+		await rm(path, { force: true }).catch(() => {})
 	}
+	await writeFile(WRITTEN, '')
 }
 
 async function main() {
@@ -545,7 +551,7 @@ async function runScenarios(browser) {
 		added[col('m:shoonya/minutes')] = '17'
 		lines.splice(lines.length - 1, 0, added.join(','))
 		const edited = { name: 'practice-log-edited.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
-		await writeFile(join(FILES, edited.name), edited.buffer)
+		await writeFile(await own(join(FILES, edited.name)), edited.buffer)
 
 		const preview = await previewLogImport(laptop, edited)
 		assertEqual(await count(laptop, 'Spreadsheet edits to save'), 2, 'spreadsheet edits in the preview')
