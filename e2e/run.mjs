@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const PORT = 4317
+const PORT = Number(process.env.E2E_PORT ?? 4317)
 const BASE = `http://localhost:${PORT}/`
-const OUT = '/tmp/practice-tracking-e2e'
+const OUT = process.env.E2E_OUT ?? '/tmp/practice-tracking-e2e'
 const FILES = join(OUT, 'files')
 const TIMEZONE = 'Asia/Singapore'
 /** Both devices start their clocks here, 10:00 local time on a Tuesday. */

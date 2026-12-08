@@ -34,6 +34,8 @@ The end-to-end run drives the built app in Chromium as two devices, `phone` and 
 
 The script exits non-zero when any scenario fails. It saves 390x844 screenshots of every screen and every exported file to `/tmp/practice-tracking-e2e/`.
 
+Set `E2E_PORT` and `E2E_OUT` to run two copies at once, for example from two worktrees.
+
 ## Deploy it
 
 `.github/workflows/deploy.yml` deploys to GitHub Pages on every push to `main`. It runs `npm ci`, `npx tsc -b`, and `npx vitest run`, then builds with `BASE_PATH=/practice-tracking/` and publishes `dist`. Before the first run, set **Settings > Pages > Source** to **GitHub Actions** in the repository.
