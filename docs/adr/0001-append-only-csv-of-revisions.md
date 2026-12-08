@@ -1,0 +1,44 @@
+# The log is an append-only CSV of revisions, merged by revision ID
+
+A practitioner logs on several devices with no server between them, so devices share data by exporting and importing files. We store the log as append-only revisions, and the CSV has one row per revision. Nothing is rewritten. An edit or a delete appends a revision with the same `entryId`, a new random `revisionId`, and a `parentRevisionId` that names the revision it replaced.
+
+## Merge
+
+1. Take the union of all revisions by `revisionId`.
+2. For each `entryId`, the revision with the latest `recordedAt` wins. A tie goes to the larger `revisionId`.
+3. Two revisions with the same `parentRevisionId` are a conflict: two devices changed the entry without seeing each other's change. The app reports a conflict while a losing branch still holds content that differs from the winner, even when a later edit was built on top of the winning side. The practitioner can restore the losing revision. Sides with identical content, such as the same duplicate answer given on two devices, are not a conflict.
+
+A device sets `recordedAt` to the later of its clock and 1 ms after the entry's latest revision, so an edit always sorts after the version it edits. It reads the entry's revisions from storage at write time, never from a copy held by the screen. Notes are stored in Unicode NFC form, so every device holds the same bytes. Importing the same file twice changes nothing, and two devices merge in either order to the same result.
+
+## The CSV row
+
+- Columns on the left are for reading and totals: `live`, `day`, `week`, `month`, `practice`, `totalMinutes`. Import ignores them.
+- `device` names the device that wrote the revision. It is part of the revision, so it survives a merge.
+- Each measure has its own column, named by stable ids, such as `m:surya-shakti/fast/cycles`. A rename never changes a column. The export writes every measure column the catalog has ever had, in creation order, so column positions never move.
+- `sum` is a checksum of the row's parsed values. A mismatch means the row was changed outside the app.
+- `pairedWith` records the practitioner's answer to a likely-duplicate flag, so other devices do not ask again.
+- `v` is the row format version. Ids carry a letter prefix, so spreadsheets never read them as numbers.
+- The file is UTF-8 with a byte-order mark and RFC 4180 quoting. A note that starts with `=`, `+`, `-`, or `@` gets one leading apostrophe on export, and import removes it.
+
+## Spreadsheet edits
+
+The practitioner may edit the CSV in a spreadsheet and import it back. Import treats the file as follows:
+
+- A row whose `sum` no longer matches its parsed values becomes a new revision of that entry, and it syncs like any edit made in the app. When the row is a superseded revision, only the cells the spreadsheet changed are applied, on top of the current winner. Rows whose content equals the original or the current winner write nothing.
+- A row with a blank `entryId` becomes a new entry. It needs `performedAt` and either `practiceId` or the practice name. Its `entryId` is derived from the row's content, so importing the same file on two devices creates one entry, not two. Two added rows with identical practice, time, values, and note become one entry.
+- A row with `deleted` set to 1 deletes the entry. A missing row means nothing, because a file from another device lacks rows for normal reasons.
+- Import ignores edits to the reading columns.
+- Before anything is saved, the practitioner sees every field change and confirms it. The preview is where a spreadsheet's damage, such as Tamil text turned into "?" or a dropped timezone offset, gets caught and rejected. If the log changed while the preview was open, confirming saves nothing and shows a new preview.
+- A file that is mostly UTF-8 with a few bytes that are not is decoded line by line, and the preview names the lines read as Windows-1252.
+
+## Considered options
+
+- **One row per measure value.** A pivot table is easy to build, but one SCK entry becomes 9 lines, a row count overcounts sessions, and deleting one line in a spreadsheet produces a partial entry.
+- **Revision key from the `recordedAt` text.** A spreadsheet that reformats the timestamp creates a new key, and two devices can end up with different data that never converges.
+- **A sync server.** The project has no backend and no accounts. See [0002](./0002-no-backend-files-are-the-sync.md).
+
+## Consequences
+
+- The CSV grows with every edit. An entry edited five times has six rows.
+- Spreadsheet totals must filter on `live = 1`, or they count superseded and deleted revisions.
+- A conflict goes to the device with the later clock, so a device with a fast clock can win a conflict it should lose. The conflict report shows every such case.
