@@ -1,0 +1,139 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { describe, expect, it } from 'vitest'
+import { encodeUtf8, type ExportFilePayload, type LocalDateTime, type MeasureKey, type PracticeId } from '../core/index'
+import { MINI_DEFAULT_LOCALE, MiniAppStore } from './app-store'
+import { createWxStore, type WxStorageAdapter } from './wx-store'
+
+function memoryAdapter(): WxStorageAdapter {
+	const kv = new Map<string, unknown>()
+	const files = new Map<string, string>()
+	return {
+		getStorageSync: (key) => kv.get(key),
+		setStorageSync: (key, val) => void kv.set(key, val),
+		readFileText: (name) => files.get(name) ?? null,
+		writeFileText: (name, content) => void files.set(name, content),
+	}
+}
+
+describe('MiniAppStore', () => {
+	it('defaults to Simplified Chinese (zh-CN) and switches to English cleanly', async () => {
+		const adapter = memoryAdapter()
+		const store = new MiniAppStore({
+			storeFactory: () => createWxStore(adapter),
+			io: { saveFile: () => {} },
+			syncChrome: false,
+		})
+		await store.init()
+
+		expect(MINI_DEFAULT_LOCALE).toBe('zh-CN')
+		expect(store.getState().locale).toBe('zh-CN')
+		expect(store.getState().messages.tabs.today).toBe('今日')
+
+		await store.getState().controller!.setLocale('en')
+		expect(store.getState().locale).toBe('en')
+		expect(store.getState().messages.tabs.today).toBe('Today')
+
+		// Persisted across restart.
+		const restarted = new MiniAppStore({
+			storeFactory: () => createWxStore(adapter),
+			io: { saveFile: () => {} },
+			syncChrome: false,
+		})
+		await restarted.init()
+		expect(restarted.getState().locale).toBe('en')
+	})
+
+	it('logs entries, exports CSV, and imports cleanly into another Mini Program device', async () => {
+		const exported: ExportFilePayload[] = []
+		const phone = new MiniAppStore({
+			storeFactory: () => createWxStore(memoryAdapter()),
+			io: { saveFile: (f) => void exported.push(f) },
+			syncChrome: false,
+		})
+		await phone.init()
+		await phone.getState().controller!.setDeviceName('微信手机')
+		await phone.getState().controller!.logEntry({
+			practiceId: 'shambhavi' as PracticeId,
+			performedAt: '2026-12-08T06:00:00+08:00' as LocalDateTime,
+			values: { ['shambhavi/times' as MeasureKey]: 1 },
+			note: '清晨练习',
+		})
+
+		const payload = await phone.getState().controller!.exportLog()
+		expect(exported).toHaveLength(1)
+		expect(payload.content).toContain('香巴维大手印')
+		expect(payload.content).toContain('清晨练习')
+
+		const tablet = new MiniAppStore({
+			storeFactory: () => createWxStore(memoryAdapter()),
+			io: { saveFile: () => {} },
+			syncChrome: false,
+		})
+		await tablet.init()
+		await tablet.getState().controller!.setDeviceName('平板')
+		const preview = await tablet.getState().controller!.planLogImportBytes(payload.fileName, encodeUtf8(payload.content))
+		expect(preview.errors).toEqual([])
+		expect(preview.plan.incoming).toHaveLength(1)
+		const result = await tablet.getState().controller!.applyLogImport(preview)
+		expect('saved' in result && result.saved).toBe(1)
+		expect(tablet.getState().controller!.currentEntries).toHaveLength(1)
+		expect(tablet.getState().controller!.currentEntries[0]?.note).toBe('清晨练习')
+	})
+
+	it('built CommonJS core bundle runs in a bare JS sandbox without DOM, WebCrypto, TextEncoder, or TextDecoder', async () => {
+		const bundlePath = resolve(dirname(fileURLToPath(import.meta.url)), '../core/index.js')
+		const code = readFileSync(bundlePath, 'utf8')
+		const mod = { exports: {} as Record<string, unknown> }
+		// Deliberately omit window, document, crypto, TextEncoder, TextDecoder, and fetch.
+		const sandbox = {
+			module: mod,
+			exports: mod.exports,
+			console,
+			Date,
+			Math,
+			JSON,
+			Number,
+			String,
+			Boolean,
+			Array,
+			Object,
+			Map,
+			Set,
+			RegExp,
+			Error,
+			TypeError,
+			Promise,
+			Uint8Array,
+			Uint32Array,
+			DataView,
+			Symbol,
+			Infinity,
+			NaN,
+		}
+		vm.runInNewContext(code, sandbox)
+		const bundle = mod.exports as unknown as typeof import('../core/index')
+
+		expect(bundle.getMessages('zh-CN').appName).toBe('练习记录')
+		expect(bundle.getMessages('en').appName).toBe('Practice tracking')
+		const rev = bundle.createEntry(
+			{
+				practiceId: 'surya-shakti' as PracticeId,
+				performedAt: '2026-12-08T06:30:00+08:00' as LocalDateTime,
+				values: { ['surya-shakti/slow/cycles' as MeasureKey]: 3, ['surya-shakti/fast/cycles' as MeasureKey]: 6 },
+				note: '测试 · நல்லது',
+			},
+			{ now: new Date('2026-12-08T06:30:00Z'), device: '微信', deviceId: bundle.newDeviceId() },
+		)
+		const csv = await bundle.encodeLogCsv([rev], bundle.SEED_CATALOG, 'zh-CN')
+		const bytes = bundle.encodeUtf8(csv)
+		const decoded = bundle.decodeFileBytes(bytes)
+		expect(decoded.encoding).toBe('utf-8')
+		const parsed = await bundle.parseLogCsv(decoded.text, bundle.SEED_CATALOG)
+		expect(parsed.errors).toEqual([])
+		expect(parsed.rows).toHaveLength(1)
+		expect(parsed.rows[0]?.kind).toBe('intact')
+	})
+})

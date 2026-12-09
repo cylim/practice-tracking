@@ -1,0 +1,214 @@
+<view class="screen">
+	<view class="screen-header">
+		<view class="screen-sub">{{t.subtitle}}</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.exportSection}}</text>
+		</view>
+		<view class="export-status {{exportDue ? 'due' : ''}}">{{exportStatusText}}</view>
+		<view class="button-row">
+			<button class="btn btn-primary" bindtap="onExportLog">{{t.exportLogCsv}}</button>
+			<button class="btn" bindtap="onExportConfig">{{t.exportConfigJson}}</button>
+		</view>
+		<view class="fine">{{t.exportHint}}</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.importSection}}</text>
+		</view>
+
+		<view wx:if="{{!logPreview}}" class="import-actions">
+			<view class="button-row">
+				<button class="btn" bindtap="onPickLogFile">{{t.importLogCsv}}</button>
+				<button class="btn btn-small" bindtap="onTogglePasteCsv">{{t.pasteLogCsv}}</button>
+			</view>
+			<view wx:if="{{showPasteCsv}}" class="paste-box">
+				<textarea class="textarea-input" value="{{pasteCsvText}}" placeholder="{{t.pastePlaceholderCsv}}" maxlength="-1" bindinput="onPasteCsvInput" />
+				<view class="button-row" style="margin-top: 16rpx;">
+					<button class="btn btn-small" bindtap="onTogglePasteCsv">{{t.cancel}}</button>
+					<button class="btn btn-small btn-primary" bindtap="onParsePasteCsv">{{t.parsePasteButton}}</button>
+				</view>
+			</view>
+		</view>
+
+		<view wx:if="{{logError}}" class="form-error">{{logError}}</view>
+
+		<view wx:if="{{logPreview}}" class="preview-card">
+			<view class="preview-title">{{logPreview.fileName}}</view>
+			<view wx:if="{{logReplanned}}" class="note-warn">{{t.replannedWarning}}</view>
+			<view wx:if="{{logPreview.windows1252Warning}}" class="note-warn">{{logPreview.windows1252Warning}}</view>
+			<view wx:for="{{logPreview.counts}}" wx:key="label" class="count-row {{item.n === 0 ? 'zero' : ''}}">
+				<text>{{item.label}}</text>
+				<text class="count-val">{{item.n}}</text>
+			</view>
+
+			<view wx:if="{{logPreview.changes.length === 0}}" class="fine">{{t.noEntryChanges}}</view>
+			<view wx:else>
+				<view class="preview-heading">{{logPreview.changesHeading}}</view>
+				<view wx:for="{{logPreview.changes}}" wx:key="entryId" class="change-item">
+					<view class="change-head">
+						<text class="change-practice">{{item.practiceName}}</text>
+						<text wx:if="{{item.time}}" class="change-time">{{item.time}}</text>
+						<text wx:if="{{item.isNew}}" class="tag">{{t.newTag}}</text>
+					</view>
+					<view wx:for="{{item.lines}}" wx:for-item="line" wx:key="index" class="change-line">{{line}}</view>
+				</view>
+			</view>
+
+			<view wx:if="{{logPreview.warnings.length > 0}}">
+				<view class="preview-heading">{{t.checkTheseHeading}}</view>
+				<view wx:for="{{logPreview.warnings}}" wx:key="index" class="line-item line-warn">
+					<text class="line-no">{{item.lineLabel}}</text>
+					<text>{{item.message}}</text>
+				</view>
+			</view>
+
+			<view wx:if="{{logPreview.errors.length > 0}}">
+				<view class="preview-heading">{{t.skippedRowsHeading}}</view>
+				<view wx:for="{{logPreview.errors}}" wx:key="index" class="line-item line-err">
+					<text class="line-no">{{item.lineLabel}}</text>
+					<text>{{item.message}}</text>
+				</view>
+			</view>
+
+			<view class="button-row" style="margin-top: 24rpx;">
+				<button class="btn" bindtap="onCancelLogPreview">{{t.cancel}}</button>
+				<button class="btn btn-primary" disabled="{{savingLogImport}}" bindtap="onConfirmLogImport">{{logPreview.confirmLabel}}</button>
+			</view>
+		</view>
+
+		<view wx:if="{{!configPreview}}" class="import-actions" style="margin-top: 24rpx;">
+			<view class="button-row">
+				<button class="btn" bindtap="onPickConfigFile">{{t.importConfigJson}}</button>
+				<button class="btn btn-small" bindtap="onTogglePasteConfig">{{t.pasteConfigJson}}</button>
+			</view>
+			<view wx:if="{{showPasteConfig}}" class="paste-box">
+				<textarea class="textarea-input" value="{{pasteConfigText}}" placeholder="{{t.pastePlaceholderJson}}" maxlength="-1" bindinput="onPasteConfigInput" />
+				<view class="button-row" style="margin-top: 16rpx;">
+					<button class="btn btn-small" bindtap="onTogglePasteConfig">{{t.cancel}}</button>
+					<button class="btn btn-small btn-primary" bindtap="onParsePasteConfig">{{t.parsePasteButton}}</button>
+				</view>
+			</view>
+		</view>
+
+		<view wx:if="{{configError}}" class="form-error">{{configError}}</view>
+
+		<view wx:if="{{configPreview}}" class="preview-card">
+			<view class="preview-title">{{configPreview.fileName}}</view>
+			<block wx:if="{{configPreview.ok}}">
+				<view class="fine">{{t.configImportHint}}</view>
+				<view wx:if="{{configPreview.lines.length === 0}}" class="fine">{{t.configMatchesLocal}}</view>
+				<view wx:else style="margin-top: 16rpx;">
+					<view wx:for="{{configPreview.lines}}" wx:key="index" class="line-item">• {{item}}</view>
+				</view>
+				<view class="button-row" style="margin-top: 24rpx;">
+					<button class="btn" bindtap="onCancelConfigPreview">{{t.cancel}}</button>
+					<button class="btn btn-primary" bindtap="onConfirmConfigImport">{{t.replaceConfigButton}}</button>
+				</view>
+			</block>
+			<block wx:else>
+				<view class="form-error">{{t.configCannotImport}}</view>
+				<view wx:for="{{configPreview.errors}}" wx:key="index" class="line-item line-err">• {{item}}</view>
+				<button class="btn btn-block" style="margin-top: 20rpx;" bindtap="onCancelConfigPreview">{{t.close}}</button>
+			</block>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.conflictsSection}}</text>
+			<text wx:if="{{openConflicts.length > 0}}" class="count-pill">{{openConflicts.length}}</text>
+		</view>
+		<view wx:if="{{openConflicts.length === 0}}" class="empty">{{t.noOpenConflicts}}</view>
+		<view wx:for="{{openConflicts}}" wx:key="key" class="card">
+			<view class="card-title">{{item.practiceName}}</view>
+			<view class="fine">{{item.hint}}</view>
+			<view wx:for="{{item.sides}}" wx:for-item="side" wx:key="revisionId" class="rev-card">
+				<view class="rev-meta">
+					<text class="rev-device">{{side.device}}</text>
+					<text wx:if="{{side.isCurrent}}" class="tag">{{t.currentTag}}</text>
+				</view>
+				<view class="rev-time">{{side.savedAt}}</view>
+				<view wx:if="{{side.deleted}}" class="rev-summary rev-deleted">{{t.deleted}}</view>
+				<block wx:else>
+					<view class="rev-summary">{{side.practiceLine}}</view>
+					<view class="rev-summary">{{side.summary}}</view>
+					<view wx:if="{{side.note}}" class="rev-note">{{side.note}}</view>
+				</block>
+				<view class="rev-action">
+					<button
+						class="btn btn-small {{side.isCurrent ? '' : 'btn-primary'}}"
+						disabled="{{busyAction}}"
+						data-entry-id="{{side.entryId}}"
+						data-revision-id="{{side.revisionId}}"
+						data-device="{{side.device}}"
+						data-is-current="{{side.isCurrent}}"
+						bindtap="onResolveConflict"
+					>
+						{{side.isCurrent ? t.keepThis : t.restore}}
+					</button>
+				</view>
+			</view>
+		</view>
+
+		<view wx:if="{{resolvedConflicts.length > 0}}">
+			<view class="resolved-toggle" bindtap="onToggleResolved">{{resolvedToggleLabel}}</view>
+			<view wx:if="{{showResolved}}">
+				<view wx:for="{{resolvedConflicts}}" wx:key="key" class="card">
+					<view class="card-title">{{item.practiceName}}</view>
+					<view class="fine">{{item.hint}}</view>
+					<view wx:for="{{item.sides}}" wx:for-item="side" wx:key="revisionId" class="rev-card">
+						<view class="rev-meta">
+							<text class="rev-device">{{side.device}}</text>
+							<text wx:if="{{side.isCurrent}}" class="tag">{{t.currentTag}}</text>
+						</view>
+						<view class="rev-time">{{side.savedAt}}</view>
+						<view wx:if="{{side.deleted}}" class="rev-summary rev-deleted">{{t.deleted}}</view>
+						<block wx:else>
+							<view class="rev-summary">{{side.practiceLine}}</view>
+							<view class="rev-summary">{{side.summary}}</view>
+							<view wx:if="{{side.note}}" class="rev-note">{{side.note}}</view>
+						</block>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.duplicatesSection}}</text>
+			<text wx:if="{{duplicates.length > 0}}" class="count-pill">{{duplicates.length}}</text>
+		</view>
+		<view wx:if="{{duplicates.length === 0}}" class="empty">{{t.noDuplicates}}</view>
+		<view wx:for="{{duplicates}}" wx:key="key" class="card">
+			<view class="card-title">{{item.practiceName}}</view>
+			<view class="fine">{{t.duplicateHint}}</view>
+			<view wx:for="{{item.entries}}" wx:for-item="e" wx:key="entryId" class="rev-card">
+				<view class="rev-meta">
+					<text class="rev-device">{{e.device}}</text>
+				</view>
+				<view class="rev-summary">{{e.time}}</view>
+				<view class="rev-summary">{{e.summary}}</view>
+				<view wx:if="{{e.note}}" class="rev-note">{{e.note}}</view>
+			</view>
+			<view class="button-row" style="margin-top: 20rpx;">
+				<button class="btn btn-small" disabled="{{busyAction}}" data-index="{{index}}" data-answer="different-sessions" bindtap="onAnswerDuplicate">{{t.differentSessions}}</button>
+				<button class="btn btn-small btn-primary" disabled="{{busyAction}}" data-index="{{index}}" data-answer="same-session" bindtap="onAnswerDuplicate">{{t.sameSession}}</button>
+			</view>
+			<view class="fine">{{t.duplicateFootnote}}</view>
+		</view>
+	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
+</view>

@@ -1,0 +1,137 @@
+.inline-form {
+	display: flex;
+	gap: 14rpx;
+	align-items: center;
+}
+
+.inline-form .text-input {
+	flex: 1;
+	min-width: 0;
+}
+
+.settings-row {
+	padding: 24rpx 28rpx;
+	border-radius: 22rpx;
+	background: var(--surface);
+	border: 2rpx solid var(--line);
+	margin-bottom: 16rpx;
+}
+
+.settings-row.inactive {
+	opacity: 0.65;
+}
+
+.settings-row-name {
+	font-size: 32rpx;
+	font-weight: 700;
+}
+
+.settings-row-sub {
+	margin-top: 6rpx;
+	font-size: 26rpx;
+	color: var(--ink-2);
+}
+
+.settings-row-actions {
+	display: flex;
+	gap: 14rpx;
+	margin-top: 18rpx;
+}
+
+.sub-form {
+	padding: 26rpx;
+	border-radius: 22rpx;
+	background: var(--surface);
+	border: 2rpx solid var(--line-strong);
+	margin-bottom: 20rpx;
+}
+
+.switch-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 12rpx 0;
+	margin-bottom: 16rpx;
+}
+
+.cat-group {
+	padding: 24rpx;
+	border-radius: 22rpx;
+	background: var(--surface);
+	border: 2rpx solid var(--line);
+	margin-bottom: 24rpx;
+}
+
+.cat-group.is-hidden,
+.cat-practice.is-hidden,
+.cat-step.is-hidden {
+	opacity: 0.65;
+}
+
+.cat-practice {
+	margin-top: 16rpx;
+	border-top: 1rpx solid var(--line);
+	padding-top: 16rpx;
+}
+
+.cat-practice-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 12rpx 0;
+	font-weight: 700;
+	font-size: 30rpx;
+}
+
+.cat-practice-body {
+	padding: 16rpx 0 8rpx;
+}
+
+.cat-step {
+	margin-top: 16rpx;
+	padding: 18rpx;
+	border-radius: 16rpx;
+	background: var(--ground);
+	border: 1rpx solid var(--line);
+}
+
+.cat-measure {
+	margin-top: 14rpx;
+}
+
+.cat-measure-unit {
+	font-size: 24rpx;
+	font-weight: 700;
+	color: var(--leaf);
+	margin-bottom: 10rpx;
+}
+
+.save-bar {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 40;
+	padding: 20rpx 32rpx calc(20rpx + env(safe-area-inset-bottom));
+	background: var(--surface);
+	border-top: 2rpx solid var(--line-strong);
+	box-shadow: 0 -8rpx 28rpx rgba(0, 0, 0, 0.12);
+}
+
+.save-bar-row {
+	display: flex;
+	align-items: center;
+	gap: 14rpx;
+	margin-top: 10rpx;
+}
+
+.save-bar-text {
+	flex: 1;
+	font-size: 26rpx;
+	font-weight: 700;
+	color: var(--ink-2);
+}
+
+.chevron {
+	color: var(--ink-3);
+}

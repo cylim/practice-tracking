@@ -1,10 +1,24 @@
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vitest/config'
 
+const ROOT = dirname(fileURLToPath(import.meta.url))
+
 // GitHub Pages serves the app from /practice-tracking/.
 export default defineConfig({
+	root: resolve(ROOT, 'web'),
 	base: process.env.BASE_PATH ?? '/',
+	resolve: {
+		alias: {
+			'@practice-tracking/core': resolve(ROOT, 'packages/core/src'),
+		},
+	},
+	build: {
+		outDir: resolve(ROOT, 'dist'),
+		emptyOutDir: true,
+	},
 	plugins: [
 		react(),
 		VitePWA({
@@ -25,7 +39,8 @@ export default defineConfig({
 		}),
 	],
 	test: {
+		root: ROOT,
 		environment: 'node',
-		include: ['src/**/*.test.ts'],
+		include: ['packages/*/src/**/*.test.ts', 'web/src/**/*.test.ts', 'wechat-mini/**/*.test.ts'],
 	},
 })

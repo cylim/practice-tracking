@@ -1,0 +1,301 @@
+<view class="screen" style="{{catalogDirty ? 'padding-bottom: 260rpx;' : ''}}">
+	<view class="section" style="margin-top: 8rpx;">
+		<view class="section-head">
+			<text class="section-title">{{t.language}}</text>
+			<view class="segmented">
+				<view class="segment-btn {{locale === 'zh-CN' ? 'active' : ''}}" data-locale="zh-CN" bindtap="onSetLocale">{{t.chinese}}</view>
+				<view class="segment-btn {{locale === 'en' ? 'active' : ''}}" data-locale="en" bindtap="onSetLocale">{{t.english}}</view>
+			</view>
+		</view>
+		<view class="fine">{{t.languageDescription}}</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.thisDeviceSection}}</text>
+		</view>
+		<view class="field">
+			<text class="field-label">{{t.deviceNameLabel}}</text>
+			<view class="inline-form">
+				<input class="text-input" value="{{deviceInput}}" maxlength="40" placeholder="{{t.devicePlaceholder}}" bindinput="onDeviceInput" />
+				<button class="btn btn-primary btn-small {{!canRenameDevice ? 'btn-disabled' : ''}}" disabled="{{!canRenameDevice}}" bindtap="onRenameDevice">{{t.rename}}</button>
+			</view>
+		</view>
+		<view class="fine">{{t.deviceHint}}</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.routinesSection}}</text>
+			<button wx:if="{{editingRoutineId !== 'new'}}" class="btn btn-small" bindtap="onStartAddRoutine">{{t.addRoutine}}</button>
+		</view>
+
+		<view wx:if="{{editingRoutineId !== ''}}" class="sub-form">
+			<view class="field">
+				<text class="field-label">{{t.practiceLabel}}</text>
+				<picker mode="selector" range="{{routinePracticeOptions}}" range-key="label" value="{{routinePracticeIndex}}" bindchange="onRoutinePracticePick">
+					<view class="picker-box">
+						<text>{{routinePracticeLabel}}</text>
+						<text class="chevron">▾</text>
+					</view>
+				</picker>
+			</view>
+			<view class="field-pair">
+				<view class="field">
+					<text class="field-label">{{t.timesPerDayLabel}}</text>
+					<input class="text-input" type="number" value="{{routineDraft.timesPerDay}}" bindinput="onRoutineTimesInput" />
+				</view>
+				<view class="field">
+					<text class="field-label">{{t.sinceLabel}}</text>
+					<picker mode="date" value="{{routineDraft.since}}" bindchange="onRoutineSincePick">
+						<view class="picker-box">
+							<text>{{routineDraft.since}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
+				</view>
+			</view>
+			<view class="switch-row">
+				<text class="field-label" style="margin: 0;">{{t.keepMandalaLabel}}</text>
+				<switch checked="{{routineDraft.mandala}}" color="#2f6d4c" bindchange="onRoutineMandalaToggle" />
+			</view>
+			<view wx:if="{{routineDraft.mandala}}" class="field-pair">
+				<view class="field">
+					<text class="field-label">{{t.mandalaStartsLabel}}</text>
+					<picker mode="date" value="{{routineDraft.mandalaStart}}" bindchange="onRoutineMandalaStartPick">
+						<view class="picker-box">
+							<text>{{routineDraft.mandalaStart}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
+				</view>
+				<view class="field">
+					<text class="field-label">{{t.daysLabel}}</text>
+					<input class="text-input" type="number" value="{{routineDraft.mandalaDays}}" bindinput="onRoutineMandalaDaysInput" />
+				</view>
+			</view>
+			<view class="button-row">
+				<button class="btn btn-small" bindtap="onCancelRoutine">{{t.cancel}}</button>
+				<button class="btn btn-small btn-primary {{!routineDraft.practiceId ? 'btn-disabled' : ''}}" disabled="{{!routineDraft.practiceId}}" bindtap="onSaveRoutine">
+					{{editingRoutineId === 'new' ? t.addRoutine : t.saveRoutine}}
+				</button>
+			</view>
+		</view>
+
+		<view wx:if="{{routines.length === 0 && editingRoutineId !== 'new'}}" class="empty">{{t.routinesEmpty}}</view>
+		<view wx:for="{{routines}}" wx:key="id" class="settings-row {{item.ended ? 'inactive' : ''}}">
+			<view class="settings-row-name">{{item.name}}</view>
+			<view class="settings-row-sub">{{item.summary}}</view>
+			<view class="settings-row-actions">
+				<button class="btn btn-small" data-id="{{item.id}}" bindtap="onEditRoutine">{{t.edit}}</button>
+				<button wx:if="{{!item.ended}}" class="btn btn-small" data-id="{{item.id}}" bindtap="onDeactivateRoutine">{{item.notStarted ? t.remove : t.deactivate}}</button>
+				<button wx:elif="{{item.canTurnOn}}" class="btn btn-small" data-id="{{item.id}}" bindtap="onTurnOnRoutine">{{t.turnBackOn}}</button>
+			</view>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.catalogSection}}</text>
+		</view>
+		<view class="fine" style="margin-top: 0; margin-bottom: 20rpx;">{{t.catalogHint}}</view>
+
+		<view wx:for="{{groups}}" wx:key="id" class="cat-group {{item.hidden ? 'is-hidden' : ''}}">
+			<view class="field">
+				<view class="field-label-row">
+					<text class="field-label">{{t.groupNameLabel}}</text>
+					<text wx:if="{{item.customized}}" class="text-action" data-group-id="{{item.id}}" bindtap="onResetGroupName">{{t.resetDefaultName}}</text>
+				</view>
+				<input class="text-input" value="{{item.name}}" data-group-id="{{item.id}}" bindinput="onGroupNameInput" />
+			</view>
+			<view class="switch-row" style="margin-bottom: 8rpx;">
+				<text class="field-label" style="margin: 0;">{{t.hideLabel}}</text>
+				<switch checked="{{item.hidden}}" color="#2f6d4c" data-group-id="{{item.id}}" bindchange="onGroupHideToggle" />
+			</view>
+
+			<view wx:for="{{item.practices}}" wx:for-item="p" wx:key="id" class="cat-practice {{p.hidden ? 'is-hidden' : ''}}">
+				<view class="cat-practice-head" data-practice-id="{{p.id}}" bindtap="onTogglePractice">
+					<view style="display: flex; align-items: center; gap: 12rpx;">
+						<text>{{p.title}}</text>
+						<text wx:if="{{p.hidden}}" class="tag">{{t.hiddenTag}}</text>
+					</view>
+					<text class="chevron">{{p.expanded ? '▾' : '▸'}}</text>
+				</view>
+
+				<view wx:if="{{p.expanded}}" class="cat-practice-body">
+					<view class="field">
+						<view class="field-label-row">
+							<text class="field-label">{{t.practiceNameLabel}}</text>
+							<text wx:if="{{p.customized}}" class="text-action" data-practice-id="{{p.id}}" bindtap="onResetPracticeName">{{t.resetDefaultName}}</text>
+						</view>
+						<input class="text-input" value="{{p.name}}" data-practice-id="{{p.id}}" bindinput="onPracticeNameInput" />
+					</view>
+					<view class="switch-row">
+						<text class="field-label" style="margin: 0;">{{t.hideLabel}}</text>
+						<switch checked="{{p.hidden}}" color="#2f6d4c" data-practice-id="{{p.id}}" bindchange="onPracticeHideToggle" />
+					</view>
+
+					<view wx:for="{{p.measures}}" wx:for-item="m" wx:key="id" class="cat-measure">
+						<view wx:if="{{m.kind === 'done'}}" class="switch-row">
+							<text class="field-label" style="margin: 0;">{{t.doneByDefaultLabel}}</text>
+							<switch checked="{{m.defaultDone}}" color="#2f6d4c" data-practice-id="{{p.id}}" data-measure-id="{{m.id}}" bindchange="onMeasureDoneToggle" />
+						</view>
+						<block wx:else>
+							<view class="cat-measure-unit">{{m.unitLabel}}</view>
+							<view class="field-pair">
+								<view class="field">
+									<text class="field-label">{{t.defaultLabel}}</text>
+									<input class="text-input" type="number" value="{{m.defaultText}}" data-practice-id="{{p.id}}" data-measure-id="{{m.id}}" bindinput="onMeasureDefaultInput" />
+								</view>
+								<view class="field">
+									<text class="field-label">{{t.allowedValuesLabel}}</text>
+									<input class="text-input" value="{{m.allowedText}}" placeholder="{{t.anyPlaceholder}}" data-practice-id="{{p.id}}" data-measure-id="{{m.id}}" bindinput="onMeasureAllowedInput" />
+								</view>
+							</view>
+							<view wx:if="{{m.allowedError}}" class="form-error">{{m.allowedError}}</view>
+						</block>
+					</view>
+
+					<view wx:for="{{p.steps}}" wx:for-item="s" wx:key="id" class="cat-step {{s.hidden ? 'is-hidden' : ''}}">
+						<view class="field">
+							<view class="field-label-row">
+								<text class="field-label">{{t.stepNameLabel}}</text>
+								<text wx:if="{{s.customized}}" class="text-action" data-practice-id="{{p.id}}" data-step-id="{{s.id}}" bindtap="onResetStepName">{{t.resetDefaultName}}</text>
+							</view>
+							<input class="text-input" value="{{s.name}}" data-practice-id="{{p.id}}" data-step-id="{{s.id}}" bindinput="onStepNameInput" />
+						</view>
+						<view class="switch-row">
+							<text class="field-label" style="margin: 0;">{{t.hideLabel}}</text>
+							<switch checked="{{s.hidden}}" color="#2f6d4c" data-practice-id="{{p.id}}" data-step-id="{{s.id}}" bindchange="onStepHideToggle" />
+						</view>
+						<view wx:for="{{s.measures}}" wx:for-item="sm" wx:key="id" class="cat-measure">
+							<view wx:if="{{sm.kind === 'done'}}" class="switch-row">
+								<text class="field-label" style="margin: 0;">{{t.doneByDefaultLabel}}</text>
+								<switch checked="{{sm.defaultDone}}" color="#2f6d4c" data-practice-id="{{p.id}}" data-step-id="{{s.id}}" data-measure-id="{{sm.id}}" bindchange="onMeasureDoneToggle" />
+							</view>
+							<block wx:else>
+								<view class="cat-measure-unit">{{sm.unitLabel}}</view>
+								<view class="field-pair">
+									<view class="field">
+										<text class="field-label">{{t.defaultLabel}}</text>
+										<input class="text-input" type="number" value="{{sm.defaultText}}" data-practice-id="{{p.id}}" data-step-id="{{s.id}}" data-measure-id="{{sm.id}}" bindinput="onMeasureDefaultInput" />
+									</view>
+									<view class="field">
+										<text class="field-label">{{t.allowedValuesLabel}}</text>
+										<input class="text-input" value="{{sm.allowedText}}" placeholder="{{t.anyPlaceholder}}" data-practice-id="{{p.id}}" data-step-id="{{s.id}}" data-measure-id="{{sm.id}}" bindinput="onMeasureAllowedInput" />
+									</view>
+								</view>
+								<view wx:if="{{sm.allowedError}}" class="form-error">{{sm.allowedError}}</view>
+							</block>
+						</view>
+					</view>
+
+					<view wx:if="{{p.canAddStep}}" style="margin-top: 20rpx;">
+						<button wx:if="{{addStepPracticeId !== p.id}}" class="btn btn-small" data-practice-id="{{p.id}}" bindtap="onOpenAddStep">{{t.addAStep}}</button>
+						<view wx:else class="sub-form">
+							<view class="field">
+								<text class="field-label">{{t.stepNameLabel}}</text>
+								<input class="text-input" value="{{newStepName}}" bindinput="onNewStepNameInput" />
+							</view>
+							<view class="field-pair">
+								<view class="field">
+									<text class="field-label">{{t.recordsLabel}}</text>
+									<picker mode="selector" range="{{stepMeasureOptions}}" range-key="label" value="{{newStepKindIndex}}" bindchange="onNewStepKindPick">
+										<view class="picker-box">
+											<text>{{stepMeasureOptions[newStepKindIndex].label}}</text>
+											<text class="chevron">▾</text>
+										</view>
+									</picker>
+								</view>
+								<view wx:if="{{stepMeasureOptions[newStepKindIndex].value !== 'done'}}" class="field">
+									<text class="field-label">{{t.defaultLabel}}</text>
+									<input class="text-input" type="number" value="{{newStepDefault}}" bindinput="onNewStepDefaultInput" />
+								</view>
+							</view>
+							<view class="button-row">
+								<button class="btn btn-small" bindtap="onCloseAddStep">{{t.cancel}}</button>
+								<button class="btn btn-small btn-primary" disabled="{{!newStepNameTrimmed}}" bindtap="onConfirmAddStep">{{t.addStep}}</button>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</view>
+
+		<button wx:if="{{!showAddPractice}}" class="btn btn-block" bindtap="onOpenAddPractice">{{t.addAPractice}}</button>
+		<view wx:else class="sub-form">
+			<view class="field">
+				<text class="field-label">{{t.groupLabel}}</text>
+				<picker mode="selector" range="{{groupOptions}}" range-key="label" value="{{newPracticeGroupIndex}}" bindchange="onNewPracticeGroupPick">
+					<view class="picker-box">
+						<text>{{groupOptions[newPracticeGroupIndex].label}}</text>
+						<text class="chevron">▾</text>
+					</view>
+				</picker>
+			</view>
+			<view class="field">
+				<text class="field-label">{{t.practiceNameLabel}}</text>
+				<input class="text-input" value="{{newPracticeName}}" bindinput="onNewPracticeNameInput" />
+			</view>
+			<view class="field-pair">
+				<view class="field">
+					<text class="field-label">{{t.recordsLabel}}</text>
+					<picker mode="selector" range="{{practiceMeasureOptions}}" range-key="label" value="{{newPracticeKindIndex}}" bindchange="onNewPracticeKindPick">
+						<view class="picker-box">
+							<text>{{practiceMeasureOptions[newPracticeKindIndex].label}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
+				</view>
+				<view wx:if="{{practiceMeasureOptions[newPracticeKindIndex].value !== 'done' && practiceMeasureOptions[newPracticeKindIndex].value !== 'steps'}}" class="field">
+					<text class="field-label">{{t.defaultLabel}}</text>
+					<input class="text-input" type="number" value="{{newPracticeDefault}}" bindinput="onNewPracticeDefaultInput" />
+				</view>
+			</view>
+			<block wx:if="{{practiceMeasureOptions[newPracticeKindIndex].value === 'steps'}}">
+				<view class="field">
+					<text class="field-label">{{t.firstStepNameLabel}}</text>
+					<input class="text-input" value="{{newPracticeFirstStepName}}" bindinput="onNewPracticeFirstStepNameInput" />
+				</view>
+				<view class="field-pair">
+					<view class="field">
+						<text class="field-label">{{t.recordsLabel}}</text>
+						<picker mode="selector" range="{{stepMeasureOptions}}" range-key="label" value="{{newPracticeFirstStepKindIndex}}" bindchange="onNewPracticeFirstStepKindPick">
+							<view class="picker-box">
+								<text>{{stepMeasureOptions[newPracticeFirstStepKindIndex].label}}</text>
+								<text class="chevron">▾</text>
+							</view>
+						</picker>
+					</view>
+					<view wx:if="{{stepMeasureOptions[newPracticeFirstStepKindIndex].value !== 'done'}}" class="field">
+						<text class="field-label">{{t.defaultLabel}}</text>
+						<input class="text-input" type="number" value="{{newPracticeFirstStepDefault}}" bindinput="onNewPracticeFirstStepDefaultInput" />
+					</view>
+				</view>
+			</block>
+			<view class="button-row">
+				<button class="btn btn-small" bindtap="onCloseAddPractice">{{t.cancel}}</button>
+				<button class="btn btn-small btn-primary" disabled="{{!canAddPractice}}" bindtap="onConfirmAddPractice">{{t.addPractice}}</button>
+			</view>
+		</view>
+	</view>
+</view>
+
+<view wx:if="{{catalogDirty}}" class="save-bar">
+	<view wx:if="{{catalogStale}}" class="form-error">{{t.catalogStaleWarning}}</view>
+	<view wx:for="{{catalogProblems}}" wx:key="index" class="form-error">{{item}}</view>
+	<view class="save-bar-row">
+		<text class="save-bar-text">{{t.unsavedChanges}}</text>
+		<button class="btn btn-small" disabled="{{catalogSaving}}" bindtap="onDiscardCatalog">{{t.discard}}</button>
+		<button class="btn btn-small btn-primary" disabled="{{catalogSaving || catalogProblems.length > 0}}" bindtap="onSaveCatalog">{{t.saveCatalog}}</button>
+	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
+</view>

@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:wechat": "node scripts/build-wechat.mjs",
+    "build:all": "npm run build:wechat && npm run build",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",

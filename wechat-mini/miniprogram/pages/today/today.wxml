@@ -1,0 +1,99 @@
+<view wx:if="{{!ready}}" class="screen">
+	<view class="empty">{{loadingText}}</view>
+</view>
+
+<view wx:elif="{{needsDevice}}" class="first-launch">
+	<view class="first-launch-lang">
+		<view class="segmented">
+			<view class="segment-btn {{locale === 'zh-CN' ? 'active' : ''}}" data-locale="zh-CN" bindtap="onSetLocale">{{t.chinese}}</view>
+			<view class="segment-btn {{locale === 'en' ? 'active' : ''}}" data-locale="en" bindtap="onSetLocale">{{t.english}}</view>
+		</view>
+	</view>
+	<view class="hero-flame"></view>
+	<view class="first-title">{{t.nameTitle}}</view>
+	<view class="first-lede">{{t.nameLede}}</view>
+	<view class="field">
+		<text class="field-label">{{t.deviceNameLabel}}</text>
+		<input class="text-input" value="{{deviceDraft}}" placeholder="{{t.devicePlaceholder}}" maxlength="40" bindinput="onDeviceInput" confirm-type="done" bindconfirm="onSaveDevice" />
+	</view>
+	<button class="btn btn-primary btn-block {{!canSaveDevice ? 'btn-disabled' : ''}}" disabled="{{!canSaveDevice}}" bindtap="onSaveDevice">{{t.startLogging}}</button>
+	<view class="fine">{{t.footerMini}}</view>
+</view>
+
+<view wx:else class="screen">
+	<view class="today-head">
+		<view class="today-weekday">{{weekday}}</view>
+		<view class="today-date">{{dateTitle}}</view>
+		<view wx:if="{{conflictBadge || duplicateBadge}}" class="badges">
+			<view wx:if="{{conflictBadge}}" class="badge-alert" bindtap="onGoSync">
+				<view class="badge-dot"></view>
+				<text>{{conflictBadge}}</text>
+			</view>
+			<view wx:if="{{duplicateBadge}}" class="badge-alert" bindtap="onGoSync">
+				<view class="badge-dot"></view>
+				<text>{{duplicateBadge}}</text>
+			</view>
+		</view>
+	</view>
+
+	<view wx:if="{{exportDue}}" class="export-prompt">
+		<view class="export-prompt-title">{{exportStatusText}}</view>
+		<view class="export-prompt-body">{{t.exportPromptBody}}</view>
+		<button class="btn btn-primary btn-block" bindtap="onExportLog">{{t.exportLogCsv}}</button>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.routinesSection}}</text>
+		</view>
+		<view wx:if="{{routines.length === 0}}" class="empty" bindtap="onGoSettings">
+			<text>{{t.emptyRoutinesBefore}}</text>
+			<text class="link-text">{{t.emptyRoutinesLink}}</text>
+			<text>{{t.emptyRoutinesAfter}}</text>
+		</view>
+		<view wx:else>
+			<view wx:for="{{routines}}" wx:key="id" class="routine-item {{item.met ? 'met' : ''}}">
+				<view class="routine-main" hover-class="tap-active" data-practice-id="{{item.practiceId}}" bindtap="onOpenPractice">
+					<text class="routine-name">{{item.name}}</text>
+					<view class="routine-progress">
+						<view wx:if="{{item.flames.length > 0}}" class="flames">
+							<view wx:for="{{item.flames}}" wx:for-item="lit" wx:key="index" class="flame-dot {{lit ? 'lit' : ''}}"></view>
+						</view>
+						<text class="routine-count">{{item.progressText}}</text>
+					</view>
+				</view>
+				<button class="btn-log {{item.met ? 'btn-log-quiet' : ''}}" disabled="{{busyPracticeId === item.practiceId}}" data-practice-id="{{item.practiceId}}" bindtap="onQuickLog">
+					{{t.logAction}}
+				</button>
+			</view>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.logAPracticeSection}}</text>
+		</view>
+		<view wx:for="{{groups}}" wx:key="id" class="group-block">
+			<view class="group-name">{{item.name}}</view>
+			<view class="practice-grid">
+				<view wx:for="{{item.practices}}" wx:for-item="p" wx:key="id" class="practice-btn" hover-class="tap-active" data-practice-id="{{p.id}}" bindtap="onOpenPractice">
+					<text>{{p.name}}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+
+	<view wx:if="{{!exportDue}}" class="export-line">
+		<text>{{exportStatusText}} · </text>
+		<text class="link-text" bindtap="onGoSync">{{t.syncLink}}</text>
+	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
+</view>

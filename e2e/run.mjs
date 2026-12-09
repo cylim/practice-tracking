@@ -1181,6 +1181,68 @@ async function runScenarios(browser) {
 		assert(live.includes(other), `phone: the other Entry stays live, got ${JSON.stringify(live)}`)
 	})
 
+	await scenario('z2', 'Switching language to Chinese translates screens and default catalog names cleanly, supports reset default, persists across reload, and switches back', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'lang-zh-CN').click()
+		// Switching language clears any stale toast from the previous language.
+		await waitForCount(byTestId(phone, 'toast'), 0, 'phone: stale toast cleared on language switch')
+		await waitForText(byTestId(phone, 'tab-today').locator('.tab-label'), (t) => t.trim() === '今日', 'phone: Today tab translates to Chinese')
+		await waitForText(byTestId(phone, 'tab-history').locator('.tab-label'), (t) => t.trim() === '历史', 'phone: History tab translates to Chinese')
+		await waitForText(byTestId(phone, 'tab-stats').locator('.tab-label'), (t) => t.trim() === '统计', 'phone: Stats tab translates to Chinese')
+		await waitForText(byTestId(phone, 'tab-sync').locator('.tab-label'), (t) => t.trim() === '同步', 'phone: Sync tab translates to Chinese')
+		await waitForText(byTestId(phone, 'tab-settings').locator('.tab-label'), (t) => t.trim() === '设置', 'phone: Settings tab translates to Chinese')
+
+		// Reset renamed Shoonya back to default so it translates between Chinese and English.
+		await byTestId(phone, 'edit-practice-shoonya').locator('summary').click()
+		await byTestId(phone, 'practice-reset-shoonya').waitFor()
+		await byTestId(phone, 'practice-reset-shoonya').click()
+		assertEqual(await byTestId(phone, 'practice-name-shoonya').inputValue(), '苏尼亚冥想', 'phone: reset default shows Chinese seed name')
+		await byTestId(phone, 'catalog-save').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('目录已保存'), 'phone: Chinese Catalog saved toast')
+		await phone.page.locator('.toast-close').click()
+		await phone.page.evaluate(() => window.scrollTo(0, 0))
+		await shot(phone, 'settings-zh-CN')
+
+		await openTab(phone, 'today')
+		await waitForText(byTestId(phone, 'practice-shambhavi'), (t) => t.trim() === '香巴维大手印', 'phone: unmodified seed practice shows Chinese name')
+		await waitForText(byTestId(phone, 'practice-shoonya'), (t) => t.trim() === '苏尼亚冥想', 'phone: reset seed practice shows Chinese name')
+		await shot(phone, 'today-zh-CN')
+
+		// EntryForm translates steps and hints in Chinese.
+		await openPracticeForm(phone, 'sck')
+		const sckText = await byTestId(phone, 'screen-entry').innerText()
+		assert(sckText.includes('马哈特生命能量克里亚') && sckText.includes('固定 3 轮'), `phone: SCK form translates step and hint, got ${JSON.stringify(sckText)}`)
+		await shot(phone, 'entry-sck-zh-CN')
+		await byTestId(phone, 'form-back').click()
+
+		// History, Stats, Sync in Chinese.
+		await openTab(phone, 'history')
+		await shot(phone, 'history-zh-CN')
+		await openTab(phone, 'stats')
+		await shot(phone, 'stats-zh-CN')
+		await openTab(phone, 'sync')
+		await shot(phone, 'sync-zh-CN')
+
+		// Dark mode in Chinese.
+		await phone.page.emulateMedia({ colorScheme: 'dark' })
+		await openTab(phone, 'today')
+		await shot(phone, 'today-zh-CN-dark')
+		await phone.page.emulateMedia({ colorScheme: 'light' })
+
+		// Reload persists Chinese.
+		await phone.page.reload()
+		await byTestId(phone, 'screen-today').waitFor()
+		await waitForText(byTestId(phone, 'tab-today'), (t) => t.trim() === '今日', 'phone: Chinese locale persists across reload')
+
+		// Switch back to English and verify reset Shoonya translates back to English.
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'lang-en').click()
+		await waitForText(byTestId(phone, 'tab-today'), (t) => t.trim() === 'Today', 'phone: Today tab switches back to English')
+		await openTab(phone, 'today')
+		await waitForText(byTestId(phone, 'practice-shoonya'), (t) => t.trim() === 'Shoonya Meditation', 'phone: reset seed practice translates back to English')
+	})
+
 	await scenario('k', 'Every screen renders at 390 px wide in light and dark with no sideways scroll', async () => {
 		for (const scheme of ['light', 'dark']) {
 			for (const device of Object.values(devices)) {

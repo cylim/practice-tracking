@@ -1,0 +1,29 @@
+{
+  "description": "Practice tracking WeChat Mini Program",
+  "packOptions": {
+    "ignore": [
+      { "type": "glob", "value": "**/*.test.ts" },
+      { "type": "glob", "value": "**/*.d.ts" }
+    ]
+  },
+  "miniprogramRoot": "miniprogram/",
+  "compileType": "miniprogram",
+  "libVersion": "3.5.0",
+  "appid": "touristappid",
+  "projectname": "practice-tracking",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "compileHotReLoad": true,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    },
+    "useCompilerPlugins": ["typescript"]
+  },
+  "condition": {}
+}
