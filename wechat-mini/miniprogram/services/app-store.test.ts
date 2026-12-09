@@ -83,6 +83,21 @@ describe('MiniAppStore', () => {
 		expect(tablet.getState().controller!.currentEntries[0]?.note).toBe('清晨练习')
 	})
 
+	it('awaits async config export delivery and localizes malformed CSV errors in zh-CN', async () => {
+		const failingStore = new MiniAppStore({
+			storeFactory: () => createWxStore(memoryAdapter()),
+			io: { saveFile: () => Promise.reject(new Error('shareFileMessage:fail cancel')) },
+			syncChrome: false,
+		})
+		await failingStore.init()
+		await failingStore.getState().controller!.setDeviceName('微信手机')
+
+		await expect(failingStore.getState().controller!.exportConfig()).rejects.toThrow('shareFileMessage:fail cancel')
+
+		const preview = await failingStore.getState().controller!.planLogImportBytes('bad.csv', encodeUtf8('practice,performedAt\r\n苏尼亚冥想,bad-time\r\n'))
+		expect(preview.errors).toEqual([{ line: 2, message: 'performedAt “bad-time” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。' }])
+	})
+
 	it('built CommonJS core bundle runs in a bare JS sandbox without DOM, WebCrypto, TextEncoder, or TextDecoder', async () => {
 		const bundlePath = resolve(dirname(fileURLToPath(import.meta.url)), '../core/index.js')
 		const code = readFileSync(bundlePath, 'utf8')

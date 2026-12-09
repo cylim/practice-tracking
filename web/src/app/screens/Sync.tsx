@@ -59,14 +59,12 @@ export function Sync() {
 						type="button"
 						className="btn"
 						data-testid="export-config"
-						onClick={() => {
-							try {
-								app.exportConfig()
-								toast({ message: messages.sync.exportedConfigToast })
-							} catch (e) {
-								toast({ message: messages.common.exportFailed, detail: message(e) })
-							}
-						}}
+						onClick={() =>
+							app
+								.exportConfig()
+								.then(() => toast({ message: messages.sync.exportedConfigToast }))
+								.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
+						}
 					>
 						{messages.sync.exportConfigJson}
 					</button>

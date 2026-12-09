@@ -285,11 +285,11 @@ Page({
 		}
 	},
 
-	onExportConfig() {
+	async onExportConfig() {
 		const state = appStore.getState()
 		if (!state.controller) return
 		try {
-			state.controller.exportConfig()
+			await state.controller.exportConfig()
 			appStore.showToast({ message: state.messages.sync.exportedConfigToast })
 		} catch (err) {
 			const msg = errorMessage(err)

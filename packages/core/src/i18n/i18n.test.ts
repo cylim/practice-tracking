@@ -6,7 +6,7 @@ import { findPractice, SEED_CATALOG, SEED_CONFIG } from '../domain/catalog'
 import { warmupWarning } from '../domain/stats'
 import type { EntryDraft, EntryId, LocalDate, LocalDateTime, MeasureKey, MeasureValues, PracticeDef, PracticeId, UtcDateTime } from '../domain/types'
 import { encodeLogCsv, parseLogCsv } from '../log/csv'
-import type { FieldChange } from '../log/merge'
+import { planImport, type FieldChange } from '../log/merge'
 import { createEntry } from '../log/revise'
 import { diffConfig } from '../store/config-file'
 import {
@@ -179,6 +179,26 @@ describe('zh-CN formatting and validation', () => {
 			routines: [{ id: 'r1', practiceId: 'shambhavi' as PracticeId, timesPerDay: 2, since: day('2026-12-08') }],
 		}
 		expect(diffConfig(SEED_CONFIG, withRoutine, 'zh-CN')).toEqual(['新增每日计划 香巴维大手印 自 2026-12-08 起 每日 2 次'])
+	})
+
+	it('localizes CSV validation errors and import warnings in zh-CN', async () => {
+		const missingHeader = await parseLogCsv('practice,note\r\n苏尼亚冥想,hi\r\n', SEED_CATALOG, 'zh-CN')
+		expect(missingHeader.errors).toEqual([{ line: 1, message: '表头缺少 performedAt 列。' }])
+
+		const badRows = await parseLogCsv(
+			'practice,performedAt,m:shoonya/minutes,deleted\r\n苏尼亚冥想,not-a-date,15,0\r\n苏尼亚冥想,2026-12-08T06:15:00+08:00,abc,0\r\n未知练习,2026-12-08T06:15:00+08:00,15,0\r\n',
+			SEED_CATALOG,
+			'zh-CN',
+		)
+		expect(badRows.errors.map((e) => e.message)).toEqual([
+			'performedAt “not-a-date” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。',
+			'm:shoonya/minutes 的值 “abc” 不是有效数字。',
+			'练习目录中不存在练习 “未知练习”。',
+		])
+
+		const deletedNew = await parseLogCsv('practice,performedAt,deleted\r\n苏尼亚冥想,2026-12-08T06:15:00+08:00,1\r\n', SEED_CATALOG, 'zh-CN')
+		const plan = planImport([], deletedNew, SEED_CATALOG, { now: new Date('2026-12-08T06:15:00Z'), device: '微信', deviceId: 'd0000000001' as never }, 'zh-CN')
+		expect(plan.warnings).toEqual([{ line: 2, message: '新增行被标记为已删除，没有可删除的记录，已跳过。' }])
 	})
 
 	it('steps decimal values cleanly', () => {

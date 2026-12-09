@@ -76,7 +76,7 @@ export interface PracticeController {
 	/** Exports the Log CSV, passes it to `io.saveFile`, and updates `lastExportedAt`. */
 	exportLog(): Promise<ExportFilePayload>
 	/** Exports the Config JSON and passes it to `io.saveFile`. */
-	exportConfig(): ExportFilePayload
+	exportConfig(): Promise<ExportFilePayload>
 	planLogImportBytes(fileName: string, bytes: Uint8Array): Promise<LogImportPreview>
 	/**
 	 * Saves the preview's incoming Revisions and spreadsheet edits when the Log has not changed
@@ -159,23 +159,23 @@ export function createPracticeController(
 			if (device) await setDevice({ ...device, lastExportedAt: now.toISOString() as UtcDateTime })
 			return payload
 		},
-		exportConfig: () => {
+		exportConfig: async () => {
 			const payload: ExportFilePayload = { fileName: configFileName(today()), content: encodeConfigJson(config), mimeType: 'application/json' }
-			void io.saveFile(payload)
+			await io.saveFile(payload)
 			return payload
 		},
 		planLogImportBytes: async (fileName, bytes) => {
 			const { text, windows1252Lines } = decodeFileBytes(bytes)
-			const parsed = await parseLogCsv(text, config.catalog)
+			const parsed = await parseLogCsv(text, config.catalog, locale)
 			const local = await store.allRevisions()
-			return { fileName, windows1252Lines, parsed, plan: planImport(local, parsed, config.catalog, ctx()), errors: parsed.errors, basis: local.length }
+			return { fileName, windows1252Lines, parsed, plan: planImport(local, parsed, config.catalog, ctx(), locale), errors: parsed.errors, basis: local.length }
 		},
 		applyLogImport: async (preview) => {
 			const saved = await store.addRevisionsIfUnchanged(preview.basis, [...preview.plan.incoming, ...preview.plan.spreadsheetEdits])
 			const local = await store.allRevisions()
 			set({ revisions: local })
 			if (saved !== null) return { saved }
-			return { replanned: { ...preview, plan: planImport(local, preview.parsed, config.catalog, ctx()), basis: local.length } }
+			return { replanned: { ...preview, plan: planImport(local, preview.parsed, config.catalog, ctx(), locale), basis: local.length } }
 		},
 		planConfigImportText: (fileName, text) => {
 			const result = parseConfigJson(text, config)

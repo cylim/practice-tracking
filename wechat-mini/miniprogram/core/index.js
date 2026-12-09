@@ -1008,6 +1008,36 @@ var EN_MESSAGES = {
 		describeRoutine: (practiceName, times, since, mandala, until) => `${practiceName} ${times} since ${since}${mandala ? `, ${mandala}` : ""}${until !== void 0 ? `, ended ${until}` : ""}`,
 		routinePracticeChange: (before, after) => `Practice ${before} → ${after}`,
 		routineSinceChange: (before, after) => `since ${before} → ${after}`
+	},
+	logImport: {
+		headerMissingPerformedAt: "The header has no performedAt column.",
+		unterminatedQuote: "A quoted field has no closing quote.",
+		performedAtBlank: "performedAt is blank.",
+		performedAtInvalid: (text) => `performedAt "${text}" is not a time like 2026-12-08T06:10:00+08:00.`,
+		measureNotNumber: (column, raw) => `${column} is "${raw}", which is not a number.`,
+		entryMissingRevisionId: (entryId) => `The row has entryId ${entryId} but no revisionId.`,
+		practiceIdBlank: "practiceId is blank.",
+		recordedAtInvalid: (text) => `recordedAt "${text}" is not a time like 2026-12-07T22:10:04.120Z.`,
+		unsupportedVersion: (version) => `Row format version v=${version} is not supported.`,
+		invalidFlag: (column, raw) => `${column} is "${raw}". Use 1 or 0.`,
+		invalidEntryId: (column, text) => `${column} "${text}" is not an Entry id.`,
+		deviceIdBlank: "deviceId is blank.",
+		invalidDeviceId: (text) => `deviceId "${text}" is not a device id.`,
+		invalidRevisionId: (column, text) => `${column} "${text}" is not a Revision id.`,
+		newRowMissingPractice: "The new row has neither a practiceId nor a practice name.",
+		unknownCatalogPractice: (nameOrId) => `The Catalog has no Practice "${nameOrId}".`,
+		unknownPracticeWarning: (practiceId) => `Unknown practice "${practiceId}".`,
+		measureOutsideAllowed: (key, value, allowed) => `${key} is ${value}, which is not one of ${allowed.join(", ")}.`,
+		noteLostNonAscii: (after, before) => `The note "${after}" has "?" where it had "${before}". The spreadsheet may have lost non-ASCII text.`,
+		noteGarbledWindows1252: (after, before) => `The note "${after}" was "${before}". The file was read as Windows-1252, which garbled the text.`,
+		performedAtOffsetChanged: (before, after) => `performedAt changed offset from ${before} to ${after} with the same clock time.`,
+		revisionDiffersLocal: (revisionId) => `Revision ${revisionId} differs from the copy on this device. Kept this device's copy.`,
+		revisionDuplicateInFile: (revisionId, firstLine) => `Revision ${revisionId} appears on line ${firstLine} with different content. Skipped both.`,
+		revisionOwnAncestor: (revisionId) => `Revision ${revisionId} is its own ancestor: following parentRevisionId from it leads back to it.`,
+		practiceNotInCatalogHint: (practiceId) => `Practice "${practiceId}" is not in this device's Catalog. Import the Config from the device that added it, or its Entries show only their id.`,
+		editedFromUnknownVersion: (entryId) => `Row was edited from a version of Entry ${entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`,
+		editedFromOlderVersion: (entryId) => `Row was edited from an older version of Entry ${entryId}. The cells you changed were applied to the current version.`,
+		newRowMarkedDeleted: "New row is marked deleted. Nothing to delete, so it was skipped."
 	}
 };
 // packages/core/src/i18n/zh-CN.ts
@@ -1417,6 +1447,36 @@ var ZH_CN_MESSAGES = {
 		describeRoutine: (practiceName, times, since, mandala, until) => `${practiceName} 自 ${since} 起 ${times}${mandala ? `，${mandala}` : ""}${until !== void 0 ? `，已于 ${until} 停用` : ""}`,
 		routinePracticeChange: (before, after) => `练习 ${before} → ${after}`,
 		routineSinceChange: (before, after) => `开始日期 ${before} → ${after}`
+	},
+	logImport: {
+		headerMissingPerformedAt: "表头缺少 performedAt 列。",
+		unterminatedQuote: "带引号的字段缺少结束引号。",
+		performedAtBlank: "performedAt 为空。",
+		performedAtInvalid: (text) => `performedAt “${text}” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。`,
+		measureNotNumber: (column, raw) => `${column} 的值 “${raw}” 不是有效数字。`,
+		entryMissingRevisionId: (entryId) => `该行包含 entryId ${entryId}，但缺少 revisionId。`,
+		practiceIdBlank: "practiceId 为空。",
+		recordedAtInvalid: (text) => `recordedAt “${text}” 不是有效的时间格式（例如 2026-12-07T22:10:04.120Z）。`,
+		unsupportedVersion: (version) => `不支持行格式版本 v=${version}。`,
+		invalidFlag: (column, raw) => `${column} 的值为 “${raw}”，请使用 1 或 0。`,
+		invalidEntryId: (column, text) => `${column} “${text}” 不是有效的记录 ID。`,
+		deviceIdBlank: "deviceId 为空。",
+		invalidDeviceId: (text) => `deviceId “${text}” 不是有效的设备 ID。`,
+		invalidRevisionId: (column, text) => `${column} “${text}” 不是有效的版本 ID。`,
+		newRowMissingPractice: "新增行既没有 practiceId，也没有练习名称。",
+		unknownCatalogPractice: (nameOrId) => `练习目录中不存在练习 “${nameOrId}”。`,
+		unknownPracticeWarning: (practiceId) => `未知练习 “${practiceId}”。`,
+		measureOutsideAllowed: (key, value, allowed) => `${key} 的值为 ${value}，不在允许值（${allowed.join("、")}）范围内。`,
+		noteLostNonAscii: (after, before) => `备注 “${after}” 中出现了 “?”，原内容为 “${before}”，表格软件可能丢失了非 ASCII 字符。`,
+		noteGarbledWindows1252: (after, before) => `备注 “${after}” 原内容为 “${before}”，文件按 Windows-1252 解码导致文本乱码。`,
+		performedAtOffsetChanged: (before, after) => `performedAt 的时区偏移从 ${before} 变为 ${after}，但本地钟表时间未变。`,
+		revisionDiffersLocal: (revisionId) => `版本 ${revisionId} 与本设备已有副本内容不同，已保留本设备副本。`,
+		revisionDuplicateInFile: (revisionId, firstLine) => `版本 ${revisionId} 与第 ${firstLine} 行重复且内容不同，两条均已跳过。`,
+		revisionOwnAncestor: (revisionId) => `版本 ${revisionId} 形成了循环引用：沿 parentRevisionId 追溯会回到自身。`,
+		practiceNotInCatalogHint: (practiceId) => `本设备练习目录中没有 “${practiceId}”。请先从添加该练习的设备导入配置，否则对应记录仅显示 ID。`,
+		editedFromUnknownVersion: (entryId) => `该行基于本设备尚未拥有的记录 ${entryId} 版本编辑，无法判断修改了哪些单元格，已跳过。请先在导出该文件的设备上导入，或先导入该设备的日志。`,
+		editedFromOlderVersion: (entryId) => `该行基于记录 ${entryId} 的旧版本编辑，已将您修改的单元格应用到当前版本。`,
+		newRowMarkedDeleted: "新增行被标记为已删除，没有可删除的记录，已跳过。"
 	}
 };
 // packages/core/src/i18n/types.ts
@@ -1965,7 +2025,8 @@ var RowProblem = class extends Error {};
 * and unknown extra columns (ignored). A bad row becomes a RowError and does not stop the rest.
 * `catalog` resolves a Practice name to its id in `new` rows.
 */
-async function parseLogCsv(text, catalog) {
+async function parseLogCsv(text, catalog, locale = "en") {
+	const msg = getMessages(locale).logImport;
 	const body = text.startsWith(BOM) ? text.slice(1) : text;
 	const delimiter = detectDelimiter(body);
 	const [header, ...data] = splitRecords(body, delimiter).filter((r) => r.fields.some((f) => f.trim() !== ""));
@@ -1982,7 +2043,7 @@ async function parseLogCsv(text, catalog) {
 		rows: [],
 		errors: [{
 			line: header.line,
-			message: "The header has no performedAt column."
+			message: msg.headerMissingPerformedAt
 		}]
 	};
 	const measureColumns = [...columns].filter(([name]) => name.startsWith(MEASURE_PREFIX) && name.length > 2);
@@ -1995,8 +2056,8 @@ async function parseLogCsv(text, catalog) {
 			return i === void 0 ? "" : (_record$fields$i = record.fields[i]) !== null && _record$fields$i !== void 0 ? _record$fields$i : "";
 		};
 		try {
-			if (record.unterminated) throw new RowProblem("A quoted field has no closing quote.");
-			rows.push(await parseRow(record.line, cell, measureColumns, delimiter, catalog));
+			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote);
+			rows.push(await parseRow(record.line, cell, measureColumns, delimiter, catalog, msg));
 		} catch (e) {
 			if (!(e instanceof RowProblem)) throw e;
 			errors.push({
@@ -2010,28 +2071,28 @@ async function parseLogCsv(text, catalog) {
 		errors
 	};
 }
-async function parseRow(line, cell, measureColumns, delimiter, catalog) {
+async function parseRow(line, cell, measureColumns, delimiter, catalog, msg) {
 	const performedAtText = cell("performedAt").trim();
-	if (performedAtText === "") throw new RowProblem("performedAt is blank.");
+	if (performedAtText === "") throw new RowProblem(msg.performedAtBlank);
 	const performedAt = parsePerformedAt(performedAtText);
-	if (!performedAt) throw new RowProblem(`performedAt "${performedAtText}" is not a time like 2026-12-08T06:10:00+08:00.`);
+	if (!performedAt) throw new RowProblem(msg.performedAtInvalid(performedAtText));
 	const values = {};
 	for (const [name] of measureColumns) {
 		const raw = cell(name).trim();
 		if (raw === "") continue;
 		const value = parseMeasure$1(raw, delimiter);
-		if (value === null) throw new RowProblem(`${name} is "${raw}", which is not a number.`);
+		if (value === null) throw new RowProblem(msg.measureNotNumber(name, raw));
 		values[name.slice(2)] = value;
 	}
 	const note = normalizeNote(unguardText(cell("note")));
-	const deleted = parseFlag(cell("deleted"), "deleted");
+	const deleted = parseFlag(cell("deleted"), "deleted", msg);
 	const practiceIdText = unguardText(cell("practiceId").trim());
 	const entryIdText = cell("entryId").trim();
 	if (entryIdText === "") return {
 		kind: "new",
 		line,
 		draft: {
-			practiceId: resolvePractice(practiceIdText, unguardText(cell("practice").trim()), catalog),
+			practiceId: resolvePractice(practiceIdText, unguardText(cell("practice").trim()), catalog, msg),
 			performedAt,
 			values,
 			note
@@ -2039,27 +2100,27 @@ async function parseRow(line, cell, measureColumns, delimiter, catalog) {
 		deleted
 	};
 	const revisionIdText = cell("revisionId").trim();
-	if (revisionIdText === "") throw new RowProblem(`The row has entryId ${entryIdText} but no revisionId.`);
-	if (practiceIdText === "") throw new RowProblem("practiceId is blank.");
+	if (revisionIdText === "") throw new RowProblem(msg.entryMissingRevisionId(entryIdText));
+	if (practiceIdText === "") throw new RowProblem(msg.practiceIdBlank);
 	const recordedAtText = cell("recordedAt").trim();
 	const recordedAt = parseRecordedAt(recordedAtText);
-	if (!recordedAt) throw new RowProblem(`recordedAt "${recordedAtText}" is not a time like 2026-12-07T22:10:04.120Z.`);
+	if (!recordedAt) throw new RowProblem(msg.recordedAtInvalid(recordedAtText));
 	const vText = cell("v").trim();
-	if (vText !== "" && Number(vText) !== 1) throw new RowProblem(`Row format version v=${vText} is not supported.`);
+	if (vText !== "" && Number(vText) !== 1) throw new RowProblem(msg.unsupportedVersion(vText));
 	const revision = {
 		v: 1,
-		revisionId: parseRevisionId(revisionIdText, "revisionId"),
-		entryId: parseEntryId(entryIdText, "entryId"),
-		parentRevisionId: optional(cell("parentRevisionId"), (s) => parseRevisionId(s, "parentRevisionId")),
+		revisionId: parseRevisionId(revisionIdText, "revisionId", msg),
+		entryId: parseEntryId(entryIdText, "entryId", msg),
+		parentRevisionId: optional(cell("parentRevisionId"), (s) => parseRevisionId(s, "parentRevisionId", msg)),
 		recordedAt,
 		device: unguardText(cell("device")),
-		deviceId: parseDeviceId(cell("deviceId").trim()),
+		deviceId: parseDeviceId(cell("deviceId").trim(), msg),
 		deleted,
 		practiceId: practiceIdText,
 		performedAt,
 		values,
 		note,
-		pairedWith: optional(cell("pairedWith"), (s) => parseEntryId(s, "pairedWith"))
+		pairedWith: optional(cell("pairedWith"), (s) => parseEntryId(s, "pairedWith", msg))
 	};
 	const sum = cell("sum").trim().toLowerCase();
 	return sum !== "" && sum === await revisionChecksum(revision) ? {
@@ -2083,23 +2144,23 @@ function parseMeasure$1(raw, delimiter) {
 	const n = Number(text);
 	return Number.isFinite(n) ? n : null;
 }
-function parseFlag(raw, column) {
+function parseFlag(raw, column, msg) {
 	const text = raw.trim().toUpperCase();
 	if (text === "" || text === "0" || text === "FALSE") return false;
 	if (text === "1" || text === "TRUE") return true;
-	throw new RowProblem(`${column} is "${raw.trim()}". Use 1 or 0.`);
+	throw new RowProblem(msg.invalidFlag(column, raw.trim()));
 }
-function parseEntryId(text, column) {
-	if (!isEntryId(text)) throw new RowProblem(`${column} "${text}" is not an Entry id.`);
+function parseEntryId(text, column, msg) {
+	if (!isEntryId(text)) throw new RowProblem(msg.invalidEntryId(column, text));
 	return text;
 }
-function parseDeviceId(text) {
-	if (text === "") throw new RowProblem("deviceId is blank.");
-	if (!isDeviceId(text)) throw new RowProblem(`deviceId "${text}" is not a device id.`);
+function parseDeviceId(text, msg) {
+	if (text === "") throw new RowProblem(msg.deviceIdBlank);
+	if (!isDeviceId(text)) throw new RowProblem(msg.invalidDeviceId(text));
 	return text;
 }
-function parseRevisionId(text, column) {
-	if (!isRevisionId(text)) throw new RowProblem(`${column} "${text}" is not a Revision id.`);
+function parseRevisionId(text, column, msg) {
+	if (!isRevisionId(text)) throw new RowProblem(msg.invalidRevisionId(column, text));
 	return text;
 }
 function optional(raw, parse) {
@@ -2107,13 +2168,13 @@ function optional(raw, parse) {
 	return text === "" ? null : parse(text);
 }
 /** A `new` row names its Practice by id or by Catalog name (English or Chinese), case-insensitively. */
-function resolvePractice(practiceIdText, nameText, catalog) {
+function resolvePractice(practiceIdText, nameText, catalog, msg) {
 	const byId = practiceIdText === "" ? void 0 : findPractice(catalog, practiceIdText);
 	if (byId) return byId.id;
 	const byName = matchSeedPracticeByName(nameText, catalog);
 	if (byName) return byName;
-	if (practiceIdText === "" && nameText.trim() === "") throw new RowProblem("The new row has neither a practiceId nor a practice name.");
-	throw new RowProblem(`The Catalog has no Practice "${practiceIdText || nameText.trim()}".`);
+	if (practiceIdText === "" && nameText.trim() === "") throw new RowProblem(msg.newRowMissingPractice);
+	throw new RowProblem(msg.unknownCatalogPractice(practiceIdText || nameText.trim()));
 }
 /**
 * Comma, or semicolon when the header record has more semicolons than commas outside quotes, as Excel writes in some
@@ -2445,36 +2506,36 @@ function measureDef(catalog, key) {
 	}
 }
 /** Warnings about the content a spreadsheet row asks this device to write. */
-function contentWarnings(line, content, catalog) {
+function contentWarnings(line, content, catalog, msg) {
 	if (content.deleted) return [];
 	const out = [];
 	if (!findPractice(catalog, content.practiceId)) out.push({
 		line,
-		message: `Unknown practice "${content.practiceId}".`
+		message: msg.unknownPracticeWarning(content.practiceId)
 	});
 	for (const [key, value] of Object.entries(content.values)) {
 		const def = measureDef(catalog, key);
 		if ((def === null || def === void 0 ? void 0 : def.kind) === "count" && def.allowed && !def.allowed.includes(value)) out.push({
 			line,
-			message: `${key} is ${value}, which is not one of ${def.allowed.join(", ")}.`
+			message: msg.measureOutsideAllowed(key, value, def.allowed)
 		});
 	}
 	return out;
 }
 /** Warnings that compare a spreadsheet-edited row with the Revision it was exported from. */
-function damageWarnings(line, before, after) {
+function damageWarnings(line, before, after, msg) {
 	const out = [];
 	if (noteLostText(before.note, after.note)) out.push({
 		line,
-		message: `The note "${after.note}" has "?" where it had "${before.note}". The spreadsheet may have lost non-ASCII text.`
+		message: msg.noteLostNonAscii(after.note, before.note)
 	});
 	if (noteMisdecoded(before.note, after.note)) out.push({
 		line,
-		message: `The note "${after.note}" was "${before.note}". The file was read as Windows-1252, which garbled the text.`
+		message: msg.noteGarbledWindows1252(after.note, before.note)
 	});
 	if (before.performedAt !== after.performedAt && before.performedAt.slice(0, 19) === after.performedAt.slice(0, 19)) out.push({
 		line,
-		message: `performedAt changed offset from ${before.performedAt} to ${after.performedAt} with the same clock time.`
+		message: msg.performedAtOffsetChanged(before.performedAt, after.performedAt)
 	});
 	return out;
 }
@@ -2528,7 +2589,8 @@ function diffWinners(before, after, catalog, lastLive) {
 * An `edited` row becomes a new Revision whose parent is the row's revisionId, written by this device.
 * A `new` row becomes a new Entry. Importing the same file twice plans nothing the second time.
 */
-function planImport(local, parsed, catalog, ctx) {
+function planImport(local, parsed, catalog, ctx, locale = "en") {
+	const msg = getMessages(locale).logImport;
 	const warnings = [];
 	const localById = new Map(local.map((r) => [r.revisionId, r]));
 	let alreadyPresent = 0;
@@ -2544,7 +2606,7 @@ function planImport(local, parsed, catalog, ctx) {
 			alreadyPresent++;
 			if (!sameRevision(held, r)) warnings.push({
 				line: row.line,
-				message: `Revision ${r.revisionId} differs from the copy on this device. Kept this device's copy.`
+				message: msg.revisionDiffersLocal(r.revisionId)
 			});
 			continue;
 		}
@@ -2557,7 +2619,7 @@ function planImport(local, parsed, catalog, ctx) {
 			disputed.add(r.revisionId);
 			warnings.push({
 				line: row.line,
-				message: `Revision ${r.revisionId} appears on line ${seen.line} with different content. Skipped both.`
+				message: msg.revisionDuplicateInFile(r.revisionId, seen.line)
 			});
 		}
 	}
@@ -2568,7 +2630,7 @@ function planImport(local, parsed, catalog, ctx) {
 		if (!ownAncestor(revision, ancestry)) return true;
 		errors.push({
 			line,
-			message: `Revision ${revision.revisionId} is its own ancestor: following parentRevisionId from it leads back to it.`
+			message: msg.revisionOwnAncestor(revision.revisionId)
 		});
 		return false;
 	});
@@ -2577,7 +2639,7 @@ function planImport(local, parsed, catalog, ctx) {
 	for (const { line, revision } of incomingRows) if (!revision.deleted && !findPractice(catalog, revision.practiceId) && !unknownPractices.has(revision.practiceId)) unknownPractices.set(revision.practiceId, line);
 	for (const [practiceId, line] of unknownPractices) warnings.push({
 		line,
-		message: `Practice "${practiceId}" is not in this device's Catalog. Import the Config from the device that added it, or its Entries show only their id.`
+		message: msg.practiceNotInCatalogHint(practiceId)
 	});
 	const byId = /* @__PURE__ */ new Map();
 	const histories = /* @__PURE__ */ new Map();
@@ -2610,7 +2672,7 @@ function planImport(local, parsed, catalog, ctx) {
 		if (!original || !winner) {
 			warnings.push({
 				line: row.line,
-				message: `Row was edited from a version of Entry ${found.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`
+				message: msg.editedFromUnknownVersion(found.entryId)
 			});
 			skippedEditedRows++;
 			continue;
@@ -2623,10 +2685,10 @@ function planImport(local, parsed, catalog, ctx) {
 		}
 		if (superseded) warnings.push({
 			line: row.line,
-			message: `Row was edited from an older version of Entry ${found.entryId}. The cells you changed were applied to the current version.`
+			message: msg.editedFromOlderVersion(found.entryId)
 		});
-		warnings.push(...damageWarnings(row.line, original, edited));
-		warnings.push(...contentWarnings(row.line, content, catalog));
+		warnings.push(...damageWarnings(row.line, original, edited, msg));
+		warnings.push(...contentWarnings(row.line, content, catalog, msg));
 		write({
 			v: 1,
 			revisionId: newRevisionId(),
@@ -2646,7 +2708,7 @@ function planImport(local, parsed, catalog, ctx) {
 		if (row.deleted) {
 			warnings.push({
 				line: row.line,
-				message: "New row is marked deleted. Nothing to delete, so it was skipped."
+				message: msg.newRowMarkedDeleted
 			});
 			continue;
 		}
@@ -2663,7 +2725,7 @@ function planImport(local, parsed, catalog, ctx) {
 			alreadyPresent++;
 			continue;
 		}
-		warnings.push(...contentWarnings(row.line, asContent, catalog));
+		warnings.push(...contentWarnings(row.line, asContent, catalog, msg));
 		write({
 			...createEntry(draft, ctx),
 			entryId
@@ -3877,24 +3939,24 @@ function createPracticeController(data, set, io) {
 			});
 			return payload;
 		},
-		exportConfig: () => {
+		exportConfig: async () => {
 			const payload = {
 				fileName: configFileName(today()),
 				content: encodeConfigJson(config),
 				mimeType: "application/json"
 			};
-			io.saveFile(payload);
+			await io.saveFile(payload);
 			return payload;
 		},
 		planLogImportBytes: async (fileName, bytes) => {
 			const { text, windows1252Lines } = decodeFileBytes(bytes);
-			const parsed = await parseLogCsv(text, config.catalog);
+			const parsed = await parseLogCsv(text, config.catalog, locale);
 			const local = await store.allRevisions();
 			return {
 				fileName,
 				windows1252Lines,
 				parsed,
-				plan: planImport(local, parsed, config.catalog, ctx()),
+				plan: planImport(local, parsed, config.catalog, ctx(), locale),
 				errors: parsed.errors,
 				basis: local.length
 			};
@@ -3906,7 +3968,7 @@ function createPracticeController(data, set, io) {
 			if (saved !== null) return { saved };
 			return { replanned: {
 				...preview,
-				plan: planImport(local, preview.parsed, config.catalog, ctx()),
+				plan: planImport(local, preview.parsed, config.catalog, ctx(), locale),
 				basis: local.length
 			} };
 		},

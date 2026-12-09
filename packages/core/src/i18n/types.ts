@@ -335,4 +335,34 @@ export interface Messages {
 		readonly routinePracticeChange: (before: string, after: string) => string
 		readonly routineSinceChange: (before: string, after: string) => string
 	}
+	readonly logImport: {
+		readonly headerMissingPerformedAt: string
+		readonly unterminatedQuote: string
+		readonly performedAtBlank: string
+		readonly performedAtInvalid: (text: string) => string
+		readonly measureNotNumber: (column: string, raw: string) => string
+		readonly entryMissingRevisionId: (entryId: string) => string
+		readonly practiceIdBlank: string
+		readonly recordedAtInvalid: (text: string) => string
+		readonly unsupportedVersion: (version: string) => string
+		readonly invalidFlag: (column: string, raw: string) => string
+		readonly invalidEntryId: (column: string, text: string) => string
+		readonly deviceIdBlank: string
+		readonly invalidDeviceId: (text: string) => string
+		readonly invalidRevisionId: (column: string, text: string) => string
+		readonly newRowMissingPractice: string
+		readonly unknownCatalogPractice: (nameOrId: string) => string
+		readonly unknownPracticeWarning: (practiceId: string) => string
+		readonly measureOutsideAllowed: (key: string, value: number, allowed: readonly number[]) => string
+		readonly noteLostNonAscii: (after: string, before: string) => string
+		readonly noteGarbledWindows1252: (after: string, before: string) => string
+		readonly performedAtOffsetChanged: (before: string, after: string) => string
+		readonly revisionDiffersLocal: (revisionId: string) => string
+		readonly revisionDuplicateInFile: (revisionId: string, firstLine: number) => string
+		readonly revisionOwnAncestor: (revisionId: string) => string
+		readonly practiceNotInCatalogHint: (practiceId: string) => string
+		readonly editedFromUnknownVersion: (entryId: string) => string
+		readonly editedFromOlderVersion: (entryId: string) => string
+		readonly newRowMarkedDeleted: string
+	}
 }

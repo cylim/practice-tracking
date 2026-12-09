@@ -3,6 +3,7 @@ import { findPractice } from '../domain/catalog'
 import { beats, currentEntries, instant, normalizeNote, sameContent, winningRevisions, type Content } from '../domain/entries'
 import { entryIdFromText, measureKey, newRevisionId } from '../domain/ids'
 import type { Catalog, EntryId, MeasureDef, MeasureKey, MeasureValues, PracticeId, Revision, RevisionId } from '../domain/types'
+import { getMessages, type Locale, type Messages } from '../i18n/index'
 import { decodeWindows1252, encodeUtf8 } from '../platform/encoding'
 import type { ParsedLog, RowError } from './csv'
 import { createEntry, nextRecordedAt } from './revise'
@@ -147,33 +148,33 @@ function measureDef(catalog: Catalog, key: MeasureKey): MeasureDef | undefined {
 }
 
 /** Warnings about the content a spreadsheet row asks this device to write. */
-function contentWarnings(line: number, content: Content, catalog: Catalog): Warning[] {
+function contentWarnings(line: number, content: Content, catalog: Catalog, msg: Messages['logImport']): Warning[] {
 	if (content.deleted) return []
 	const out: Warning[] = []
-	if (!findPractice(catalog, content.practiceId)) out.push({ line, message: `Unknown practice "${content.practiceId}".` })
+	if (!findPractice(catalog, content.practiceId)) out.push({ line, message: msg.unknownPracticeWarning(content.practiceId) })
 	for (const [key, value] of Object.entries(content.values) as [MeasureKey, number][]) {
 		const def = measureDef(catalog, key)
 		if (def?.kind === 'count' && def.allowed && !def.allowed.includes(value)) {
-			out.push({ line, message: `${key} is ${value}, which is not one of ${def.allowed.join(', ')}.` })
+			out.push({ line, message: msg.measureOutsideAllowed(key, value, def.allowed) })
 		}
 	}
 	return out
 }
 
 /** Warnings that compare a spreadsheet-edited row with the Revision it was exported from. */
-function damageWarnings(line: number, before: Revision, after: Content): Warning[] {
+function damageWarnings(line: number, before: Revision, after: Content, msg: Messages['logImport']): Warning[] {
 	const out: Warning[] = []
 	if (noteLostText(before.note, after.note)) {
-		out.push({ line, message: `The note "${after.note}" has "?" where it had "${before.note}". The spreadsheet may have lost non-ASCII text.` })
+		out.push({ line, message: msg.noteLostNonAscii(after.note, before.note) })
 	}
 	if (noteMisdecoded(before.note, after.note)) {
-		out.push({ line, message: `The note "${after.note}" was "${before.note}". The file was read as Windows-1252, which garbled the text.` })
+		out.push({ line, message: msg.noteGarbledWindows1252(after.note, before.note) })
 	}
 	if (
 		before.performedAt !== after.performedAt &&
 		before.performedAt.slice(0, 19) === after.performedAt.slice(0, 19)
 	) {
-		out.push({ line, message: `performedAt changed offset from ${before.performedAt} to ${after.performedAt} with the same clock time.` })
+		out.push({ line, message: msg.performedAtOffsetChanged(before.performedAt, after.performedAt) })
 	}
 	return out
 }
@@ -225,7 +226,8 @@ function diffWinners(before: Revision | undefined, after: Revision, catalog: Cat
  * An `edited` row becomes a new Revision whose parent is the row's revisionId, written by this device.
  * A `new` row becomes a new Entry. Importing the same file twice plans nothing the second time.
  */
-export function planImport(local: readonly Revision[], parsed: ParsedLog, catalog: Catalog, ctx: WriteContext): ImportPlan {
+export function planImport(local: readonly Revision[], parsed: ParsedLog, catalog: Catalog, ctx: WriteContext, locale: Locale = 'en'): ImportPlan {
+	const msg = getMessages(locale).logImport
 	const warnings: Warning[] = []
 	const localById = new Map(local.map((r) => [r.revisionId, r]))
 	let alreadyPresent = 0
@@ -243,7 +245,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		if (held) {
 			alreadyPresent++
 			if (!sameRevision(held, r)) {
-				warnings.push({ line: row.line, message: `Revision ${r.revisionId} differs from the copy on this device. Kept this device's copy.` })
+				warnings.push({ line: row.line, message: msg.revisionDiffersLocal(r.revisionId) })
 			}
 			continue
 		}
@@ -251,7 +253,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		if (!seen) fromFile.set(r.revisionId, { line: row.line, revision: r })
 		else if (!sameRevision(seen.revision, r)) {
 			disputed.add(r.revisionId)
-			warnings.push({ line: row.line, message: `Revision ${r.revisionId} appears on line ${seen.line} with different content. Skipped both.` })
+			warnings.push({ line: row.line, message: msg.revisionDuplicateInFile(r.revisionId, seen.line) })
 		}
 	}
 	const candidates = [...fromFile.values()].filter((x) => !disputed.has(x.revision.revisionId))
@@ -259,7 +261,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 	const errors: RowError[] = []
 	const incomingRows = candidates.filter(({ line, revision }) => {
 		if (!ownAncestor(revision, ancestry)) return true
-		errors.push({ line, message: `Revision ${revision.revisionId} is its own ancestor: following parentRevisionId from it leads back to it.` })
+		errors.push({ line, message: msg.revisionOwnAncestor(revision.revisionId) })
 		return false
 	})
 	const incoming = incomingRows.map((x) => x.revision)
@@ -268,7 +270,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		if (!revision.deleted && !findPractice(catalog, revision.practiceId) && !unknownPractices.has(revision.practiceId)) unknownPractices.set(revision.practiceId, line)
 	}
 	for (const [practiceId, line] of unknownPractices) {
-		warnings.push({ line, message: `Practice "${practiceId}" is not in this device's Catalog. Import the Config from the device that added it, or its Entries show only their id.` })
+		warnings.push({ line, message: msg.practiceNotInCatalogHint(practiceId) })
 	}
 
 	const byId = new Map<RevisionId, Revision>()
@@ -308,7 +310,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 				// and applying the whole row could undo a newer change. The edit arrives later through a device that has it.
 				warnings.push({
 					line: row.line,
-					message: `Row was edited from a version of Entry ${found.entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`,
+					message: msg.editedFromUnknownVersion(found.entryId),
 				})
 				skippedEditedRows++
 				continue
@@ -323,10 +325,10 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 				continue
 			}
 			if (superseded) {
-				warnings.push({ line: row.line, message: `Row was edited from an older version of Entry ${found.entryId}. The cells you changed were applied to the current version.` })
+				warnings.push({ line: row.line, message: msg.editedFromOlderVersion(found.entryId) })
 			}
-			warnings.push(...damageWarnings(row.line, original, edited))
-			warnings.push(...contentWarnings(row.line, content, catalog))
+			warnings.push(...damageWarnings(row.line, original, edited, msg))
+			warnings.push(...contentWarnings(row.line, content, catalog, msg))
 			write({
 				v: 1,
 				revisionId: newRevisionId(),
@@ -344,7 +346,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			})
 		} else if (row.kind === 'new') {
 			if (row.deleted) {
-				warnings.push({ line: row.line, message: 'New row is marked deleted. Nothing to delete, so it was skipped.' })
+				warnings.push({ line: row.line, message: msg.newRowMarkedDeleted })
 				continue
 			}
 			const draft = row.draft
@@ -355,7 +357,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 				alreadyPresent++
 				continue
 			}
-			warnings.push(...contentWarnings(row.line, asContent, catalog))
+			warnings.push(...contentWarnings(row.line, asContent, catalog, msg))
 			write({ ...createEntry(draft, ctx), entryId })
 		}
 	}

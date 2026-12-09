@@ -3,7 +3,7 @@ import { entryMinutes, findPractice } from '../domain/catalog'
 import { instant, isoWeek, localDate, normalizeNote, toLocalDateTime, winningRevisions } from '../domain/entries'
 import { base32, isDeviceId, isEntryId, isRevisionId } from '../domain/ids'
 import type { Catalog, DeviceId, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId, UtcDateTime } from '../domain/types'
-import { displayPracticeName, matchSeedPracticeByName, type Locale } from '../i18n/index'
+import { displayPracticeName, getMessages, matchSeedPracticeByName, type Locale, type Messages } from '../i18n/index'
 import { sha256 } from '../platform/crypto'
 import { decodeUtf8Fatal, decodeWindows1252, encodeUtf8 } from '../platform/encoding'
 
@@ -246,7 +246,8 @@ interface RawRecord {
  * and unknown extra columns (ignored). A bad row becomes a RowError and does not stop the rest.
  * `catalog` resolves a Practice name to its id in `new` rows.
  */
-export async function parseLogCsv(text: string, catalog: Catalog): Promise<ParsedLog> {
+export async function parseLogCsv(text: string, catalog: Catalog, locale: Locale = 'en'): Promise<ParsedLog> {
+	const msg = getMessages(locale).logImport
 	const body = text.startsWith(BOM) ? text.slice(1) : text
 	const delimiter = detectDelimiter(body)
 	const records = splitRecords(body, delimiter).filter((r) => r.fields.some((f) => f.trim() !== ''))
@@ -258,7 +259,7 @@ export async function parseLogCsv(text: string, catalog: Catalog): Promise<Parse
 		const trimmed = name.trim()
 		if (!columns.has(trimmed)) columns.set(trimmed, i)
 	})
-	if (!columns.has('performedAt')) return { rows: [], errors: [{ line: header.line, message: 'The header has no performedAt column.' }] }
+	if (!columns.has('performedAt')) return { rows: [], errors: [{ line: header.line, message: msg.headerMissingPerformedAt }] }
 	const measureColumns = [...columns].filter(([name]) => name.startsWith(MEASURE_PREFIX) && name.length > MEASURE_PREFIX.length)
 
 	const rows: ParsedRow[] = []
@@ -269,8 +270,8 @@ export async function parseLogCsv(text: string, catalog: Catalog): Promise<Parse
 			return i === undefined ? '' : (record.fields[i] ?? '')
 		}
 		try {
-			if (record.unterminated) throw new RowProblem('A quoted field has no closing quote.')
-			rows.push(await parseRow(record.line, cell, measureColumns, delimiter, catalog))
+			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote)
+			rows.push(await parseRow(record.line, cell, measureColumns, delimiter, catalog, msg))
 		} catch (e) {
 			if (!(e instanceof RowProblem)) throw e
 			errors.push({ line: record.line, message: e.message })
@@ -285,53 +286,54 @@ async function parseRow(
 	measureColumns: readonly (readonly [string, number])[],
 	delimiter: string,
 	catalog: Catalog,
+	msg: Messages['logImport'],
 ): Promise<ParsedRow> {
 	const performedAtText = cell('performedAt').trim()
-	if (performedAtText === '') throw new RowProblem('performedAt is blank.')
+	if (performedAtText === '') throw new RowProblem(msg.performedAtBlank)
 	const performedAt = parsePerformedAt(performedAtText)
-	if (!performedAt) throw new RowProblem(`performedAt "${performedAtText}" is not a time like 2026-12-08T06:10:00+08:00.`)
+	if (!performedAt) throw new RowProblem(msg.performedAtInvalid(performedAtText))
 
 	const values: Record<MeasureKey, number> = {}
 	for (const [name] of measureColumns) {
 		const raw = cell(name).trim()
 		if (raw === '') continue
 		const value = parseMeasure(raw, delimiter)
-		if (value === null) throw new RowProblem(`${name} is "${raw}", which is not a number.`)
+		if (value === null) throw new RowProblem(msg.measureNotNumber(name, raw))
 		values[name.slice(MEASURE_PREFIX.length) as MeasureKey] = value
 	}
 	const note = normalizeNote(unguardText(cell('note')))
-	const deleted = parseFlag(cell('deleted'), 'deleted')
+	const deleted = parseFlag(cell('deleted'), 'deleted', msg)
 	const practiceIdText = unguardText(cell('practiceId').trim())
 
 	const entryIdText = cell('entryId').trim()
 	if (entryIdText === '') {
-		const practiceId = resolvePractice(practiceIdText, unguardText(cell('practice').trim()), catalog)
+		const practiceId = resolvePractice(practiceIdText, unguardText(cell('practice').trim()), catalog, msg)
 		return { kind: 'new', line, draft: { practiceId, performedAt, values, note }, deleted }
 	}
 
 	const revisionIdText = cell('revisionId').trim()
-	if (revisionIdText === '') throw new RowProblem(`The row has entryId ${entryIdText} but no revisionId.`)
-	if (practiceIdText === '') throw new RowProblem('practiceId is blank.')
+	if (revisionIdText === '') throw new RowProblem(msg.entryMissingRevisionId(entryIdText))
+	if (practiceIdText === '') throw new RowProblem(msg.practiceIdBlank)
 	const recordedAtText = cell('recordedAt').trim()
 	const recordedAt = parseRecordedAt(recordedAtText)
-	if (!recordedAt) throw new RowProblem(`recordedAt "${recordedAtText}" is not a time like 2026-12-07T22:10:04.120Z.`)
+	if (!recordedAt) throw new RowProblem(msg.recordedAtInvalid(recordedAtText))
 	const vText = cell('v').trim()
-	if (vText !== '' && Number(vText) !== 1) throw new RowProblem(`Row format version v=${vText} is not supported.`)
+	if (vText !== '' && Number(vText) !== 1) throw new RowProblem(msg.unsupportedVersion(vText))
 
 	const revision: Revision = {
 		v: 1,
-		revisionId: parseRevisionId(revisionIdText, 'revisionId'),
-		entryId: parseEntryId(entryIdText, 'entryId'),
-		parentRevisionId: optional(cell('parentRevisionId'), (s) => parseRevisionId(s, 'parentRevisionId')),
+		revisionId: parseRevisionId(revisionIdText, 'revisionId', msg),
+		entryId: parseEntryId(entryIdText, 'entryId', msg),
+		parentRevisionId: optional(cell('parentRevisionId'), (s) => parseRevisionId(s, 'parentRevisionId', msg)),
 		recordedAt,
 		device: unguardText(cell('device')),
-		deviceId: parseDeviceId(cell('deviceId').trim()),
+		deviceId: parseDeviceId(cell('deviceId').trim(), msg),
 		deleted,
 		practiceId: practiceIdText as PracticeId,
 		performedAt,
 		values,
 		note,
-		pairedWith: optional(cell('pairedWith'), (s) => parseEntryId(s, 'pairedWith')),
+		pairedWith: optional(cell('pairedWith'), (s) => parseEntryId(s, 'pairedWith', msg)),
 	}
 	const sum = cell('sum').trim().toLowerCase()
 	return sum !== '' && sum === (await revisionChecksum(revision))
@@ -352,26 +354,26 @@ function parseMeasure(raw: string, delimiter: string): number | null {
 	return Number.isFinite(n) ? n : null
 }
 
-function parseFlag(raw: string, column: string): boolean {
+function parseFlag(raw: string, column: string, msg: Messages['logImport']): boolean {
 	const text = raw.trim().toUpperCase()
 	if (text === '' || text === '0' || text === 'FALSE') return false
 	if (text === '1' || text === 'TRUE') return true
-	throw new RowProblem(`${column} is "${raw.trim()}". Use 1 or 0.`)
+	throw new RowProblem(msg.invalidFlag(column, raw.trim()))
 }
 
-function parseEntryId(text: string, column: string): EntryId {
-	if (!isEntryId(text)) throw new RowProblem(`${column} "${text}" is not an Entry id.`)
+function parseEntryId(text: string, column: string, msg: Messages['logImport']): EntryId {
+	if (!isEntryId(text)) throw new RowProblem(msg.invalidEntryId(column, text))
 	return text
 }
 
-function parseDeviceId(text: string): DeviceId {
-	if (text === '') throw new RowProblem('deviceId is blank.')
-	if (!isDeviceId(text)) throw new RowProblem(`deviceId "${text}" is not a device id.`)
+function parseDeviceId(text: string, msg: Messages['logImport']): DeviceId {
+	if (text === '') throw new RowProblem(msg.deviceIdBlank)
+	if (!isDeviceId(text)) throw new RowProblem(msg.invalidDeviceId(text))
 	return text
 }
 
-function parseRevisionId(text: string, column: string): RevisionId {
-	if (!isRevisionId(text)) throw new RowProblem(`${column} "${text}" is not a Revision id.`)
+function parseRevisionId(text: string, column: string, msg: Messages['logImport']): RevisionId {
+	if (!isRevisionId(text)) throw new RowProblem(msg.invalidRevisionId(column, text))
 	return text
 }
 
@@ -381,13 +383,13 @@ function optional<T>(raw: string, parse: (text: string) => T): T | null {
 }
 
 /** A `new` row names its Practice by id or by Catalog name (English or Chinese), case-insensitively. */
-function resolvePractice(practiceIdText: string, nameText: string, catalog: Catalog): PracticeId {
+function resolvePractice(practiceIdText: string, nameText: string, catalog: Catalog, msg: Messages['logImport']): PracticeId {
 	const byId = practiceIdText === '' ? undefined : findPractice(catalog, practiceIdText as PracticeId)
 	if (byId) return byId.id
 	const byName = matchSeedPracticeByName(nameText, catalog)
 	if (byName) return byName
-	if (practiceIdText === '' && nameText.trim() === '') throw new RowProblem('The new row has neither a practiceId nor a practice name.')
-	throw new RowProblem(`The Catalog has no Practice "${practiceIdText || nameText.trim()}".`)
+	if (practiceIdText === '' && nameText.trim() === '') throw new RowProblem(msg.newRowMissingPractice)
+	throw new RowProblem(msg.unknownCatalogPractice(practiceIdText || nameText.trim()))
 }
 
 /**
