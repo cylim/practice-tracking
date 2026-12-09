@@ -1,0 +1,170 @@
+.export-status {
+	font-size: 28rpx;
+	color: var(--ink-3);
+	margin-bottom: 18rpx;
+}
+
+.export-status.due {
+	color: var(--warn-ink);
+	font-weight: 700;
+}
+
+.import-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 16rpx;
+}
+
+.preview-card {
+	margin-top: 20rpx;
+	padding: 28rpx;
+	border-radius: 24rpx;
+	background: var(--surface);
+	border: 2rpx solid var(--line-strong);
+}
+
+.preview-title {
+	font-size: 32rpx;
+	font-weight: 700;
+	margin-bottom: 16rpx;
+	word-break: break-all;
+}
+
+.preview-heading {
+	font-size: 26rpx;
+	font-weight: 700;
+	color: var(--ink-2);
+	margin: 24rpx 0 12rpx;
+}
+
+.count-row {
+	display: flex;
+	justify-content: space-between;
+	padding: 10rpx 0;
+	border-bottom: 1rpx solid var(--line);
+	font-size: 26rpx;
+}
+
+.count-row.zero {
+	opacity: 0.5;
+}
+
+.count-val {
+	font-weight: 700;
+}
+
+.change-item {
+	padding: 16rpx 0;
+	border-bottom: 1rpx solid var(--line);
+}
+
+.change-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12rpx;
+	margin-bottom: 6rpx;
+}
+
+.change-practice {
+	font-weight: 700;
+	font-size: 28rpx;
+}
+
+.change-time {
+	font-size: 24rpx;
+	color: var(--ink-3);
+}
+
+.change-line {
+	font-size: 26rpx;
+	color: var(--ink-2);
+	margin-top: 4rpx;
+}
+
+.line-item {
+	font-size: 24rpx;
+	padding: 8rpx 0;
+	color: var(--ink-2);
+	word-break: break-word;
+}
+
+.line-no {
+	font-weight: 700;
+	margin-right: 10rpx;
+}
+
+.line-warn {
+	color: var(--warn-ink);
+}
+
+.line-err {
+	color: var(--alert);
+}
+
+.card-title {
+	font-size: 32rpx;
+	font-weight: 700;
+}
+
+.rev-card {
+	margin-top: 16rpx;
+	padding: 22rpx;
+	border-radius: 18rpx;
+	background: var(--ground);
+	border: 2rpx solid var(--line);
+}
+
+.rev-meta {
+	display: flex;
+	align-items: center;
+	gap: 12rpx;
+	margin-bottom: 6rpx;
+}
+
+.rev-device {
+	font-weight: 700;
+	font-size: 28rpx;
+}
+
+.rev-time {
+	font-size: 24rpx;
+	color: var(--ink-3);
+}
+
+.rev-summary {
+	font-size: 26rpx;
+	color: var(--ink-2);
+	margin-top: 6rpx;
+}
+
+.rev-deleted {
+	color: var(--alert);
+	font-weight: 600;
+}
+
+.rev-note {
+	font-size: 24rpx;
+	color: var(--ink-3);
+	margin-top: 6rpx;
+}
+
+.rev-action {
+	margin-top: 16rpx;
+}
+
+.resolved-toggle {
+	margin-top: 20rpx;
+	font-size: 26rpx;
+	font-weight: 600;
+	color: var(--leaf);
+	padding: 12rpx 0;
+}
+
+.paste-box {
+	margin-top: 16rpx;
+	padding: 24rpx;
+	border-radius: 20rpx;
+	background: var(--surface);
+	border: 2rpx solid var(--line);
+}

@@ -1,0 +1,108 @@
+<view class="screen">
+	<view wx:if="{{mandalas.length > 0}}" class="section" style="margin-top: 8rpx;">
+		<view class="section-head">
+			<text class="section-title">{{t.mandalasSection}}</text>
+		</view>
+		<view wx:for="{{mandalas}}" wx:key="id" class="card">
+			<view class="mandala-head">
+				<text class="mandala-name">{{item.name}}</text>
+				<text class="mandala-text">{{item.text}}</text>
+			</view>
+			<view class="mandala-bar">
+				<view class="mandala-elapsed" style="width: {{item.elapsedPct}}%;"></view>
+				<view class="mandala-met" style="width: {{item.metPct}}%;"></view>
+			</view>
+			<view class="mandala-sub">{{item.sub}}</view>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.streaksSection}}</text>
+		</view>
+		<view wx:if="{{streaks.length === 0}}" class="empty">{{t.streaksEmpty}}</view>
+		<view wx:else class="streak-grid">
+			<view wx:for="{{streaks}}" wx:key="id" class="streak-row {{item.days === 0 ? 'zero' : ''}}">
+				<view class="streak-val">
+					<text class="streak-num">{{item.days}}</text>
+					<text class="streak-unit">{{item.unit}}</text>
+				</view>
+				<text class="streak-name">{{item.name}}</text>
+			</view>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.lastWeeksSection}}</text>
+		</view>
+		<view class="card">
+			<view class="heatmap-wrap">
+				<view class="heatmap-weekdays">
+					<view wx:for="{{weekdays}}" wx:key="index" class="heatmap-weekday">{{item}}</view>
+				</view>
+				<scroll-view class="heatmap-scroll" scroll-x="true" scroll-left="{{heatmapScrollLeft}}">
+					<view class="heatmap-months">
+						<view wx:for="{{monthCols}}" wx:key="index" class="heatmap-month-cell">{{item}}</view>
+					</view>
+					<view class="heatmap-cols">
+						<view wx:for="{{heatmapCols}}" wx:for-item="col" wx:key="index" class="heatmap-col">
+							<view
+								wx:for="{{col}}"
+								wx:for-item="cell"
+								wx:key="day"
+								class="heatmap-cell hm-{{cell.level}} {{cell.isToday ? 'today' : ''}} {{cell.day === selectedDay ? 'selected' : ''}}"
+								data-day="{{cell.day}}"
+								bindtap="onSelectDay"
+							></view>
+						</view>
+					</view>
+				</scroll-view>
+			</view>
+			<view class="heatmap-readout">{{selectedReadout}}</view>
+			<view class="heatmap-legend">
+				<text>{{t.heatmapLess}}</text>
+				<view class="legend-swatch hm-0"></view>
+				<view class="legend-swatch hm-1"></view>
+				<view class="legend-swatch hm-2"></view>
+				<view class="legend-swatch hm-3"></view>
+				<view class="legend-swatch hm-4"></view>
+				<text>{{t.heatmapMore}}</text>
+			</view>
+			<view class="fine">{{heatmapFootnote}}</view>
+		</view>
+	</view>
+
+	<view class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.totalsSection}}</text>
+			<view class="segmented">
+				<view class="segment-btn {{totalsBy === 'week' ? 'active' : ''}}" data-by="week" bindtap="onTotalsBy">{{t.week}}</view>
+				<view class="segment-btn {{totalsBy === 'month' ? 'active' : ''}}" data-by="month" bindtap="onTotalsBy">{{t.month}}</view>
+			</view>
+		</view>
+		<view class="period-nav">
+			<button class="period-btn {{!canPrevPeriod ? 'btn-disabled' : ''}}" disabled="{{!canPrevPeriod}}" data-delta="-1" bindtap="onStepPeriod">‹</button>
+			<text class="period-name">{{periodLabel}}</text>
+			<button class="period-btn {{!canNextPeriod ? 'btn-disabled' : ''}}" disabled="{{!canNextPeriod}}" data-delta="1" bindtap="onStepPeriod">›</button>
+		</view>
+		<view wx:if="{{totalRows.length === 0}}" class="empty">{{totalsEmptyText}}</view>
+		<view wx:else>
+			<view wx:for="{{totalRows}}" wx:key="practiceId" class="card">
+				<view class="total-head">
+					<text class="total-name">{{item.name}}</text>
+					<text class="total-figure">{{item.figure}}</text>
+				</view>
+				<view class="total-bar">
+					<view class="total-bar-fill" style="width: {{item.barPct}}%;"></view>
+				</view>
+				<view wx:if="{{item.sums.length > 0}}" class="total-sums">
+					<view wx:for="{{item.sums}}" wx:for-item="s" wx:key="label" class="total-sum">
+						<text>{{s.label}}</text>
+						<text class="total-sum-val">{{s.amount}}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</view>

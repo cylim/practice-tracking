@@ -1,0 +1,36 @@
+<view class="screen">
+	<view class="screen-header">
+		<view class="screen-sub">{{entryCountText}}</view>
+	</view>
+
+	<view wx:if="{{days.length === 0}}" class="section">
+		<view class="empty">{{t.empty}}</view>
+	</view>
+
+	<view wx:for="{{days}}" wx:key="day" class="history-day">
+		<view class="history-date">
+			<text>{{item.label}}</text>
+			<text class="history-count">{{item.count}}</text>
+		</view>
+		<view class="entry-list">
+			<view wx:for="{{item.entries}}" wx:for-item="entry" wx:key="entryId" class="entry-row" hover-class="tap-active" data-entry-id="{{entry.entryId}}" bindtap="onOpenEntry">
+				<text class="entry-time">{{entry.time}}</text>
+				<view class="entry-body">
+					<text class="entry-practice">{{entry.practiceName}}</text>
+					<text class="entry-summary">{{entry.summary}}</text>
+					<text wx:if="{{entry.note}}" class="entry-note">{{entry.note}}</text>
+				</view>
+				<text class="entry-chevron">›</text>
+			</view>
+		</view>
+	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
+</view>

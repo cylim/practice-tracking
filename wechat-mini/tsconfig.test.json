@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.wechat.test.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["typings/**/*.d.ts", "miniprogram/**/*.ts"],
+  "exclude": []
+}

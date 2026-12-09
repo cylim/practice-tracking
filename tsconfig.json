@@ -1,7 +1,10 @@
 {
   "files": [],
   "references": [
-    { "path": "./tsconfig.app.json" },
+    { "path": "./packages/core/tsconfig.json" },
+    { "path": "./web/tsconfig.json" },
+    { "path": "./wechat-mini/tsconfig.json" },
+    { "path": "./wechat-mini/tsconfig.test.json" },
     { "path": "./tsconfig.node.json" }
   ]
 }

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
-const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public')
+const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'public')
 const SIZES = { 'icon-192.png': 192, 'icon-512.png': 512, 'apple-touch-icon.png': 180 }
 
 const svg = await readFile(join(PUBLIC, 'favicon.svg'), 'utf8')

@@ -1,0 +1,9 @@
+{
+  "desc": "Allow indexing of the Mini Program pages",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "*"
+    }
+  ]
+}

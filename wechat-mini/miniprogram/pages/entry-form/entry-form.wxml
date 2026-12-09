@@ -1,0 +1,125 @@
+<view wx:if="{{missingMessage}}" class="form-page">
+	<view class="empty">{{missingMessage}}</view>
+</view>
+
+<view wx:elif="{{unknownEntry}}" class="form-page">
+	<view class="empty">{{unknownNotice}}</view>
+	<view class="card" style="margin-top: 24rpx;">
+		<view class="field-label">{{unknownTime}}</view>
+		<view>{{unknownValues}}</view>
+		<view wx:if="{{unknownNote}}" class="fine">{{unknownNote}}</view>
+	</view>
+	<view wx:if="{{error}}" class="form-error">{{error}}</view>
+	<view class="action-bar">
+		<button class="btn btn-danger btn-save" disabled="{{saving}}" bindtap="onDelete">{{t.delete}}</button>
+	</view>
+</view>
+
+<view wx:else class="form-page">
+	<view class="field">
+		<text class="field-label">{{t.practiceLabel}}</text>
+		<picker mode="selector" range="{{practiceOptions}}" range-key="label" value="{{practiceIndex}}" bindchange="onPracticeChange">
+			<view class="picker-box">
+				<text>{{selectedPracticeLabel}}</text>
+				<text class="chevron">▾</text>
+			</view>
+		</picker>
+	</view>
+
+	<view class="field-pair">
+		<view class="field">
+			<text class="field-label">{{t.dateLabel}}</text>
+			<picker mode="date" value="{{dateStr}}" bindchange="onDateChange">
+				<view class="picker-box">
+					<text>{{dateStr}}</text>
+					<text class="chevron">▾</text>
+				</view>
+			</picker>
+		</view>
+		<view class="field">
+			<text class="field-label">{{t.timeLabel}}</text>
+			<picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
+				<view class="picker-box">
+					<text>{{timeStr}}</text>
+					<text class="chevron">▾</text>
+				</view>
+			</picker>
+		</view>
+	</view>
+
+	<view wx:if="{{practiceControls.length > 0}}" class="measure-card">
+		<view wx:for="{{practiceControls}}" wx:key="key">
+			<view wx:if="{{item.kind === 'done'}}" class="control-row">
+				<text class="control-label">{{item.label}}</text>
+				<switch checked="{{item.checked}}" color="#2f6d4c" data-key="{{item.key}}" bindchange="onDoneToggle" />
+			</view>
+			<view wx:elif="{{item.kind === 'choice'}}">
+				<view class="control-row">
+					<text class="control-label">{{item.label}}</text>
+					<view class="segmented">
+						<view wx:for="{{item.options}}" wx:for-item="opt" wx:key="*this" class="segment-btn {{item.value === opt ? 'active' : ''}}" data-key="{{item.key}}" data-value="{{opt}}" bindtap="onChoiceTap">
+							{{opt}}
+						</view>
+					</view>
+				</view>
+				<view wx:if="{{item.outsideHint}}" class="step-hint">{{item.outsideHint}}</view>
+			</view>
+			<view wx:else class="control-row">
+				<text class="control-label">{{item.label}}</text>
+				<view class="stepper">
+					<button class="stepper-btn" disabled="{{item.disableMinus}}" data-key="{{item.key}}" data-delta="-1" bindtap="onStepTap">−</button>
+					<input class="stepper-input" type="digit" value="{{item.valueText}}" data-key="{{item.key}}" bindinput="onNumberInput" />
+					<button class="stepper-btn" data-key="{{item.key}}" data-delta="1" bindtap="onStepTap">+</button>
+				</view>
+			</view>
+		</view>
+	</view>
+
+	<view wx:for="{{steps}}" wx:key="id" class="measure-card">
+		<view class="step-head">
+			<view class="step-num">{{item.index}}</view>
+			<text class="step-name">{{item.name}}</text>
+		</view>
+		<view wx:if="{{item.hint}}" class="step-hint">{{item.hint}}</view>
+		<view wx:for="{{item.controls}}" wx:for-item="ctrl" wx:key="key">
+			<view wx:if="{{ctrl.kind === 'done'}}" class="control-row">
+				<text class="control-label">{{ctrl.label}}</text>
+				<switch checked="{{ctrl.checked}}" color="#2f6d4c" data-key="{{ctrl.key}}" bindchange="onDoneToggle" />
+			</view>
+			<view wx:elif="{{ctrl.kind === 'choice'}}">
+				<view class="control-row">
+					<text class="control-label">{{ctrl.label}}</text>
+					<view class="segmented">
+						<view wx:for="{{ctrl.options}}" wx:for-item="opt" wx:key="*this" class="segment-btn {{ctrl.value === opt ? 'active' : ''}}" data-key="{{ctrl.key}}" data-value="{{opt}}" bindtap="onChoiceTap">
+							{{opt}}
+						</view>
+					</view>
+				</view>
+				<view wx:if="{{ctrl.outsideHint}}" class="step-hint">{{ctrl.outsideHint}}</view>
+			</view>
+			<view wx:else class="control-row">
+				<text class="control-label">{{ctrl.label}}</text>
+				<view class="stepper">
+					<button class="stepper-btn" disabled="{{ctrl.disableMinus}}" data-key="{{ctrl.key}}" data-delta="-1" bindtap="onStepTap">−</button>
+					<input class="stepper-input" type="digit" value="{{ctrl.valueText}}" data-key="{{ctrl.key}}" bindinput="onNumberInput" />
+					<button class="stepper-btn" data-key="{{ctrl.key}}" data-delta="1" bindtap="onStepTap">+</button>
+				</view>
+			</view>
+		</view>
+	</view>
+
+	<view wx:if="{{totalTimeText}}" class="total-time">{{totalTimeText}}</view>
+	<view wx:if="{{warning}}" class="note-warn">{{warning}}</view>
+
+	<view class="field">
+		<text class="field-label">{{t.noteLabel}}</text>
+		<textarea class="textarea-input" value="{{note}}" placeholder="{{t.notePlaceholder}}" auto-height bindinput="onNoteInput" />
+	</view>
+
+	<view wx:if="{{error}}" class="form-error">{{error}}</view>
+
+	<view class="action-bar">
+		<button wx:if="{{isEdit}}" class="btn btn-danger" disabled="{{saving}}" bindtap="onDelete">{{t.delete}}</button>
+		<button class="btn btn-primary btn-save" disabled="{{saving}}" bindtap="onSave">{{isEdit ? t.saveChanges : t.saveEntry}}</button>
+	</view>
+</view>
