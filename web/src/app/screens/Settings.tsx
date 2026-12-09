@@ -219,6 +219,7 @@ function Routines() {
 	}
 	const upsert = (draft: RoutineDraft, existing: Routine | null) => {
 		if (!draft.practiceId) return
+		if (existing?.until !== undefined && draft.since > existing.until) return
 		const routine: Routine = {
 			id: existing?.id ?? newRoutineId(),
 			practiceId: draft.practiceId,

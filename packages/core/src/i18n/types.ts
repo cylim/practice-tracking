@@ -306,6 +306,7 @@ export interface Messages {
 		readonly defaultNonNegative: (where: string) => string
 		readonly defaultOutsideAllowed: (where: string, def: number, allowed: readonly number[]) => string
 		readonly stepNeedsName: (practiceLabel: string) => string
+		readonly routineSinceAfterUntil: (until: string) => string
 	}
 	readonly configDiff: {
 		readonly hide: (kind: 'Group' | 'Practice' | 'Step', name: string) => string
@@ -364,5 +365,47 @@ export interface Messages {
 		readonly editedFromUnknownVersion: (entryId: string) => string
 		readonly editedFromOlderVersion: (entryId: string) => string
 		readonly newRowMarkedDeleted: string
+	}
+	readonly configImport: {
+		readonly nothing: string
+		readonly kindLabel: (kind: 'Group' | 'Practice' | 'Step' | 'measure' | 'Routine') => string
+		readonly invalidJson: (reason: string) => string
+		readonly expectedRootObject: string
+		readonly unsupportedVersion: (version: string) => string
+		readonly missingCatalog: string
+		readonly duplicateGroup: (id: string) => string
+		readonly duplicatePractice: (id: string) => string
+		readonly duplicateRoutine: (id: string) => string
+		readonly invalidMeasureKey: (index: number, got: string) => string
+		readonly mustBeList: (where: string, got: string) => string
+		readonly invalidIdNoSlash: (where: string, got: string) => string
+		readonly invalidName: (where: string, got: string) => string
+		readonly invalidHidden: (where: string, got: string) => string
+		readonly expectedObject: (where: string, got: string) => string
+		readonly unknownGroup: (where: string, got: string) => string
+		readonly stepsListLabel: (where: string) => string
+		readonly duplicateStep: (where: string, id: string) => string
+		readonly invalidHint: (where: string, got: string) => string
+		readonly measuresMustBeList: (where: string, got: string) => string
+		readonly duplicateMeasureId: (where: string, id: string) => string
+		readonly multipliesNotInOwner: (where: string, target: string, ownerKind: 'Practice' | 'Step') => string
+		readonly measureMustBeObject: (where: string, got: string) => string
+		readonly invalidMeasureId: (where: string, got: string) => string
+		readonly invalidDoneDefault: (where: string, got: string) => string
+		readonly invalidMeasureKind: (where: string, got: string) => string
+		readonly invalidUnit: (where: string, units: readonly string[], got: string) => string
+		readonly invalidCountDefault: (where: string, got: string) => string
+		readonly invalidAllowed: (where: string, got: string) => string
+		readonly defaultOutsideAllowed: (where: string, def: number, allowed: readonly number[]) => string
+		readonly invalidMultiplies: (where: string, got: string) => string
+		readonly invalidRoutineId: (where: string, got: string) => string
+		readonly unknownPractice: (where: string, got: string) => string
+		readonly invalidTimesPerDay: (where: string, got: string) => string
+		readonly invalidSince: (where: string, got: string) => string
+		readonly invalidUntil: (where: string, got: string) => string
+		readonly untilBeforeSince: (where: string, until: string, since: string) => string
+		readonly invalidMandalaObject: (where: string, got: string) => string
+		readonly invalidMandalaStartDate: (where: string, got: string) => string
+		readonly invalidMandalaDays: (where: string, got: string) => string
 	}
 }

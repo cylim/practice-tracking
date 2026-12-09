@@ -98,6 +98,8 @@ Page({
 		savingDevice: false,
 		routines: [] as { id: string; name: string; summary: string; ended: boolean; notStarted: boolean; canTurnOn: boolean }[],
 		editingRoutineId: '' as string,
+		routineSinceEnd: '' as LocalDate | '',
+		routineError: '',
 		routineDraft: {
 			practiceId: '' as PracticeId | '',
 			timesPerDay: 1,
@@ -369,7 +371,7 @@ Page({
 	onStartAddRoutine() {
 		const now = today(new Date())
 		const draft: RoutineDraftState = { practiceId: '', timesPerDay: 1, since: now, mandala: false, mandalaStart: now, mandalaDays: 40 }
-		this.setData({ editingRoutineId: 'new', routineDraft: draft })
+		this.setData({ editingRoutineId: 'new', routineSinceEnd: '', routineError: '', routineDraft: draft })
 		this.refresh()
 	},
 
@@ -380,6 +382,8 @@ Page({
 		const now = today(new Date())
 		this.setData({
 			editingRoutineId: r.id,
+			routineSinceEnd: r.until ?? '',
+			routineError: '',
 			routineDraft: {
 				practiceId: r.practiceId,
 				timesPerDay: r.timesPerDay,
@@ -393,7 +397,7 @@ Page({
 	},
 
 	onCancelRoutine() {
-		this.setData({ editingRoutineId: '' })
+		this.setData({ editingRoutineId: '', routineSinceEnd: '', routineError: '' })
 	},
 
 	onRoutinePracticePick(e: WechatMiniprogram.BaseEvent<{ value: string | number }>) {
@@ -408,7 +412,14 @@ Page({
 	},
 
 	onRoutineSincePick(e: WechatMiniprogram.BaseEvent<{ value: string }>) {
-		this.setData({ 'routineDraft.since': e.detail.value as LocalDate })
+		const picked = e.detail.value as LocalDate
+		const end = this.data.routineSinceEnd
+		if (end && picked > end) {
+			const state = appStore.getState()
+			this.setData({ routineError: state.messages.validation.routineSinceAfterUntil(formatDate(end, state.locale)) })
+			return
+		}
+		this.setData({ 'routineDraft.since': picked, routineError: '' })
 	},
 
 	onRoutineMandalaToggle(e: WechatMiniprogram.BaseEvent<{ value: boolean }>) {
@@ -430,6 +441,10 @@ Page({
 		const d = this.data.routineDraft
 		if (!app || !d.practiceId) return
 		const existing = this.data.editingRoutineId === 'new' ? null : (app.config.routines.find((r) => r.id === this.data.editingRoutineId) ?? null)
+		if (existing?.until !== undefined && d.since > existing.until) {
+			this.setData({ routineError: state.messages.validation.routineSinceAfterUntil(formatDate(existing.until, state.locale)) })
+			return
+		}
 		const routine: Routine = {
 			id: existing?.id ?? newRoutineId(),
 			practiceId: d.practiceId,
@@ -441,7 +456,7 @@ Page({
 		const next = existing ? app.config.routines.map((r) => (r.id === existing.id ? routine : r)) : [...app.config.routines, routine]
 		await app.saveConfig({ ...app.config, routines: next })
 		appStore.showToast({ message: existing ? state.messages.settings.routineSavedToast : state.messages.settings.routineAddedToast })
-		this.setData({ editingRoutineId: '' })
+		this.setData({ editingRoutineId: '', routineSinceEnd: '', routineError: '' })
 	},
 
 	async onDeactivateRoutine(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { id: string }>) {

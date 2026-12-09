@@ -8,7 +8,7 @@ import type { EntryDraft, EntryId, LocalDate, LocalDateTime, MeasureKey, Measure
 import { encodeLogCsv, parseLogCsv } from '../log/csv'
 import { planImport, type FieldChange } from '../log/merge'
 import { createEntry } from '../log/revise'
-import { diffConfig } from '../store/config-file'
+import { diffConfig, parseConfigJson } from '../store/config-file'
 import {
 	displayGroupName,
 	displayPracticeName,
@@ -199,6 +199,26 @@ describe('zh-CN formatting and validation', () => {
 		const deletedNew = await parseLogCsv('practice,performedAt,deleted\r\n苏尼亚冥想,2026-12-08T06:15:00+08:00,1\r\n', SEED_CATALOG, 'zh-CN')
 		const plan = planImport([], deletedNew, SEED_CATALOG, { now: new Date('2026-12-08T06:15:00Z'), device: '微信', deviceId: 'd0000000001' as never }, 'zh-CN')
 		expect(plan.warnings).toEqual([{ line: 2, message: '新增行被标记为已删除，没有可删除的记录，已跳过。' }])
+	})
+
+	it('localizes Config JSON validation errors in zh-CN', () => {
+		const badJson = parseConfigJson('{not json', SEED_CONFIG, 'zh-CN')
+		expect(badJson.ok).toBe(false)
+		if (!badJson.ok) expect(badJson.errors[0]).toContain('文件不是有效的 JSON')
+
+		const badVersion = parseConfigJson(JSON.stringify({ v: 2, catalog: SEED_CATALOG, routines: [] }), SEED_CONFIG, 'zh-CN')
+		expect(badVersion).toEqual({ ok: false, errors: ['不支持配置版本 2：本应用仅支持版本 1'] })
+
+		const badRoutine = parseConfigJson(
+			JSON.stringify({
+				v: 1,
+				catalog: SEED_CATALOG,
+				routines: [{ id: 'r1', practiceId: 'shambhavi', timesPerDay: 1, since: '2026-12-10', until: '2026-12-08' }],
+			}),
+			SEED_CONFIG,
+			'zh-CN',
+		)
+		expect(badRoutine).toEqual({ ok: false, errors: ['每日计划 "r1"：结束日期 2026-12-08 早于开始日期 2026-12-10'] })
 	})
 
 	it('steps decimal values cleanly', () => {

@@ -979,7 +979,8 @@ var EN_MESSAGES = {
 		practiceNeedsName: (id) => `Practice ${id} needs a name.`,
 		defaultNonNegative: (where) => `${where}: the Default must be 0 or more.`,
 		defaultOutsideAllowed: (where, def, allowed) => `${where}: the Default ${def} is not one of the allowed values ${allowed.join(", ")}.`,
-		stepNeedsName: (practiceLabel) => `A Step of ${practiceLabel} needs a name.`
+		stepNeedsName: (practiceLabel) => `A Step of ${practiceLabel} needs a name.`,
+		routineSinceAfterUntil: (until) => `Start date must be on or before ${until}.`
 	},
 	configDiff: {
 		hide: (kind, name) => `Hide ${kind} ${name}`,
@@ -1038,6 +1039,48 @@ var EN_MESSAGES = {
 		editedFromUnknownVersion: (entryId) => `Row was edited from a version of Entry ${entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`,
 		editedFromOlderVersion: (entryId) => `Row was edited from an older version of Entry ${entryId}. The cells you changed were applied to the current version.`,
 		newRowMarkedDeleted: "New row is marked deleted. Nothing to delete, so it was skipped."
+	},
+	configImport: {
+		nothing: "nothing",
+		kindLabel: (kind) => kind,
+		invalidJson: (reason) => `The file is not valid JSON: ${reason}`,
+		expectedRootObject: "The file is not a Config: expected a JSON object",
+		unsupportedVersion: (version) => `Config version ${version} is not supported: this app reads version 1`,
+		missingCatalog: "The Config has no catalog object",
+		duplicateGroup: (id) => `Group "${id}" appears more than once`,
+		duplicatePractice: (id) => `Practice "${id}" appears more than once`,
+		duplicateRoutine: (id) => `Routine "${id}" appears more than once`,
+		invalidMeasureKey: (index, got) => `catalog.measureKeys item ${index}: expected a key such as "sck/naga/repetitions", got ${got}`,
+		mustBeList: (where, got) => `${where} must be a list, got ${got}`,
+		invalidIdNoSlash: (where, got) => `${where}: id must be a non-empty text without "/", got ${got}`,
+		invalidName: (where, got) => `${where}: name must be a non-empty text, got ${got}`,
+		invalidHidden: (where, got) => `${where}: hidden must be true or false, got ${got}`,
+		expectedObject: (where, got) => `${where}: expected an object, got ${got}`,
+		unknownGroup: (where, got) => `${where}: Group ${got} is not in the Catalog`,
+		stepsListLabel: (where) => `${where} steps`,
+		duplicateStep: (where, id) => `${where} Step "${id}" appears more than once`,
+		invalidHint: (where, got) => `${where}: hint must be text, got ${got}`,
+		measuresMustBeList: (where, got) => `${where}: measures must be a list, got ${got}`,
+		duplicateMeasureId: (where, id) => `${where}: measure id "${id}" appears more than once`,
+		multipliesNotInOwner: (where, target, ownerKind) => `${where}: multiplies "${target}", which is not a measure of the same ${ownerKind}`,
+		measureMustBeObject: (where, got) => `${where}: measure must be an object, got ${got}`,
+		invalidMeasureId: (where, got) => `${where}: measure id must be a non-empty text without "/", got ${got}`,
+		invalidDoneDefault: (where, got) => `${where}: a done measure's default must be 0 or 1, got ${got}`,
+		invalidMeasureKind: (where, got) => `${where}: kind must be "count" or "done", got ${got}`,
+		invalidUnit: (where, units, got) => `${where}: unit must be one of ${units.join(", ")}, got ${got}`,
+		invalidCountDefault: (where, got) => `${where}: a count measure needs a finite default, got ${got}`,
+		invalidAllowed: (where, got) => `${where}: allowed must be a non-empty list of numbers, got ${got}`,
+		defaultOutsideAllowed: (where, def, allowed) => `${where}: default ${def} is not one of ${allowed.join(", ")}`,
+		invalidMultiplies: (where, got) => `${where}: multiplies must name a measure id, got ${got}`,
+		invalidRoutineId: (where, got) => `${where}: id must be a non-empty text, got ${got}`,
+		unknownPractice: (where, got) => `${where}: Practice ${got} is not in the Catalog`,
+		invalidTimesPerDay: (where, got) => `${where}: timesPerDay must be a whole number of at least 1, got ${got}`,
+		invalidSince: (where, got) => `${where}: since must be a date such as "2026-12-08", got ${got}`,
+		invalidUntil: (where, got) => `${where}: until must be a date such as "2026-12-08", got ${got}`,
+		untilBeforeSince: (where, until, since) => `${where}: until ${until} is before since ${since}`,
+		invalidMandalaObject: (where, got) => `${where}: mandala must be an object, got ${got}`,
+		invalidMandalaStartDate: (where, got) => `${where}: mandala startDate must be a date such as "2026-12-08", got ${got}`,
+		invalidMandalaDays: (where, got) => `${where}: mandala days must be a whole number of at least 1, got ${got}`
 	}
 };
 // packages/core/src/i18n/zh-CN.ts
@@ -1418,7 +1461,8 @@ var ZH_CN_MESSAGES = {
 		practiceNeedsName: (id) => `练习 ${id} 需要填写名称。`,
 		defaultNonNegative: (where) => `${where}：默认值必须大于或等于 0。`,
 		defaultOutsideAllowed: (where, def, allowed) => `${where}：默认值 ${def} 不在允许的值（${allowed.join("、")}）中。`,
-		stepNeedsName: (practiceLabel) => `${practiceLabel} 中有步骤未填写名称。`
+		stepNeedsName: (practiceLabel) => `${practiceLabel} 中有步骤未填写名称。`,
+		routineSinceAfterUntil: (until) => `开始日期不能晚于结束日期（${until}）。`
 	},
 	configDiff: {
 		hide: (kind, name) => `隐藏${KIND_ZH[kind]} ${name}`,
@@ -1477,6 +1521,54 @@ var ZH_CN_MESSAGES = {
 		editedFromUnknownVersion: (entryId) => `该行基于本设备尚未拥有的记录 ${entryId} 版本编辑，无法判断修改了哪些单元格，已跳过。请先在导出该文件的设备上导入，或先导入该设备的日志。`,
 		editedFromOlderVersion: (entryId) => `该行基于记录 ${entryId} 的旧版本编辑，已将您修改的单元格应用到当前版本。`,
 		newRowMarkedDeleted: "新增行被标记为已删除，没有可删除的记录，已跳过。"
+	},
+	configImport: {
+		nothing: "空",
+		kindLabel: (kind) => ({
+			Group: "分组",
+			Practice: "练习",
+			Step: "步骤",
+			measure: "计量项",
+			Routine: "每日计划"
+		})[kind],
+		invalidJson: (reason) => `文件不是有效的 JSON：${reason}`,
+		expectedRootObject: "文件不是有效的配置：顶层必须是 JSON 对象",
+		unsupportedVersion: (version) => `不支持配置版本 ${version}：本应用仅支持版本 1`,
+		missingCatalog: "配置缺少 catalog 对象",
+		duplicateGroup: (id) => `分组 “${id}” 重复出现`,
+		duplicatePractice: (id) => `练习 “${id}” 重复出现`,
+		duplicateRoutine: (id) => `每日计划 “${id}” 重复出现`,
+		invalidMeasureKey: (index, got) => `catalog.measureKeys 第 ${index} 项：需要类似 "sck/naga/repetitions" 的键，实际为 ${got}`,
+		mustBeList: (where, got) => `${where} 必须是数组，实际为 ${got}`,
+		invalidIdNoSlash: (where, got) => `${where}：id 必须是不含 "/" 的非空文本，实际为 ${got}`,
+		invalidName: (where, got) => `${where}：name 必须是非空文本，实际为 ${got}`,
+		invalidHidden: (where, got) => `${where}：hidden 必须是 true 或 false，实际为 ${got}`,
+		expectedObject: (where, got) => `${where}：需要对象，实际为 ${got}`,
+		unknownGroup: (where, got) => `${where}：分组 ${got} 不在练习目录中`,
+		stepsListLabel: (where) => `${where} 的步骤列表`,
+		duplicateStep: (where, id) => `${where} 的步骤 “${id}” 重复出现`,
+		invalidHint: (where, got) => `${where}：hint 必须是文本，实际为 ${got}`,
+		measuresMustBeList: (where, got) => `${where}：measures 必须是数组，实际为 ${got}`,
+		duplicateMeasureId: (where, id) => `${where}：计量项 id “${id}” 重复出现`,
+		multipliesNotInOwner: (where, target, ownerKind) => `${where}：multiplies 指向 “${target}”，它不是同一${ownerKind === "Practice" ? "练习" : "步骤"}的计量项`,
+		measureMustBeObject: (where, got) => `${where}：计量项必须是对象，实际为 ${got}`,
+		invalidMeasureId: (where, got) => `${where}：计量项 id 必须是不含 "/" 的非空文本，实际为 ${got}`,
+		invalidDoneDefault: (where, got) => `${where}：完成类计量项的默认值必须是 0 或 1，实际为 ${got}`,
+		invalidMeasureKind: (where, got) => `${where}：kind 必须是 "count" 或 "done"，实际为 ${got}`,
+		invalidUnit: (where, units, got) => `${where}：unit 必须是 ${units.join(", ")} 之一，实际为 ${got}`,
+		invalidCountDefault: (where, got) => `${where}：计数类计量项需要有限数字作为默认值，实际为 ${got}`,
+		invalidAllowed: (where, got) => `${where}：allowed 必须是非空数字数组，实际为 ${got}`,
+		defaultOutsideAllowed: (where, def, allowed) => `${where}：默认值 ${def} 不在允许值（${allowed.join("、")}）中`,
+		invalidMultiplies: (where, got) => `${where}：multiplies 必须是计量项 id，实际为 ${got}`,
+		invalidRoutineId: (where, got) => `${where}：id 必须是非空文本，实际为 ${got}`,
+		unknownPractice: (where, got) => `${where}：练习 ${got} 不在练习目录中`,
+		invalidTimesPerDay: (where, got) => `${where}：timesPerDay 必须是至少为 1 的整数，实际为 ${got}`,
+		invalidSince: (where, got) => `${where}：since 必须是类似 "2026-12-08" 的日期，实际为 ${got}`,
+		invalidUntil: (where, got) => `${where}：until 必须是类似 "2026-12-08" 的日期，实际为 ${got}`,
+		untilBeforeSince: (where, until, since) => `${where}：结束日期 ${until} 早于开始日期 ${since}`,
+		invalidMandalaObject: (where, got) => `${where}：mandala 必须是对象，实际为 ${got}`,
+		invalidMandalaStartDate: (where, got) => `${where}：mandala startDate 必须是类似 "2026-12-08" 的日期，实际为 ${got}`,
+		invalidMandalaDays: (where, got) => `${where}：mandala days 必须是至少为 1 的整数，实际为 ${got}`
 	}
 };
 // packages/core/src/i18n/types.ts
@@ -2916,7 +3008,9 @@ var routineJson = (r) => ({
 * position, even when the file lacks it. Then come new keys from the file, then keys of
 * Practices the file's list lacks.
 */
-function parseConfigJson(text, current) {
+function parseConfigJson(text, current, locale = "en") {
+	const msg = getMessages(locale).configImport;
+	const show = (x) => x === void 0 ? msg.nothing : JSON.stringify(x);
 	const fail = (errors) => ({
 		ok: false,
 		errors
@@ -2925,24 +3019,24 @@ function parseConfigJson(text, current) {
 	try {
 		raw = JSON.parse(text);
 	} catch (e) {
-		return fail([`The file is not valid JSON: ${e instanceof Error ? e.message : String(e)}`]);
+		return fail([msg.invalidJson(e instanceof Error ? e.message : String(e))]);
 	}
-	if (!isObj(raw)) return fail(["The file is not a Config: expected a JSON object"]);
-	if (raw.v !== 1) return fail([`Config version ${show(raw.v)} is not supported: this app reads version 1`]);
-	if (!isObj(raw.catalog)) return fail(["The Config has no catalog object"]);
+	if (!isObj(raw)) return fail([msg.expectedRootObject]);
+	if (raw.v !== 1) return fail([msg.unsupportedVersion(show(raw.v))]);
+	if (!isObj(raw.catalog)) return fail([msg.missingCatalog]);
 	const errors = [];
-	const groups = parseList(raw.catalog.groups, "catalog.groups", errors, (g, i) => parseGroup(g, i, errors));
-	uniqueIds(groups, (id) => `Group "${id}" appears more than once`, errors);
+	const groups = parseList(raw.catalog.groups, "catalog.groups", errors, msg, (g, i) => parseGroup(g, i, errors, msg));
+	uniqueIds(groups, (id) => msg.duplicateGroup(id), errors);
 	const groupIds = new Set(groups.map((g) => g.id));
-	const practices = parseList(raw.catalog.practices, "catalog.practices", errors, (p, i) => parsePractice(p, i, groupIds, errors));
-	uniqueIds(practices, (id) => `Practice "${id}" appears more than once`, errors);
+	const practices = parseList(raw.catalog.practices, "catalog.practices", errors, msg, (p, i) => parsePractice(p, i, groupIds, errors, msg));
+	uniqueIds(practices, (id) => msg.duplicatePractice(id), errors);
 	const practiceIds = new Set(practices.map((p) => p.id));
-	const importedKeys = parseList(raw.catalog.measureKeys, "catalog.measureKeys", errors, (k, i) => {
+	const importedKeys = parseList(raw.catalog.measureKeys, "catalog.measureKeys", errors, msg, (k, i) => {
 		if (typeof k === "string" && k !== "") return k;
-		errors.push(`catalog.measureKeys item ${i + 1}: expected a key such as "sck/naga/repetitions", got ${show(k)}`);
+		errors.push(msg.invalidMeasureKey(i + 1, show(k)));
 	});
-	const routines = parseList(raw.routines, "routines", errors, (r, i) => parseRoutine(r, i, practiceIds, errors));
-	uniqueIds(routines, (id) => `Routine "${id}" appears more than once`, errors);
+	const routines = parseList(raw.routines, "routines", errors, msg, (r, i) => parseRoutine(r, i, practiceIds, errors, msg));
+	uniqueIds(routines, (id) => msg.duplicateRoutine(id), errors);
 	if (errors.length > 0) return fail(errors);
 	const measureKeys = [...current.catalog.measureKeys];
 	const seen = new Set(measureKeys);
@@ -2965,7 +3059,7 @@ function parseConfigJson(text, current) {
 	};
 }
 var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
-var show = (x) => x === void 0 ? "nothing" : JSON.stringify(x);
+var showVal = (x, msg) => x === void 0 ? msg.nothing : JSON.stringify(x);
 var isFiniteNumber = (x) => typeof x === "number" && Number.isFinite(x);
 var isPositiveInteger = (x) => Number.isInteger(x) && x >= 1;
 var UNITS = [
@@ -2977,9 +3071,9 @@ var UNITS = [
 	"postures"
 ];
 /** Parses each item of a list, keeping the ones that parse. */
-function parseList(x, where, errors, item) {
+function parseList(x, where, errors, msg, item) {
 	if (!Array.isArray(x)) {
-		errors.push(`${where} must be a list, got ${show(x)}`);
+		errors.push(msg.mustBeList(where, showVal(x, msg)));
 		return [];
 	}
 	const out = [];
@@ -3001,18 +3095,19 @@ function uniqueIds(items, message, errors) {
 	}
 }
 /** `Practice "sck"` when the item has a usable id, else `Practice 3`. */
-function itemLabel(kind, x, i) {
-	return isObj(x) && typeof x.id === "string" && x.id !== "" ? `${kind} "${x.id}"` : `${kind} ${i + 1}`;
+function itemLabel(kind, x, i, msg) {
+	const label = msg.kindLabel(kind);
+	return isObj(x) && typeof x.id === "string" && x.id !== "" ? `${label} "${x.id}"` : `${label} ${i + 1}`;
 }
 /** Reads an object item's id and name. Ids may not contain `/`, which separates MeasureKey parts. */
-function readIdAndName(o, where, errors) {
+function readIdAndName(o, where, errors, msg) {
 	let ok = true;
 	if (typeof o.id !== "string" || o.id === "" || o.id.includes("/")) {
-		errors.push(`${where}: id must be a non-empty text without "/", got ${show(o.id)}`);
+		errors.push(msg.invalidIdNoSlash(where, showVal(o.id, msg)));
 		ok = false;
 	}
 	if (typeof o.name !== "string" || o.name.trim() === "") {
-		errors.push(`${where}: name must be a non-empty text, got ${show(o.name)}`);
+		errors.push(msg.invalidName(where, showVal(o.name, msg)));
 		ok = false;
 	}
 	return ok ? {
@@ -3021,16 +3116,16 @@ function readIdAndName(o, where, errors) {
 	} : void 0;
 }
 /** Returns `{ hidden: true }`, `{}`, or undefined after reporting a bad value. */
-function readHidden(o, where, errors) {
+function readHidden(o, where, errors, msg) {
 	if (o.hidden === void 0 || o.hidden === false) return {};
 	if (o.hidden === true) return { hidden: true };
-	errors.push(`${where}: hidden must be true or false, got ${show(o.hidden)}`);
+	errors.push(msg.invalidHidden(where, showVal(o.hidden, msg)));
 }
-function parseGroup(x, i, errors) {
-	const where = itemLabel("Group", x, i);
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`);
-	const idName = readIdAndName(x, where, errors);
-	const hidden = readHidden(x, where, errors);
+function parseGroup(x, i, errors, msg) {
+	const where = itemLabel("Group", x, i, msg);
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	const idName = readIdAndName(x, where, errors, msg);
+	const hidden = readHidden(x, where, errors, msg);
 	if (!idName || !hidden) return void 0;
 	return {
 		id: idName.id,
@@ -3038,19 +3133,19 @@ function parseGroup(x, i, errors) {
 		...hidden
 	};
 }
-function parsePractice(x, i, groupIds, errors) {
-	const where = itemLabel("Practice", x, i);
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`);
-	const idName = readIdAndName(x, where, errors);
-	const hidden = readHidden(x, where, errors);
+function parsePractice(x, i, groupIds, errors, msg) {
+	const where = itemLabel("Practice", x, i, msg);
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	const idName = readIdAndName(x, where, errors, msg);
+	const hidden = readHidden(x, where, errors, msg);
 	let groupOk = true;
 	if (typeof x.groupId !== "string" || !groupIds.has(x.groupId)) {
-		errors.push(`${where}: Group ${show(x.groupId)} is not in the Catalog`);
+		errors.push(msg.unknownGroup(where, showVal(x.groupId, msg)));
 		groupOk = false;
 	}
-	const measures = parseMeasures(x.measures, where, "Practice", errors);
-	const steps = parseList(x.steps, `${where} steps`, errors, (s, j) => parseStep(s, j, where, errors));
-	uniqueIds(steps, (id) => `${where} Step "${id}" appears more than once`, errors);
+	const measures = parseMeasures(x.measures, where, "Practice", errors, msg);
+	const steps = parseList(x.steps, msg.stepsListLabel(where), errors, msg, (s, j) => parseStep(s, j, where, errors, msg));
+	uniqueIds(steps, (id) => msg.duplicateStep(where, id), errors);
 	if (!idName || !hidden || !groupOk || !measures) return void 0;
 	return {
 		id: idName.id,
@@ -3061,17 +3156,17 @@ function parsePractice(x, i, groupIds, errors) {
 		steps
 	};
 }
-function parseStep(x, i, practiceWhere, errors) {
-	const where = `${practiceWhere} ${itemLabel("Step", x, i)}`;
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`);
-	const idName = readIdAndName(x, where, errors);
-	const hidden = readHidden(x, where, errors);
+function parseStep(x, i, practiceWhere, errors, msg) {
+	const where = `${practiceWhere} ${itemLabel("Step", x, i, msg)}`;
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	const idName = readIdAndName(x, where, errors, msg);
+	const hidden = readHidden(x, where, errors, msg);
 	let hintOk = true;
 	if (x.hint !== void 0 && typeof x.hint !== "string") {
-		errors.push(`${where}: hint must be text, got ${show(x.hint)}`);
+		errors.push(msg.invalidHint(where, showVal(x.hint, msg)));
 		hintOk = false;
 	}
-	const measures = parseMeasures(x.measures, where, "Step", errors);
+	const measures = parseMeasures(x.measures, where, "Step", errors, msg);
 	if (!idName || !hidden || !hintOk || !measures) return void 0;
 	return {
 		id: idName.id,
@@ -3082,46 +3177,46 @@ function parseStep(x, i, practiceWhere, errors) {
 	};
 }
 /** Parses the measures of one Practice or Step. Names a measure in errors only when the owner has several. */
-function parseMeasures(x, ownerWhere, ownerKind, errors) {
-	if (!Array.isArray(x)) return void errors.push(`${ownerWhere}: measures must be a list, got ${show(x)}`);
+function parseMeasures(x, ownerWhere, ownerKind, errors, msg) {
+	if (!Array.isArray(x)) return void errors.push(msg.measuresMustBeList(ownerWhere, showVal(x, msg)));
 	const before = errors.length;
-	const label = (m, i) => x.length > 1 ? `${ownerWhere} ${itemLabel("measure", m, i)}` : ownerWhere;
-	const ok = x.map((m, i) => parseMeasure(m, label(m, i), errors)).filter((m) => m !== void 0);
-	uniqueIds(ok, (id) => `${ownerWhere}: measure id "${id}" appears more than once`, errors);
+	const label = (m, i) => x.length > 1 ? `${ownerWhere} ${itemLabel("measure", m, i, msg)}` : ownerWhere;
+	const ok = x.map((m, i) => parseMeasure(m, label(m, i), errors, msg)).filter((m) => m !== void 0);
+	uniqueIds(ok, (id) => msg.duplicateMeasureId(ownerWhere, id), errors);
 	const ids = new Set(ok.map((m) => m.id));
 	ok.forEach((m, i) => {
-		if (m.kind === "count" && m.multiplies !== void 0 && !ids.has(m.multiplies)) errors.push(`${label(m, i)}: multiplies "${m.multiplies}", which is not a measure of the same ${ownerKind}`);
+		if (m.kind === "count" && m.multiplies !== void 0 && !ids.has(m.multiplies)) errors.push(msg.multipliesNotInOwner(label(m, i), m.multiplies, ownerKind));
 	});
 	return errors.length === before ? ok : void 0;
 }
-function parseMeasure(x, where, errors) {
-	if (!isObj(x)) return void errors.push(`${where}: measure must be an object, got ${show(x)}`);
+function parseMeasure(x, where, errors, msg) {
+	if (!isObj(x)) return void errors.push(msg.measureMustBeObject(where, showVal(x, msg)));
 	if (typeof x.id !== "string" || x.id === "" || x.id.includes("/")) {
-		errors.push(`${where}: measure id must be a non-empty text without "/", got ${show(x.id)}`);
+		errors.push(msg.invalidMeasureId(where, showVal(x.id, msg)));
 		return;
 	}
 	const id = x.id;
 	if (x.kind === "done") {
-		if (x.default !== 0 && x.default !== 1) return void errors.push(`${where}: a done measure's default must be 0 or 1, got ${show(x.default)}`);
+		if (x.default !== 0 && x.default !== 1) return void errors.push(msg.invalidDoneDefault(where, showVal(x.default, msg)));
 		return {
 			kind: "done",
 			id,
 			default: x.default
 		};
 	}
-	if (x.kind !== "count") return void errors.push(`${where}: kind must be "count" or "done", got ${show(x.kind)}`);
+	if (x.kind !== "count") return void errors.push(msg.invalidMeasureKind(where, showVal(x.kind, msg)));
 	const before = errors.length;
-	if (!UNITS.includes(x.unit)) errors.push(`${where}: unit must be one of ${UNITS.join(", ")}, got ${show(x.unit)}`);
-	if (!isFiniteNumber(x.default)) errors.push(`${where}: a count measure needs a finite default, got ${show(x.default)}`);
+	if (!UNITS.includes(x.unit)) errors.push(msg.invalidUnit(where, UNITS, showVal(x.unit, msg)));
+	if (!isFiniteNumber(x.default)) errors.push(msg.invalidCountDefault(where, showVal(x.default, msg)));
 	let allowed;
 	if (x.allowed !== void 0) {
-		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isFiniteNumber)) errors.push(`${where}: allowed must be a non-empty list of numbers, got ${show(x.allowed)}`);
+		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isFiniteNumber)) errors.push(msg.invalidAllowed(where, showVal(x.allowed, msg)));
 		else {
 			allowed = x.allowed;
-			if (isFiniteNumber(x.default) && !allowed.includes(x.default)) errors.push(`${where}: default ${x.default} is not one of ${allowed.join(", ")}`);
+			if (isFiniteNumber(x.default) && !allowed.includes(x.default)) errors.push(msg.defaultOutsideAllowed(where, x.default, allowed));
 		}
 	}
-	if (x.multiplies !== void 0 && typeof x.multiplies !== "string") errors.push(`${where}: multiplies must name a measure id, got ${show(x.multiplies)}`);
+	if (x.multiplies !== void 0 && typeof x.multiplies !== "string") errors.push(msg.invalidMultiplies(where, showVal(x.multiplies, msg)));
 	if (errors.length > before) return void 0;
 	return {
 		kind: "count",
@@ -3138,25 +3233,25 @@ var isLocalDate = (x) => {
 	const date = new Date(Date.UTC(y, m - 1, d));
 	return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 };
-function parseRoutine(x, i, practiceIds, errors) {
-	const where = itemLabel("Routine", x, i);
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`);
+function parseRoutine(x, i, practiceIds, errors, msg) {
+	const where = itemLabel("Routine", x, i, msg);
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
 	const before = errors.length;
-	if (typeof x.id !== "string" || x.id === "") errors.push(`${where}: id must be a non-empty text, got ${show(x.id)}`);
-	if (typeof x.practiceId !== "string" || !practiceIds.has(x.practiceId)) errors.push(`${where}: Practice ${show(x.practiceId)} is not in the Catalog`);
-	if (!isPositiveInteger(x.timesPerDay)) errors.push(`${where}: timesPerDay must be a whole number of at least 1, got ${show(x.timesPerDay)}`);
-	if (!isLocalDate(x.since)) errors.push(`${where}: since must be a date such as "2026-12-08", got ${show(x.since)}`);
+	if (typeof x.id !== "string" || x.id === "") errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)));
+	if (typeof x.practiceId !== "string" || !practiceIds.has(x.practiceId)) errors.push(msg.unknownPractice(where, showVal(x.practiceId, msg)));
+	if (!isPositiveInteger(x.timesPerDay)) errors.push(msg.invalidTimesPerDay(where, showVal(x.timesPerDay, msg)));
+	if (!isLocalDate(x.since)) errors.push(msg.invalidSince(where, showVal(x.since, msg)));
 	if (x.until !== void 0) {
-		if (!isLocalDate(x.until)) errors.push(`${where}: until must be a date such as "2026-12-08", got ${show(x.until)}`);
-		else if (isLocalDate(x.since) && x.until < x.since) errors.push(`${where}: until ${x.until} is before since ${x.since}`);
+		if (!isLocalDate(x.until)) errors.push(msg.invalidUntil(where, showVal(x.until, msg)));
+		else if (isLocalDate(x.since) && x.until < x.since) errors.push(msg.untilBeforeSince(where, x.until, x.since));
 	}
 	let mandala;
 	if (x.mandala !== void 0) {
-		if (!isObj(x.mandala)) errors.push(`${where}: mandala must be an object, got ${show(x.mandala)}`);
+		if (!isObj(x.mandala)) errors.push(msg.invalidMandalaObject(where, showVal(x.mandala, msg)));
 		else {
 			const { startDate, days } = x.mandala;
-			if (!isLocalDate(startDate)) errors.push(`${where}: mandala startDate must be a date such as "2026-12-08", got ${show(startDate)}`);
-			if (!isPositiveInteger(days)) errors.push(`${where}: mandala days must be a whole number of at least 1, got ${show(days)}`);
+			if (!isLocalDate(startDate)) errors.push(msg.invalidMandalaStartDate(where, showVal(startDate, msg)));
+			if (!isPositiveInteger(days)) errors.push(msg.invalidMandalaDays(where, showVal(days, msg)));
 			if (isLocalDate(startDate) && isPositiveInteger(days)) mandala = {
 				startDate,
 				days
@@ -3973,7 +4068,7 @@ function createPracticeController(data, set, io) {
 			} };
 		},
 		planConfigImportText: (fileName, text) => {
-			const result = parseConfigJson(text, config);
+			const result = parseConfigJson(text, config, locale);
 			return result.ok ? {
 				ok: true,
 				fileName,

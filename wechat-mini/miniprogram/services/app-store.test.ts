@@ -96,6 +96,9 @@ describe('MiniAppStore', () => {
 
 		const preview = await failingStore.getState().controller!.planLogImportBytes('bad.csv', encodeUtf8('practice,performedAt\r\n苏尼亚冥想,bad-time\r\n'))
 		expect(preview.errors).toEqual([{ line: 2, message: 'performedAt “bad-time” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。' }])
+
+		const badConfig = failingStore.getState().controller!.planConfigImportText('bad.json', JSON.stringify({ v: 99 }))
+		expect(badConfig).toEqual({ ok: false, fileName: 'bad.json', errors: ['不支持配置版本 99：本应用仅支持版本 1'] })
 	})
 
 	it('built CommonJS core bundle runs in a bare JS sandbox without DOM, WebCrypto, TextEncoder, or TextDecoder', async () => {

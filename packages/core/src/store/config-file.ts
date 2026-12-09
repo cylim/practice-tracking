@@ -17,7 +17,7 @@ import type {
 	StepId,
 	Unit,
 } from '../domain/types'
-import { displayGroupName, displayPracticeName, displayStepName, getMessages, type Locale } from '../i18n/index'
+import { displayGroupName, displayPracticeName, displayStepName, getMessages, type Locale, type Messages } from '../i18n/index'
 
 /** Pretty-printed JSON, stable key order. */
 export function encodeConfigJson(config: Config): string {
@@ -82,32 +82,34 @@ export type ConfigParseResult = { readonly ok: true; readonly config: Config } |
  * position, even when the file lacks it. Then come new keys from the file, then keys of
  * Practices the file's list lacks.
  */
-export function parseConfigJson(text: string, current: Config): ConfigParseResult {
+export function parseConfigJson(text: string, current: Config, locale: Locale = 'en'): ConfigParseResult {
+	const msg = getMessages(locale).configImport
+	const show = (x: unknown): string => (x === undefined ? msg.nothing : JSON.stringify(x))
 	const fail = (errors: string[]): ConfigParseResult => ({ ok: false, errors })
 	let raw: unknown
 	try {
 		raw = JSON.parse(text)
 	} catch (e) {
-		return fail([`The file is not valid JSON: ${e instanceof Error ? e.message : String(e)}`])
+		return fail([msg.invalidJson(e instanceof Error ? e.message : String(e))])
 	}
-	if (!isObj(raw)) return fail(['The file is not a Config: expected a JSON object'])
-	if (raw.v !== 1) return fail([`Config version ${show(raw.v)} is not supported: this app reads version 1`])
-	if (!isObj(raw.catalog)) return fail(['The Config has no catalog object'])
+	if (!isObj(raw)) return fail([msg.expectedRootObject])
+	if (raw.v !== 1) return fail([msg.unsupportedVersion(show(raw.v))])
+	if (!isObj(raw.catalog)) return fail([msg.missingCatalog])
 
 	const errors: string[] = []
-	const groups = parseList(raw.catalog.groups, 'catalog.groups', errors, (g, i) => parseGroup(g, i, errors))
-	uniqueIds(groups, (id) => `Group "${id}" appears more than once`, errors)
+	const groups = parseList(raw.catalog.groups, 'catalog.groups', errors, msg, (g, i) => parseGroup(g, i, errors, msg))
+	uniqueIds(groups, (id) => msg.duplicateGroup(id), errors)
 	const groupIds = new Set(groups.map((g) => g.id))
-	const practices = parseList(raw.catalog.practices, 'catalog.practices', errors, (p, i) => parsePractice(p, i, groupIds, errors))
-	uniqueIds(practices, (id) => `Practice "${id}" appears more than once`, errors)
+	const practices = parseList(raw.catalog.practices, 'catalog.practices', errors, msg, (p, i) => parsePractice(p, i, groupIds, errors, msg))
+	uniqueIds(practices, (id) => msg.duplicatePractice(id), errors)
 	const practiceIds = new Set(practices.map((p) => p.id))
-	const importedKeys = parseList(raw.catalog.measureKeys, 'catalog.measureKeys', errors, (k, i) => {
+	const importedKeys = parseList(raw.catalog.measureKeys, 'catalog.measureKeys', errors, msg, (k, i) => {
 		if (typeof k === 'string' && k !== '') return k as MeasureKey
-		errors.push(`catalog.measureKeys item ${i + 1}: expected a key such as "sck/naga/repetitions", got ${show(k)}`)
+		errors.push(msg.invalidMeasureKey(i + 1, show(k)))
 		return undefined
 	})
-	const routines = parseList(raw.routines, 'routines', errors, (r, i) => parseRoutine(r, i, practiceIds, errors))
-	uniqueIds(routines, (id) => `Routine "${id}" appears more than once`, errors)
+	const routines = parseList(raw.routines, 'routines', errors, msg, (r, i) => parseRoutine(r, i, practiceIds, errors, msg))
+	uniqueIds(routines, (id) => msg.duplicateRoutine(id), errors)
 
 	if (errors.length > 0) return fail(errors)
 
@@ -123,16 +125,17 @@ export function parseConfigJson(text: string, current: Config): ConfigParseResul
 }
 
 type Obj = Record<string, unknown>
+type ConfigImportMsg = Messages['configImport']
 const isObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x)
-const show = (x: unknown): string => (x === undefined ? 'nothing' : JSON.stringify(x))
+const showVal = (x: unknown, msg: ConfigImportMsg): string => (x === undefined ? msg.nothing : JSON.stringify(x))
 const isFiniteNumber = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const isPositiveInteger = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1
 const UNITS: readonly Unit[] = ['cycles', 'repetitions', 'times', 'minutes', 'seconds', 'postures']
 
 /** Parses each item of a list, keeping the ones that parse. */
-function parseList<T>(x: unknown, where: string, errors: string[], item: (x: unknown, i: number) => T | undefined): T[] {
+function parseList<T>(x: unknown, where: string, errors: string[], msg: ConfigImportMsg, item: (x: unknown, i: number) => T | undefined): T[] {
 	if (!Array.isArray(x)) {
-		errors.push(`${where} must be a list, got ${show(x)}`)
+		errors.push(msg.mustBeList(where, showVal(x, msg)))
 		return []
 	}
 	const out: T[] = []
@@ -156,114 +159,115 @@ function uniqueIds(items: readonly { readonly id: string }[], message: (id: stri
 }
 
 /** `Practice "sck"` when the item has a usable id, else `Practice 3`. */
-function itemLabel(kind: string, x: unknown, i: number): string {
-	return isObj(x) && typeof x.id === 'string' && x.id !== '' ? `${kind} "${x.id}"` : `${kind} ${i + 1}`
+function itemLabel(kind: 'Group' | 'Practice' | 'Step' | 'measure' | 'Routine', x: unknown, i: number, msg: ConfigImportMsg): string {
+	const label = msg.kindLabel(kind)
+	return isObj(x) && typeof x.id === 'string' && x.id !== '' ? `${label} "${x.id}"` : `${label} ${i + 1}`
 }
 
 /** Reads an object item's id and name. Ids may not contain `/`, which separates MeasureKey parts. */
-function readIdAndName(o: Obj, where: string, errors: string[]): { id: string; name: string } | undefined {
+function readIdAndName(o: Obj, where: string, errors: string[], msg: ConfigImportMsg): { id: string; name: string } | undefined {
 	let ok = true
 	if (typeof o.id !== 'string' || o.id === '' || o.id.includes('/')) {
-		errors.push(`${where}: id must be a non-empty text without "/", got ${show(o.id)}`)
+		errors.push(msg.invalidIdNoSlash(where, showVal(o.id, msg)))
 		ok = false
 	}
 	if (typeof o.name !== 'string' || o.name.trim() === '') {
-		errors.push(`${where}: name must be a non-empty text, got ${show(o.name)}`)
+		errors.push(msg.invalidName(where, showVal(o.name, msg)))
 		ok = false
 	}
 	return ok ? { id: o.id as string, name: o.name as string } : undefined
 }
 
 /** Returns `{ hidden: true }`, `{}`, or undefined after reporting a bad value. */
-function readHidden(o: Obj, where: string, errors: string[]): { hidden?: true } | undefined {
+function readHidden(o: Obj, where: string, errors: string[], msg: ConfigImportMsg): { hidden?: true } | undefined {
 	if (o.hidden === undefined || o.hidden === false) return {}
 	if (o.hidden === true) return { hidden: true }
-	errors.push(`${where}: hidden must be true or false, got ${show(o.hidden)}`)
+	errors.push(msg.invalidHidden(where, showVal(o.hidden, msg)))
 	return undefined
 }
 
-function parseGroup(x: unknown, i: number, errors: string[]): GroupDef | undefined {
-	const where = itemLabel('Group', x, i)
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`)
-	const idName = readIdAndName(x, where, errors)
-	const hidden = readHidden(x, where, errors)
+function parseGroup(x: unknown, i: number, errors: string[], msg: ConfigImportMsg): GroupDef | undefined {
+	const where = itemLabel('Group', x, i, msg)
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)))
+	const idName = readIdAndName(x, where, errors, msg)
+	const hidden = readHidden(x, where, errors, msg)
 	if (!idName || !hidden) return undefined
 	return { id: idName.id as GroupId, name: idName.name, ...hidden }
 }
 
-function parsePractice(x: unknown, i: number, groupIds: ReadonlySet<string>, errors: string[]): PracticeDef | undefined {
-	const where = itemLabel('Practice', x, i)
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`)
-	const idName = readIdAndName(x, where, errors)
-	const hidden = readHidden(x, where, errors)
+function parsePractice(x: unknown, i: number, groupIds: ReadonlySet<string>, errors: string[], msg: ConfigImportMsg): PracticeDef | undefined {
+	const where = itemLabel('Practice', x, i, msg)
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)))
+	const idName = readIdAndName(x, where, errors, msg)
+	const hidden = readHidden(x, where, errors, msg)
 	let groupOk = true
 	if (typeof x.groupId !== 'string' || !groupIds.has(x.groupId)) {
-		errors.push(`${where}: Group ${show(x.groupId)} is not in the Catalog`)
+		errors.push(msg.unknownGroup(where, showVal(x.groupId, msg)))
 		groupOk = false
 	}
-	const measures = parseMeasures(x.measures, where, 'Practice', errors)
-	const steps = parseList(x.steps, `${where} steps`, errors, (s, j) => parseStep(s, j, where, errors))
-	uniqueIds(steps, (id) => `${where} Step "${id}" appears more than once`, errors)
+	const measures = parseMeasures(x.measures, where, 'Practice', errors, msg)
+	const steps = parseList(x.steps, msg.stepsListLabel(where), errors, msg, (s, j) => parseStep(s, j, where, errors, msg))
+	uniqueIds(steps, (id) => msg.duplicateStep(where, id), errors)
 	if (!idName || !hidden || !groupOk || !measures) return undefined
 	return { id: idName.id as PracticeId, groupId: x.groupId as GroupId, name: idName.name, ...hidden, measures, steps }
 }
 
-function parseStep(x: unknown, i: number, practiceWhere: string, errors: string[]): StepDef | undefined {
-	const where = `${practiceWhere} ${itemLabel('Step', x, i)}`
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`)
-	const idName = readIdAndName(x, where, errors)
-	const hidden = readHidden(x, where, errors)
+function parseStep(x: unknown, i: number, practiceWhere: string, errors: string[], msg: ConfigImportMsg): StepDef | undefined {
+	const where = `${practiceWhere} ${itemLabel('Step', x, i, msg)}`
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)))
+	const idName = readIdAndName(x, where, errors, msg)
+	const hidden = readHidden(x, where, errors, msg)
 	let hintOk = true
 	if (x.hint !== undefined && typeof x.hint !== 'string') {
-		errors.push(`${where}: hint must be text, got ${show(x.hint)}`)
+		errors.push(msg.invalidHint(where, showVal(x.hint, msg)))
 		hintOk = false
 	}
-	const measures = parseMeasures(x.measures, where, 'Step', errors)
+	const measures = parseMeasures(x.measures, where, 'Step', errors, msg)
 	if (!idName || !hidden || !hintOk || !measures) return undefined
 	return { id: idName.id as StepId, name: idName.name, ...(typeof x.hint === 'string' ? { hint: x.hint } : {}), ...hidden, measures }
 }
 
 /** Parses the measures of one Practice or Step. Names a measure in errors only when the owner has several. */
-function parseMeasures(x: unknown, ownerWhere: string, ownerKind: 'Practice' | 'Step', errors: string[]): MeasureDef[] | undefined {
-	if (!Array.isArray(x)) return void errors.push(`${ownerWhere}: measures must be a list, got ${show(x)}`)
+function parseMeasures(x: unknown, ownerWhere: string, ownerKind: 'Practice' | 'Step', errors: string[], msg: ConfigImportMsg): MeasureDef[] | undefined {
+	if (!Array.isArray(x)) return void errors.push(msg.measuresMustBeList(ownerWhere, showVal(x, msg)))
 	const before = errors.length
-	const label = (m: unknown, i: number) => (x.length > 1 ? `${ownerWhere} ${itemLabel('measure', m, i)}` : ownerWhere)
-	const measures = x.map((m: unknown, i) => parseMeasure(m, label(m, i), errors))
+	const label = (m: unknown, i: number) => (x.length > 1 ? `${ownerWhere} ${itemLabel('measure', m, i, msg)}` : ownerWhere)
+	const measures = x.map((m: unknown, i) => parseMeasure(m, label(m, i), errors, msg))
 	const ok = measures.filter((m): m is MeasureDef => m !== undefined)
-	uniqueIds(ok, (id) => `${ownerWhere}: measure id "${id}" appears more than once`, errors)
+	uniqueIds(ok, (id) => msg.duplicateMeasureId(ownerWhere, id), errors)
 	const ids = new Set(ok.map((m) => m.id))
 	ok.forEach((m, i) => {
 		if (m.kind === 'count' && m.multiplies !== undefined && !ids.has(m.multiplies)) {
-			errors.push(`${label(m, i)}: multiplies "${m.multiplies}", which is not a measure of the same ${ownerKind}`)
+			errors.push(msg.multipliesNotInOwner(label(m, i), m.multiplies, ownerKind))
 		}
 	})
 	return errors.length === before ? ok : undefined
 }
 
-function parseMeasure(x: unknown, where: string, errors: string[]): MeasureDef | undefined {
-	if (!isObj(x)) return void errors.push(`${where}: measure must be an object, got ${show(x)}`)
+function parseMeasure(x: unknown, where: string, errors: string[], msg: ConfigImportMsg): MeasureDef | undefined {
+	if (!isObj(x)) return void errors.push(msg.measureMustBeObject(where, showVal(x, msg)))
 	if (typeof x.id !== 'string' || x.id === '' || x.id.includes('/')) {
-		return void errors.push(`${where}: measure id must be a non-empty text without "/", got ${show(x.id)}`)
+		return void errors.push(msg.invalidMeasureId(where, showVal(x.id, msg)))
 	}
 	const id = x.id as MeasureId
 	if (x.kind === 'done') {
-		if (x.default !== 0 && x.default !== 1) return void errors.push(`${where}: a done measure's default must be 0 or 1, got ${show(x.default)}`)
+		if (x.default !== 0 && x.default !== 1) return void errors.push(msg.invalidDoneDefault(where, showVal(x.default, msg)))
 		return { kind: 'done', id, default: x.default }
 	}
-	if (x.kind !== 'count') return void errors.push(`${where}: kind must be "count" or "done", got ${show(x.kind)}`)
+	if (x.kind !== 'count') return void errors.push(msg.invalidMeasureKind(where, showVal(x.kind, msg)))
 	const before = errors.length
-	if (!UNITS.includes(x.unit as Unit)) errors.push(`${where}: unit must be one of ${UNITS.join(', ')}, got ${show(x.unit)}`)
-	if (!isFiniteNumber(x.default)) errors.push(`${where}: a count measure needs a finite default, got ${show(x.default)}`)
+	if (!UNITS.includes(x.unit as Unit)) errors.push(msg.invalidUnit(where, UNITS, showVal(x.unit, msg)))
+	if (!isFiniteNumber(x.default)) errors.push(msg.invalidCountDefault(where, showVal(x.default, msg)))
 	let allowed: number[] | undefined
 	if (x.allowed !== undefined) {
 		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isFiniteNumber)) {
-			errors.push(`${where}: allowed must be a non-empty list of numbers, got ${show(x.allowed)}`)
+			errors.push(msg.invalidAllowed(where, showVal(x.allowed, msg)))
 		} else {
 			allowed = x.allowed
-			if (isFiniteNumber(x.default) && !allowed.includes(x.default)) errors.push(`${where}: default ${x.default} is not one of ${allowed.join(', ')}`)
+			if (isFiniteNumber(x.default) && !allowed.includes(x.default)) errors.push(msg.defaultOutsideAllowed(where, x.default, allowed))
 		}
 	}
-	if (x.multiplies !== undefined && typeof x.multiplies !== 'string') errors.push(`${where}: multiplies must name a measure id, got ${show(x.multiplies)}`)
+	if (x.multiplies !== undefined && typeof x.multiplies !== 'string') errors.push(msg.invalidMultiplies(where, showVal(x.multiplies, msg)))
 	if (errors.length > before) return undefined
 	return {
 		kind: 'count',
@@ -282,25 +286,25 @@ const isLocalDate = (x: unknown): x is LocalDate => {
 	return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d
 }
 
-function parseRoutine(x: unknown, i: number, practiceIds: ReadonlySet<string>, errors: string[]): Routine | undefined {
-	const where = itemLabel('Routine', x, i)
-	if (!isObj(x)) return void errors.push(`${where}: expected an object, got ${show(x)}`)
+function parseRoutine(x: unknown, i: number, practiceIds: ReadonlySet<string>, errors: string[], msg: ConfigImportMsg): Routine | undefined {
+	const where = itemLabel('Routine', x, i, msg)
+	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)))
 	const before = errors.length
-	if (typeof x.id !== 'string' || x.id === '') errors.push(`${where}: id must be a non-empty text, got ${show(x.id)}`)
-	if (typeof x.practiceId !== 'string' || !practiceIds.has(x.practiceId)) errors.push(`${where}: Practice ${show(x.practiceId)} is not in the Catalog`)
-	if (!isPositiveInteger(x.timesPerDay)) errors.push(`${where}: timesPerDay must be a whole number of at least 1, got ${show(x.timesPerDay)}`)
-	if (!isLocalDate(x.since)) errors.push(`${where}: since must be a date such as "2026-12-08", got ${show(x.since)}`)
+	if (typeof x.id !== 'string' || x.id === '') errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)))
+	if (typeof x.practiceId !== 'string' || !practiceIds.has(x.practiceId)) errors.push(msg.unknownPractice(where, showVal(x.practiceId, msg)))
+	if (!isPositiveInteger(x.timesPerDay)) errors.push(msg.invalidTimesPerDay(where, showVal(x.timesPerDay, msg)))
+	if (!isLocalDate(x.since)) errors.push(msg.invalidSince(where, showVal(x.since, msg)))
 	if (x.until !== undefined) {
-		if (!isLocalDate(x.until)) errors.push(`${where}: until must be a date such as "2026-12-08", got ${show(x.until)}`)
-		else if (isLocalDate(x.since) && x.until < x.since) errors.push(`${where}: until ${x.until} is before since ${x.since}`)
+		if (!isLocalDate(x.until)) errors.push(msg.invalidUntil(where, showVal(x.until, msg)))
+		else if (isLocalDate(x.since) && x.until < x.since) errors.push(msg.untilBeforeSince(where, x.until, x.since))
 	}
 	let mandala: Mandala | undefined
 	if (x.mandala !== undefined) {
-		if (!isObj(x.mandala)) errors.push(`${where}: mandala must be an object, got ${show(x.mandala)}`)
+		if (!isObj(x.mandala)) errors.push(msg.invalidMandalaObject(where, showVal(x.mandala, msg)))
 		else {
 			const { startDate, days } = x.mandala
-			if (!isLocalDate(startDate)) errors.push(`${where}: mandala startDate must be a date such as "2026-12-08", got ${show(startDate)}`)
-			if (!isPositiveInteger(days)) errors.push(`${where}: mandala days must be a whole number of at least 1, got ${show(days)}`)
+			if (!isLocalDate(startDate)) errors.push(msg.invalidMandalaStartDate(where, showVal(startDate, msg)))
+			if (!isPositiveInteger(days)) errors.push(msg.invalidMandalaDays(where, showVal(days, msg)))
 			if (isLocalDate(startDate) && isPositiveInteger(days)) mandala = { startDate, days }
 		}
 	}

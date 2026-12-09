@@ -47,7 +47,7 @@
 				</view>
 				<view class="field">
 					<text class="field-label">{{t.sinceLabel}}</text>
-					<picker mode="date" value="{{routineDraft.since}}" bindchange="onRoutineSincePick">
+					<picker mode="date" value="{{routineDraft.since}}" end="{{routineSinceEnd || '2099-12-31'}}" bindchange="onRoutineSincePick">
 						<view class="picker-box">
 							<text>{{routineDraft.since}}</text>
 							<text class="chevron">▾</text>
@@ -74,6 +74,7 @@
 					<input class="text-input" type="number" value="{{routineDraft.mandalaDays}}" bindinput="onRoutineMandalaDaysInput" />
 				</view>
 			</view>
+			<view wx:if="{{routineError}}" class="form-error">{{routineError}}</view>
 			<view class="button-row">
 				<button class="btn btn-small" bindtap="onCancelRoutine">{{t.cancel}}</button>
 				<button class="btn btn-small btn-primary {{!routineDraft.practiceId ? 'btn-disabled' : ''}}" disabled="{{!routineDraft.practiceId}}" bindtap="onSaveRoutine">

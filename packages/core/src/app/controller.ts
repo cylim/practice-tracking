@@ -178,7 +178,7 @@ export function createPracticeController(
 			return { replanned: { ...preview, plan: planImport(local, preview.parsed, config.catalog, ctx(), locale), basis: local.length } }
 		},
 		planConfigImportText: (fileName, text) => {
-			const result = parseConfigJson(text, config)
+			const result = parseConfigJson(text, config, locale)
 			return result.ok
 				? { ok: true, fileName, config: result.config, lines: diffConfig(config, result.config, locale) }
 				: { ok: false, fileName, errors: result.errors }
