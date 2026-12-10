@@ -45,6 +45,10 @@ describe('i18n messages and locale helpers', () => {
 		expect(getMessages('en').tabs.today).toBe('Today')
 		expect(getMessages('zh-CN').tabs.today).toBe('今日')
 		expect(getMessages('zh-CN').tabs.settings).toBe('设置')
+		expect(getMessages('en').entryForm.batchSubmit(3)).toBe('Add 3 Entries')
+		expect(getMessages('zh-CN').entryForm.batchSubmit(3)).toBe('补录 3 条记录')
+		expect(getMessages('en').format.formatDurationShort(135)).toBe('2 h 15 min')
+		expect(getMessages('zh-CN').format.formatDurationShort(135)).toBe('2 小时 15 分')
 	})
 })
 

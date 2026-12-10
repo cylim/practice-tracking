@@ -1,15 +1,27 @@
 import {
+	addDays,
+	dayTotalMinutes,
 	defaultValues,
 	displayGroupName,
 	displayPracticeName,
+	displayPracticeNameById,
 	exportStatus,
 	findPractice,
+	formatDay,
 	formatLongDay,
+	formatTime,
+	instant,
+	isValidLocalDate,
+	localDate,
+	relativeDayLabel,
 	routinesOnDay,
+	suggestedTimeForDay,
+	summarizeEntry,
 	today,
 	toLocalDateTime,
 	warmupWarning,
 	type EntryDraft,
+	type LocalDate,
 	type Locale,
 	type PracticeId,
 } from '../../core/index'
@@ -24,10 +36,18 @@ interface RoutineVM {
 	flames: boolean[]
 }
 
+interface DayEntryVM {
+	entryId: string
+	time: string
+	practiceName: string
+	summary: string
+	note: string
+}
+
 interface GroupVM {
 	id: string
 	name: string
-	practices: { id: string; name: string }[]
+	practices: { id: string; name: string; logged: boolean }[]
 }
 
 Page({
@@ -37,15 +57,28 @@ Page({
 		needsDevice: false,
 		locale: 'zh-CN' as Locale,
 		deviceDraft: '',
+		suggestions: [] as readonly string[],
 		canSaveDevice: false,
 		savingDevice: false,
+		todayDay: '' as LocalDate,
+		selectedDay: '' as LocalDate,
+		isPast: false,
 		weekday: '',
+		relLabel: '',
 		dateTitle: '',
+		pastBannerText: '',
+		summaryEntriesText: '',
+		summaryDurationText: '',
+		summaryRoutinesText: '',
+		summaryRoutinesMet: false,
 		conflictBadge: '',
 		duplicateBadge: '',
 		exportDue: false,
 		exportStatusText: '',
 		routines: [] as RoutineVM[],
+		dayEntries: [] as DayEntryVM[],
+		dayEntriesMoreLabel: '',
+		dayEntriesSectionTitle: '',
 		groups: [] as GroupVM[],
 		busyPracticeId: '' as string,
 		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
@@ -53,6 +86,9 @@ Page({
 	},
 
 	unsubscribe: null as (() => void) | null,
+	pickedDay: '' as LocalDate | '',
+	showAllDayEntries: false,
+	swipeStart: null as { x: number; y: number } | null,
 
 	onLoad() {
 		this.unsubscribe = appStore.subscribe(() => this.refresh())
@@ -81,14 +117,20 @@ Page({
 
 		const app = state.controller
 		const now = new Date()
-		const day = today(now)
-		const heading = formatLongDay(day, app.locale)
+		const todayDay = today(now)
+		const selectedDay = this.pickedDay && this.pickedDay <= todayDay ? this.pickedDay : todayDay
+		const isPast = selectedDay < todayDay
+		const heading = formatLongDay(selectedDay, app.locale)
+		const relLabel = relativeDayLabel(selectedDay, todayDay, app.locale) ?? ''
 		const status = exportStatus(app.device?.lastExportedAt ?? null, app.currentEntries.length, now, app.locale)
-		const routineDays = routinesOnDay(app.currentEntries, app.config.routines, day)
+		const routineDays = routinesOnDay(app.currentEntries, app.config.routines, selectedDay)
 		const routines: RoutineVM[] = []
+		let metRoutines = 0
 		for (const item of routineDays) {
 			const p = findPractice(app.config.catalog, item.routine.practiceId)
 			if (!p) continue
+			const met = item.done >= item.target
+			if (met) metRoutines++
 			const flames: boolean[] = []
 			if (item.target <= 8) {
 				for (let i = 0; i < item.target; i++) flames.push(i < item.done)
@@ -98,17 +140,31 @@ Page({
 				practiceId: p.id,
 				name: displayPracticeName(p, app.locale),
 				progressText: m.today.routineProgress(item.done, item.target),
-				met: item.done >= item.target,
+				met,
 				flames,
 			})
 		}
+
+		const rawDayEntries = app.currentEntries
+			.filter((e) => localDate(e.performedAt) === selectedDay)
+			.sort((a, b) => instant(b.performedAt) - instant(a.performedAt))
+		const dayMinutes = dayTotalMinutes(rawDayEntries, app.config.catalog)
+		const loggedSet = new Set(rawDayEntries.map((e) => e.practiceId))
+		const shownEntries = this.showAllDayEntries ? rawDayEntries : rawDayEntries.slice(0, 4)
+		const dayEntries: DayEntryVM[] = shownEntries.map((e) => ({
+			entryId: e.entryId,
+			time: formatTime(e.performedAt),
+			practiceName: displayPracticeNameById(app.config.catalog, e.practiceId, app.locale),
+			summary: summarizeEntry(app.config.catalog, e.practiceId, e.values, app.locale),
+			note: e.note,
+		}))
 
 		const groups: GroupVM[] = []
 		for (const g of app.config.catalog.groups) {
 			if (g.hidden) continue
 			const practices = app.config.catalog.practices
 				.filter((p) => p.groupId === g.id && !p.hidden)
-				.map((p) => ({ id: p.id, name: displayPracticeName(p, app.locale) }))
+				.map((p) => ({ id: p.id, name: displayPracticeName(p, app.locale), logged: loggedSet.has(p.id) }))
 			if (practices.length > 0) groups.push({ id: g.id, name: displayGroupName(g, app.locale), practices })
 		}
 
@@ -117,14 +173,28 @@ Page({
 			ready: true,
 			needsDevice: app.device === null,
 			locale: app.locale,
+			suggestions: m.nameDevice.suggestions,
 			canSaveDevice: this.data.deviceDraft.trim().length > 0 && !this.data.savingDevice,
+			todayDay,
+			selectedDay,
+			isPast,
 			weekday: heading.weekday,
+			relLabel,
 			dateTitle: heading.date,
+			pastBannerText: isPast ? m.today.viewingPastBanner(formatDay(selectedDay, app.locale)) : '',
+			summaryEntriesText: rawDayEntries.length > 0 || routineDays.length > 0 ? m.today.summaryEntries(rawDayEntries.length) : '',
+			summaryDurationText: dayMinutes !== null && dayMinutes > 0 ? m.format.formatDurationShort(dayMinutes) : '',
+			summaryRoutinesText: routineDays.length > 0 ? m.today.summaryRoutines(metRoutines, routineDays.length) : '',
+			summaryRoutinesMet: routineDays.length > 0 && metRoutines === routineDays.length,
 			conflictBadge: app.openConflicts.length > 0 ? m.today.conflictBadge(app.openConflicts.length) : '',
 			duplicateBadge: app.duplicates.length > 0 ? m.today.duplicateBadge(app.duplicates.length) : '',
 			exportDue: status.due,
 			exportStatusText: status.text,
 			routines,
+			dayEntries,
+			dayEntriesMoreLabel:
+				rawDayEntries.length > 4 ? (this.showAllDayEntries ? m.common.showLess : m.common.showAllCount(rawDayEntries.length)) : '',
+			dayEntriesSectionTitle: isPast ? m.today.loggedOnDaySection(formatDay(selectedDay, app.locale)) : m.today.loggedTodaySection,
 			groups,
 			toast: state.toast
 				? {
@@ -148,8 +218,12 @@ Page({
 				emptyRoutinesBefore: hasAnyRoutines ? m.today.noRoutineTodayBefore : m.today.noRoutinesBefore,
 				emptyRoutinesLink: hasAnyRoutines ? m.today.turnBackOnOrAddLink : m.today.addRoutineLink,
 				emptyRoutinesAfter: hasAnyRoutines ? m.today.noRoutineTodayAfter : m.today.noRoutinesAfter,
+				routineCustomizeHint: m.today.routineCustomizeHint,
 				logAction: m.today.logAction,
 				logAPracticeSection: m.today.logAPracticeSection,
+				logPastEntriesLink: m.today.logPastEntriesLink,
+				backToToday: m.today.backToToday,
+				viewHistoryLink: m.today.viewHistoryLink,
 				syncLink: m.today.syncLink,
 			},
 		})
@@ -166,6 +240,12 @@ Page({
 	onDeviceInput(e: WechatMiniprogram.BaseEvent<{ value: string }>) {
 		const deviceDraft = e.detail.value
 		this.setData({ deviceDraft, canSaveDevice: deviceDraft.trim().length > 0 && !this.data.savingDevice })
+	},
+
+	onPickSuggestion(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { name: string }>) {
+		const name = e.currentTarget.dataset.name
+		if (!name) return
+		this.setData({ deviceDraft: name, canSaveDevice: !this.data.savingDevice })
 	},
 
 	async onSaveDevice() {
@@ -185,10 +265,72 @@ Page({
 		}
 	},
 
+	selectDay(day: LocalDate) {
+		const nowDay = today(new Date())
+		this.showAllDayEntries = false
+		this.pickedDay = day >= nowDay ? '' : day
+		this.refresh()
+	},
+
+	onPrevDay() {
+		const cur = this.data.selectedDay || today(new Date())
+		this.selectDay(addDays(cur, -1))
+	},
+
+	onNextDay() {
+		if (!this.data.isPast) return
+		const cur = this.data.selectedDay || today(new Date())
+		this.selectDay(addDays(cur, 1))
+	},
+
+	onPickDay(e: WechatMiniprogram.BaseEvent<{ value: string }>) {
+		const val = e.detail.value
+		const nowDay = today(new Date())
+		if (isValidLocalDate(val) && val <= nowDay) this.selectDay(val)
+	},
+
+	onBackToToday() {
+		this.selectDay(today(new Date()))
+	},
+
+	onSwipeStart(e: { touches?: readonly { clientX: number; clientY: number }[] }) {
+		const t = e.touches?.[0]
+		this.swipeStart = e.touches?.length === 1 && t ? { x: t.clientX, y: t.clientY } : null
+	},
+
+	onSwipeEnd(e: { changedTouches?: readonly { clientX: number; clientY: number }[] }) {
+		const start = this.swipeStart
+		this.swipeStart = null
+		const t = e.changedTouches?.[0]
+		if (!start || !t) return
+		const dx = t.clientX - start.x
+		const dy = t.clientY - start.y
+		if (Math.abs(dx) < 56 || Math.abs(dx) <= Math.abs(dy) * 1.5) return
+		if (dx > 0) this.onPrevDay()
+		else if (this.data.isPast) this.onNextDay()
+	},
+
+	onToggleAllDayEntries() {
+		this.showAllDayEntries = !this.showAllDayEntries
+		this.refresh()
+	},
+
 	onOpenPractice(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { practiceId: string }>) {
 		const practiceId = e.currentTarget.dataset.practiceId
 		if (!practiceId) return
-		wx.navigateTo({ url: `/pages/entry-form/entry-form?practiceId=${encodeURIComponent(practiceId)}` })
+		const dayParam = this.data.isPast ? `&day=${encodeURIComponent(this.data.selectedDay)}` : ''
+		wx.navigateTo({ url: `/pages/entry-form/entry-form?practiceId=${encodeURIComponent(practiceId)}${dayParam}` })
+	},
+
+	onOpenBatchLog() {
+		const dayParam = this.data.isPast ? `&day=${encodeURIComponent(this.data.selectedDay)}` : ''
+		wx.navigateTo({ url: `/pages/entry-form/entry-form?mode=batch${dayParam}` })
+	},
+
+	onOpenEntry(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { entryId: string }>) {
+		const entryId = e.currentTarget.dataset.entryId
+		if (!entryId) return
+		wx.navigateTo({ url: `/pages/entry-form/entry-form?entryId=${encodeURIComponent(entryId)}` })
 	},
 
 	async onQuickLog(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { practiceId: string }>) {
@@ -199,9 +341,13 @@ Page({
 		const practice = findPractice(app.config.catalog, practiceId)
 		if (!practice) return
 		const name = displayPracticeName(practice, app.locale)
+		const now = new Date()
+		const performedAt = this.data.isPast
+			? suggestedTimeForDay(this.data.selectedDay, app.currentEntries, now)
+			: toLocalDateTime(now)
 		const draft: EntryDraft = {
 			practiceId: practice.id,
-			performedAt: toLocalDateTime(new Date()),
+			performedAt,
 			values: defaultValues(practice),
 			note: '',
 		}
@@ -210,7 +356,9 @@ Page({
 		try {
 			const rev = await app.logEntry(draft)
 			appStore.showToast({
-				message: state.messages.today.loggedToast(name),
+				message: this.data.isPast
+					? state.messages.today.loggedOnDayToast(name, formatDay(this.data.selectedDay, app.locale))
+					: state.messages.today.loggedToast(name),
 				...(warning ? { detail: warning } : {}),
 				actionLabel: state.messages.common.undo,
 				actionRun: () => appStore.getState().controller?.deleteEntry(rev.entryId),
@@ -238,6 +386,10 @@ Page({
 				appStore.showToast({ message: state.messages.common.exportFailed, detail: msg })
 			}
 		}
+	},
+
+	onGoHistory() {
+		wx.switchTab({ url: '/pages/history/history' })
 	},
 
 	onGoSync() {

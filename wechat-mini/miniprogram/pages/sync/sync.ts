@@ -79,6 +79,7 @@ Page({
 		resolvedToggleLabel: '',
 		showResolved: false,
 		duplicates: [] as DuplicateVM[],
+		hasAlerts: false,
 		busyAction: false,
 		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
 		t: {} as Record<string, string>,
@@ -224,6 +225,7 @@ Page({
 					note: r.note,
 				})),
 			})),
+			hasAlerts: app.openConflicts.length > 0 || app.duplicates.length > 0,
 			toast: state.toast
 				? {
 						message: state.toast.message,
@@ -233,7 +235,7 @@ Page({
 				: null,
 			t: {
 				title: m.sync.title,
-				subtitle: m.sync.subtitle,
+				subtitle: app.openConflicts.length > 0 || app.duplicates.length > 0 ? m.sync.needsReviewHint : m.sync.subtitle,
 				exportSection: m.sync.exportSection,
 				exportLogCsv: m.sync.exportLogCsv,
 				exportConfigJson: m.sync.exportConfigJson,

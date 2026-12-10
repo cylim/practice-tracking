@@ -42,7 +42,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 			{children}
 			<div className="toast-region" role="status" aria-live="polite">
 				{activeToast && (
-					<div className="toast" key={activeToast.id} data-testid="toast">
+					<div className={activeToast.detail ? 'toast toast-has-detail' : 'toast'} key={activeToast.id} data-testid="toast">
 						<div className="toast-text">
 							<p>{activeToast.message}</p>
 							{activeToast.detail && <p className="toast-detail">{activeToast.detail}</p>}

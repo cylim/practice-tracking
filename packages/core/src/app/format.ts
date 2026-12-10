@@ -1,9 +1,9 @@
 // Pure locale-aware formatting helpers shared by Web and WeChat Mini Program.
-import { findPractice } from '../domain/catalog'
-import { localDate, toLocalDateTime } from '../domain/entries'
+import { defaultValues, entryMinutes, findPractice } from '../domain/catalog'
+import { localDate, today, toLocalDateTime } from '../domain/entries'
 import { measureKey } from '../domain/ids'
 import type { MandalaProgress } from '../domain/stats'
-import type { Catalog, LocalDate, LocalDateTime, MeasureDef, MeasureKey, MeasureValues, PracticeDef, PracticeId, StepDef, Unit, UtcDateTime } from '../domain/types'
+import type { Catalog, Entry, LocalDate, LocalDateTime, MeasureDef, MeasureKey, MeasureValues, PracticeDef, PracticeId, StepDef, Unit, UtcDateTime } from '../domain/types'
 import { displayPracticeName, displayPracticeNameById, displayStepName, getMessages, type Locale } from '../i18n/index'
 import type { FieldChange } from '../log/merge'
 
@@ -37,6 +37,87 @@ export function weekdayIndex(day: LocalDate): number {
 /** The Monday on or before `day`. */
 export function weekStart(day: LocalDate): LocalDate {
 	return addDays(day, -weekdayIndex(day))
+}
+
+/** True when `value` is a valid `YYYY-MM-DD` calendar date. */
+export function isValidLocalDate(value: string): value is LocalDate {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+	if (!m) return false
+	const y = Number(m[1])
+	const mo = Number(m[2])
+	const d = Number(m[3])
+	const dt = new Date(Date.UTC(y, mo - 1, d))
+	return !Number.isNaN(dt.getTime()) && dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d
+}
+
+/** Shifts `(year, monthIndex0)` by `delta` months across year boundaries. */
+export function monthShift(year: number, monthIndex0: number, delta: number): { readonly year: number; readonly monthIndex0: number } {
+	const dt = new Date(Date.UTC(year, monthIndex0 + delta, 1))
+	return { year: dt.getUTCFullYear(), monthIndex0: dt.getUTCMonth() }
+}
+
+/** Formats a month and year, such as "December 2026" or "2026年12月". */
+export function formatMonthYear(year: number, monthIndex0: number, locale: Locale = 'en'): string {
+	return getMessages(locale).format.formatMonthPeriod(String(year), monthIndex0)
+}
+
+/** Relative label compared to `nowDay`, or null when `day === nowDay`. */
+export function relativeDayLabel(day: LocalDate, nowDay: LocalDate, locale: Locale = 'en'): string | null {
+	const diff = daysBetween(day, nowDay)
+	const m = getMessages(locale)
+	if (diff === 0) return null
+	if (diff === 1) return m.history.yesterday
+	if (diff > 1) return m.format.daysAgo(diff)
+	return m.format.inDays(-diff)
+}
+
+/**
+ * Sensible time pre-fill when logging on `day`: now when `day` is today,
+ * `07:00` when the day has no Entries yet, or 5 minutes after the day's latest Entry.
+ */
+export function suggestedTimeForDay(day: LocalDate, existingEntries: readonly Entry[], now: Date = new Date()): LocalDateTime {
+	if (day === today(now)) return toLocalDateTime(now)
+	let maxMinutes = -1
+	for (const e of existingEntries) {
+		if (localDate(e.performedAt) !== day) continue
+		const parts = e.performedAt.slice(11, 16).split(':')
+		const hh = Number(parts[0])
+		const mm = Number(parts[1])
+		if (Number.isFinite(hh) && Number.isFinite(mm)) maxMinutes = Math.max(maxMinutes, hh * 60 + mm)
+	}
+	if (maxMinutes < 0) return fromDateAndTime(day, '07:00') ?? toLocalDateTime(now)
+	const next = Math.min(23 * 60 + 59, maxMinutes + 5)
+	const hh = String(Math.floor(next / 60)).padStart(2, '0')
+	const mm = String(next % 60).padStart(2, '0')
+	return fromDateAndTime(day, `${hh}:${mm}`) ?? toLocalDateTime(now)
+}
+
+/** Shifts a `YYYY-MM-DDTHH:MM` input string's time by `deltaMinutes`, clamped to that date (`00:00`–`23:59`). */
+export function bumpInputTime(value: string, deltaMinutes: number): string {
+	const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(value)
+	if (!m) return value
+	const h = Number(m[2])
+	const mi = Number(m[3])
+	if (h < 0 || h > 23 || mi < 0 || mi > 59) return value
+	const total = Math.max(0, Math.min(23 * 60 + 59, h * 60 + mi + deltaMinutes))
+	return `${m[1]}T${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** Total timed minutes across a list of Entries, or null when none record time. */
+export function dayTotalMinutes(entries: readonly Entry[], catalog: Catalog): number | null {
+	let total: number | null = null
+	for (const e of entries) {
+		const min = entryMinutes(e, catalog)
+		if (min !== null) total = (total ?? 0) + min
+	}
+	return total
+}
+
+/** Short summary of a Practice's Defaults for Settings summaries. */
+export function practiceDefaultSummary(practice: PracticeDef, locale: Locale = 'en'): string {
+	const visibleSteps = practice.steps.filter((s) => !s.hidden)
+	if (visibleSteps.length > 0) return getMessages(locale).settings.stepsCount(visibleSteps.length)
+	return summarizeValues(practice, defaultValues(practice), locale)
 }
 
 /** "Tue 8 Dec" (en) or "12月8日 周二" (zh-CN). */

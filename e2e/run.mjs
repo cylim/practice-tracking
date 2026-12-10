@@ -1243,6 +1243,126 @@ async function runScenarios(browser) {
 		await waitForText(byTestId(phone, 'practice-shoonya'), (t) => t.trim() === 'Shoonya Meditation', 'phone: reset seed practice translates back to English')
 	})
 
+	await scenario('z3', 'Past-day switcher on Today, History search/filter, Save & add another, and heatmap click-to-log', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'today')
+		// Step back to Yesterday (2026-12-08) where Shambhavi Routine was met 2 of 2.
+		await byTestId(phone, 'today-prev-day').click()
+		await byTestId(phone, 'past-day-banner').waitFor()
+		await waitForText(byTestId(phone, 'past-day-banner'), (t) => t.includes('Tue 8 Dec'), 'phone: past-day banner shows Tue 8 Dec')
+		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '2 of 2', 'phone: Yesterday shows 2 of 2 Shambhavi')
+		await shot(phone, 'today-past-day')
+
+		// Quick-log Shambhavi on Yesterday increments Yesterday to 3 of 2 without changing Today (0 of 2).
+		await byTestId(phone, 'routine-log-shambhavi').click()
+		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '3 of 2', 'phone: Yesterday increments to 3 of 2')
+		await byTestId(phone, 'toast-action').click()
+		await byTestId(phone, 'toast').waitFor({ state: 'detached' })
+		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '2 of 2', 'phone: Undo restores Yesterday to 2 of 2')
+
+		await byTestId(phone, 'today-back-to-today').click()
+		await waitForCount(byTestId(phone, 'past-day-banner'), 0, 'phone: Back to Today clears past-day banner')
+		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '0 of 2', 'phone: Today remains 0 of 2')
+
+		// History search, filter, and "+ Log past" with "Save & add another".
+		await openTab(phone, 'history')
+		const allCount = await phone.page.locator('[data-testid^="entry-"]').count()
+		await byTestId(phone, 'history-filter-shoonya').click()
+		const shoonyaCount = await phone.page.locator('[data-testid^="entry-"]').count()
+		assert(shoonyaCount > 0 && shoonyaCount < allCount, `Shoonya filter narrows History (${shoonyaCount} of ${allCount})`)
+		await byTestId(phone, 'history-search').fill('window')
+		await waitForCount(phone.page.locator('[data-testid^="entry-"]'), 1, 'phone: search narrows to the Sat by the window Entry')
+		await shot(phone, 'history-filtered')
+		await byTestId(phone, 'history-filter-all').click()
+		await byTestId(phone, 'history-search').fill('')
+		await waitForCount(phone.page.locator('[data-testid^="entry-"]'), allCount, 'phone: clearing search and filter restores all rows')
+
+		await byTestId(phone, 'history-add-past').click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		await byTestId(phone, 'practice-select').selectOption('upa-yoga')
+		// Exercise the custom inline date calendar and tactile time stepper.
+		await byTestId(phone, 'when-date-toggle').click()
+		await byTestId(phone, 'single-calendar').waitFor()
+		await byTestId(phone, 'single-cal-day-2026-12-07').click()
+		await byTestId(phone, 'when-time-toggle').click()
+		await byTestId(phone, 'single-time-panel').waitFor()
+		await byTestId(phone, 'quick-time-morning').click()
+		await byTestId(phone, 'time-min-q-30').click()
+		await shot(phone, 'form-custom-time-picker')
+		await byTestId(phone, 'when-time-toggle').click()
+		await byTestId(phone, 'past-date-badge').waitFor()
+		await shot(phone, 'form-past-single')
+		await byTestId(phone, 'form-save-another').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Logged Upa Yoga'), 'phone: Save & add another logs first Upa Yoga')
+		assertEqual(await byTestId(phone, 'performed-at').inputValue(), '2026-12-07T06:35', 'Save & add another bumps time by 5 min and stays open')
+		await byTestId(phone, 'form-back').click()
+		await byTestId(phone, 'screen-history').waitFor()
+		assertEqual((await rowsFor(phone, 'Upa Yoga')).length, 1, 'phone: Upa Yoga from Save & add another appears in History')
+
+		// Stats heatmap click-to-log opens EntryForm prefilled for the selected day.
+		await openTab(phone, 'stats')
+		await phone.page.locator('.heatmap-svg rect').nth(100).dispatchEvent('pointerdown')
+		await byTestId(phone, 'heatmap-log-day').click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		await byTestId(phone, 'past-date-badge').waitFor()
+		await byTestId(phone, 'form-back').click()
+	})
+
+	await scenario('z4', 'Multi-day calendar backfill with batch Undo, desktop layout shots, and Theme switch', async () => {
+		const phone = devices.phone
+		await openTab(phone, 'today')
+		await byTestId(phone, 'today-log-past').click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		await byTestId(phone, 'practice-select').selectOption('yoga-namaskar')
+		await byTestId(phone, 'cal-day-2026-12-04').click()
+		await byTestId(phone, 'cal-day-2026-12-05').click()
+		await byTestId(phone, 'cal-day-2026-12-06').click()
+		await byTestId(phone, 'batch-sessions-2').click()
+		await waitForText(byTestId(phone, 'batch-summary'), (t) => t.includes('6 Entries across 3 days'), 'phone: batch summary shows 6 Entries across 3 days')
+		await shotPages(phone, 'form-past-batch')
+
+		await saveForm(phone)
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Added 6 Entries'), 'phone: batch save toast')
+		assertEqual((await rowsFor(phone, 'Yoga Namaskar')).length, 6, 'phone: 6 Yoga Namaskar Entries in History')
+
+		// Undo removes all 6 atomically.
+		await byTestId(phone, 'toast-action').click()
+		await byTestId(phone, 'toast').waitFor({ state: 'detached' })
+		assertEqual((await rowsFor(phone, 'Yoga Namaskar')).length, 0, 'phone: batch Undo removes all 6 Entries')
+
+		// Re-add 3 consecutive days of Yoga Namaskar so Stats displays the Streak & updated KPIs.
+		await openTab(phone, 'today')
+		await byTestId(phone, 'today-log-past').click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		await byTestId(phone, 'practice-select').selectOption('yoga-namaskar')
+		await byTestId(phone, 'cal-day-2026-12-06').click()
+		await byTestId(phone, 'cal-day-2026-12-07').click()
+		await byTestId(phone, 'cal-day-2026-12-08').click()
+		await saveForm(phone)
+		await openTab(phone, 'stats')
+		assertEqual((await byTestId(phone, 'streak-yoga-namaskar').locator('.streak-num').textContent())?.trim(), '3', 'Yoga Namaskar 3-day Streak after backfill')
+
+		// Theme switch in Settings toggles data-theme and returns to system.
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'theme-dark').click()
+		assertEqual(await phone.page.evaluate(() => document.documentElement.dataset.theme), 'dark', 'Theme dark sets data-theme="dark"')
+		await byTestId(phone, 'theme-light').click()
+		assertEqual(await phone.page.evaluate(() => document.documentElement.dataset.theme), 'light', 'Theme light sets data-theme="light"')
+		await byTestId(phone, 'theme-system').click()
+		assertEqual(await phone.page.evaluate(() => document.documentElement.dataset.theme ?? null), null, 'Theme system clears data-theme')
+
+		// Desktop 1280px layout verification for Today and Stats.
+		await phone.page.setViewportSize({ width: 1280, height: 800 })
+		try {
+			await openTab(phone, 'today')
+			await shot(phone, 'today-1280')
+			await openTab(phone, 'stats')
+			await shot(phone, 'stats-1280')
+		} finally {
+			await phone.page.setViewportSize({ width: 390, height: 844 })
+		}
+	})
+
 	await scenario('k', 'Every screen renders at 390 px wide in light and dark with no sideways scroll', async () => {
 		for (const scheme of ['light', 'dark']) {
 			for (const device of Object.values(devices)) {

@@ -85,7 +85,10 @@
 
 		<view wx:if="{{routines.length === 0 && editingRoutineId !== 'new'}}" class="empty">{{t.routinesEmpty}}</view>
 		<view wx:for="{{routines}}" wx:key="id" class="settings-row {{item.ended ? 'inactive' : ''}}">
-			<view class="settings-row-name">{{item.name}}</view>
+			<view class="settings-row-head">
+				<text class="settings-row-name">{{item.name}}</text>
+				<text class="tag {{item.ended ? 'tag-muted' : ''}}">{{item.ended ? t.endedTag : t.activeTag}}</text>
+			</view>
 			<view class="settings-row-sub">{{item.summary}}</view>
 			<view class="settings-row-actions">
 				<button class="btn btn-small" data-id="{{item.id}}" bindtap="onEditRoutine">{{t.edit}}</button>
@@ -116,11 +119,14 @@
 
 			<view wx:for="{{item.practices}}" wx:for-item="p" wx:key="id" class="cat-practice {{p.hidden ? 'is-hidden' : ''}}">
 				<view class="cat-practice-head" data-practice-id="{{p.id}}" bindtap="onTogglePractice">
-					<view style="display: flex; align-items: center; gap: 12rpx;">
+					<view style="display: flex; align-items: center; gap: 12rpx; min-width: 0;">
 						<text>{{p.title}}</text>
-						<text wx:if="{{p.hidden}}" class="tag">{{t.hiddenTag}}</text>
+						<text wx:if="{{p.hidden}}" class="tag tag-muted">{{t.hiddenTag}}</text>
 					</view>
-					<text class="chevron">{{p.expanded ? '▾' : '▸'}}</text>
+					<view style="display: flex; align-items: center; gap: 12rpx;">
+						<text class="cat-practice-meta">{{p.defaultSummary}}</text>
+						<text class="chevron">{{p.expanded ? '▾' : '▸'}}</text>
+					</view>
 				</view>
 
 				<view wx:if="{{p.expanded}}" class="cat-practice-body">

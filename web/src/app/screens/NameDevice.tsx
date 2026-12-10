@@ -1,10 +1,18 @@
 import { useId, useState, type FormEvent } from 'react'
-import { LanguageSwitch } from '../components'
+import { FlameIcon, LanguageSwitch } from '../components'
 import { useApp } from '../state'
 import { useToast } from '../toast'
 
 /** A form that names this device. First launch shows it alone; Settings shows it again to rename. */
-export function DeviceNameForm({ submitLabel, onSaved }: { submitLabel: string; onSaved?: () => void }) {
+export function DeviceNameForm({
+	submitLabel,
+	onSaved,
+	showSuggestions = false,
+}: {
+	submitLabel: string
+	onSaved?: () => void
+	showSuggestions?: boolean
+}) {
 	const { device, messages, setDeviceName } = useApp()
 	const [name, setName] = useState(device?.deviceName ?? '')
 	const [saving, setSaving] = useState(false)
@@ -50,6 +58,20 @@ export function DeviceNameForm({ submitLabel, onSaved }: { submitLabel: string; 
 					{submitLabel}
 				</button>
 			</div>
+			{showSuggestions && (
+				<div className="suggestion-chips" aria-label={messages.nameDevice.deviceNameLabel}>
+					{messages.nameDevice.suggestions.map((suggestion) => (
+						<button
+							key={suggestion}
+							type="button"
+							className={trimmed === suggestion ? 'chip chip-active' : 'chip'}
+							onClick={() => setName(suggestion)}
+						>
+							{suggestion}
+						</button>
+					))}
+				</div>
+			)}
 		</form>
 	)
 }
@@ -62,13 +84,14 @@ export function NameDevice() {
 				<div className="first-launch-lang">
 					<LanguageSwitch />
 				</div>
-				<svg className="first-launch-flame" viewBox="0 0 16 22" width="40" height="55" aria-hidden="true">
-					<path className="flame-body" d="M8 1.2C10.6 5.6 14.6 9.4 14.6 14.3a6.6 6.6 0 0 1-13.2 0C1.4 9.4 5.4 5.6 8 1.2Z" />
-					<path className="flame-core" d="M8 9.5c1.1 1.9 2.7 3.3 2.7 5.2a2.7 2.7 0 0 1-5.4 0c0-1.9 1.6-3.3 2.7-5.2Z" />
-				</svg>
-				<h1 className="display">{messages.nameDevice.title}</h1>
-				<p className="lede">{messages.nameDevice.lede}</p>
-				<DeviceNameForm submitLabel={messages.nameDevice.startLogging} />
+				<div className="first-launch-card">
+					<div className="first-launch-flame-wrap" aria-hidden="true">
+						<FlameIcon size={40} className="first-launch-flame" />
+					</div>
+					<h1 className="display">{messages.nameDevice.title}</h1>
+					<p className="lede">{messages.nameDevice.lede}</p>
+					<DeviceNameForm submitLabel={messages.nameDevice.startLogging} showSuggestions />
+				</div>
 				<p className="fine">{messages.nameDevice.footerWeb}</p>
 			</div>
 		</main>

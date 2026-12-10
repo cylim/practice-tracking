@@ -18,6 +18,7 @@ import {
 	newRoutineId,
 	parseAllowed,
 	pickablePractices,
+	practiceDefaultSummary,
 	seedGroupDefaultName,
 	seedPracticeDefaultName,
 	seedStepDefaultName,
@@ -41,7 +42,7 @@ import {
 	type StepId,
 	type Unit,
 } from '@practice-tracking/core'
-import { LanguageSwitch, ScreenHeader, Section } from '../components'
+import { ContrastIcon, GlobeIcon, LanguageSwitch, ScreenHeader, Section, ThemeSwitch } from '../components'
 import { useApp } from '../state'
 import { useToast } from '../toast'
 import { useNow } from '../clock'
@@ -66,12 +67,37 @@ export function Settings({ catalogDraft }: { catalogDraft: CatalogDraftState }) 
 	return (
 		<div className="screen" data-testid="screen-settings">
 			<ScreenHeader title={messages.settings.title} />
-			<Section title={messages.common.language} aside={<LanguageSwitch />}>
-				<p className="fine">{messages.common.languageDescription}</p>
-			</Section>
+			<div className="card prefs-card">
+				<div className="pref-row">
+					<div className="pref-head">
+						<h2 className="pref-title">
+							<span className="pref-icon" aria-hidden="true">
+								<ContrastIcon size={14} />
+							</span>
+							<span>{messages.settings.appearanceSection}</span>
+						</h2>
+						<ThemeSwitch />
+					</div>
+					<p className="pref-desc">{messages.settings.appearanceDescription}</p>
+				</div>
+				<div className="pref-row">
+					<div className="pref-head">
+						<h2 className="pref-title">
+							<span className="pref-icon" aria-hidden="true">
+								<GlobeIcon size={14} />
+							</span>
+							<span>{messages.common.language}</span>
+						</h2>
+						<LanguageSwitch />
+					</div>
+					<p className="pref-desc">{messages.common.languageDescription}</p>
+				</div>
+			</div>
 			<Section title={messages.settings.thisDeviceSection}>
-				<DeviceNameForm submitLabel={messages.nameDevice.rename} onSaved={() => toast({ message: messages.nameDevice.renamedToast })} />
-				<p className="fine">{messages.settings.deviceHint}</p>
+				<div className="card">
+					<DeviceNameForm submitLabel={messages.nameDevice.rename} onSaved={() => toast({ message: messages.nameDevice.renamedToast })} />
+					<p className="fine">{messages.settings.deviceHint}</p>
+				</div>
 			</Section>
 			<Routines />
 			<CatalogEditor draftState={catalogDraft} />
@@ -259,7 +285,12 @@ function Routines() {
 					return (
 						<li key={r.id} className={r.until === undefined ? 'settings-row' : 'settings-row inactive'} data-testid={r.until === undefined ? `routine-${r.practiceId}` : `routine-ended-${r.practiceId}`}>
 							<div className="settings-row-text">
-								<span className="settings-row-name">{displayPracticeNameById(catalog, r.practiceId, locale)}</span>
+								<div className="settings-row-head">
+									<span className="settings-row-name">{displayPracticeNameById(catalog, r.practiceId, locale)}</span>
+									<span className={r.until === undefined ? 'tag' : 'tag tag-muted'}>
+										{r.until === undefined ? messages.settings.activeTag : messages.settings.endedTag}
+									</span>
+								</div>
 								<span className="settings-row-sub">
 									{messages.settings.routineSummary({
 										timesPerDay: r.timesPerDay,
@@ -466,7 +497,8 @@ function PracticeEditor({ practice, edit }: { practice: PracticeDef; edit: Edit 
 		<details className={practice.hidden ? 'cat-practice is-hidden' : 'cat-practice'} data-testid={`edit-practice-${practice.id}`}>
 			<summary>
 				<span>{shownName || practice.id}</span>
-				{practice.hidden && <span className="tag">{messages.common.hiddenTag}</span>}
+				{practice.hidden && <span className="tag tag-muted">{messages.common.hiddenTag}</span>}
+				<span className="cat-practice-meta">{practiceDefaultSummary(practice, locale)}</span>
 			</summary>
 			<div className="cat-practice-body">
 				<div className="cat-row">

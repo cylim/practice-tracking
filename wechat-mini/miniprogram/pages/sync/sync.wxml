@@ -3,14 +3,103 @@
 		<view class="screen-sub">{{t.subtitle}}</view>
 	</view>
 
+	<view wx:if="{{openConflicts.length > 0}}" class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.conflictsSection}}</text>
+			<text class="count-pill">{{openConflicts.length}}</text>
+		</view>
+		<view wx:for="{{openConflicts}}" wx:key="key" class="card">
+			<view class="card-title">{{item.practiceName}}</view>
+			<view class="fine">{{item.hint}}</view>
+			<view wx:for="{{item.sides}}" wx:for-item="side" wx:key="revisionId" class="rev-card">
+				<view class="rev-meta">
+					<text class="rev-device">{{side.device}}</text>
+					<text wx:if="{{side.isCurrent}}" class="tag">{{t.currentTag}}</text>
+				</view>
+				<view class="rev-time">{{side.savedAt}}</view>
+				<view wx:if="{{side.deleted}}" class="rev-summary rev-deleted">{{t.deleted}}</view>
+				<block wx:else>
+					<view class="rev-summary">{{side.practiceLine}}</view>
+					<view class="rev-summary">{{side.summary}}</view>
+					<view wx:if="{{side.note}}" class="rev-note">{{side.note}}</view>
+				</block>
+				<view class="rev-action">
+					<button
+						class="btn btn-small {{side.isCurrent ? '' : 'btn-primary'}}"
+						disabled="{{busyAction}}"
+						data-entry-id="{{side.entryId}}"
+						data-revision-id="{{side.revisionId}}"
+						data-device="{{side.device}}"
+						data-is-current="{{side.isCurrent}}"
+						bindtap="onResolveConflict"
+					>
+						{{side.isCurrent ? t.keepThis : t.restore}}
+					</button>
+				</view>
+			</view>
+		</view>
+		<view wx:if="{{resolvedConflicts.length > 0}}">
+			<view class="resolved-toggle" bindtap="onToggleResolved">{{resolvedToggleLabel}}</view>
+			<view wx:if="{{showResolved}}">
+				<view wx:for="{{resolvedConflicts}}" wx:key="key" class="card">
+					<view class="card-title">{{item.practiceName}}</view>
+					<view class="fine">{{item.hint}}</view>
+					<view wx:for="{{item.sides}}" wx:for-item="side" wx:key="revisionId" class="rev-card">
+						<view class="rev-meta">
+							<text class="rev-device">{{side.device}}</text>
+							<text wx:if="{{side.isCurrent}}" class="tag">{{t.currentTag}}</text>
+						</view>
+						<view class="rev-time">{{side.savedAt}}</view>
+						<view wx:if="{{side.deleted}}" class="rev-summary rev-deleted">{{t.deleted}}</view>
+						<block wx:else>
+							<view class="rev-summary">{{side.practiceLine}}</view>
+							<view class="rev-summary">{{side.summary}}</view>
+							<view wx:if="{{side.note}}" class="rev-note">{{side.note}}</view>
+						</block>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+
+	<view wx:if="{{duplicates.length > 0}}" class="section">
+		<view class="section-head">
+			<text class="section-title">{{t.duplicatesSection}}</text>
+			<text class="count-pill">{{duplicates.length}}</text>
+		</view>
+		<view wx:for="{{duplicates}}" wx:key="key" class="card">
+			<view class="card-title">{{item.practiceName}}</view>
+			<view class="fine">{{t.duplicateHint}}</view>
+			<view wx:for="{{item.entries}}" wx:for-item="e" wx:key="entryId" class="rev-card">
+				<view class="rev-meta">
+					<text class="rev-device">{{e.device}}</text>
+				</view>
+				<view class="rev-summary">{{e.time}}</view>
+				<view class="rev-summary">{{e.summary}}</view>
+				<view wx:if="{{e.note}}" class="rev-note">{{e.note}}</view>
+			</view>
+			<view class="button-row" style="margin-top: 20rpx;">
+				<button class="btn btn-small" disabled="{{busyAction}}" data-index="{{index}}" data-answer="different-sessions" bindtap="onAnswerDuplicate">{{t.differentSessions}}</button>
+				<button class="btn btn-small btn-primary" disabled="{{busyAction}}" data-index="{{index}}" data-answer="same-session" bindtap="onAnswerDuplicate">{{t.sameSession}}</button>
+			</view>
+			<view class="fine">{{t.duplicateFootnote}}</view>
+		</view>
+	</view>
+
 	<view class="section">
 		<view class="section-head">
 			<text class="section-title">{{t.exportSection}}</text>
 		</view>
 		<view class="export-status {{exportDue ? 'due' : ''}}">{{exportStatusText}}</view>
 		<view class="button-row">
-			<button class="btn btn-primary" bindtap="onExportLog">{{t.exportLogCsv}}</button>
-			<button class="btn" bindtap="onExportConfig">{{t.exportConfigJson}}</button>
+			<button class="btn btn-primary btn-ico-row" bindtap="onExportLog">
+				<view class="ico ico-sm ico-download"></view>
+				<text>{{t.exportLogCsv}}</text>
+			</button>
+			<button class="btn btn-ico-row" bindtap="onExportConfig">
+				<view class="ico ico-sm ico-download"></view>
+				<text>{{t.exportConfigJson}}</text>
+			</button>
 		</view>
 		<view class="fine">{{t.exportHint}}</view>
 	</view>
@@ -22,7 +111,10 @@
 
 		<view wx:if="{{!logPreview}}" class="import-actions">
 			<view class="button-row">
-				<button class="btn" bindtap="onPickLogFile">{{t.importLogCsv}}</button>
+				<button class="btn btn-ico-row" bindtap="onPickLogFile">
+					<view class="ico ico-sm ico-upload"></view>
+					<text>{{t.importLogCsv}}</text>
+				</button>
 				<button class="btn btn-small" bindtap="onTogglePasteCsv">{{t.pasteLogCsv}}</button>
 			</view>
 			<view wx:if="{{showPasteCsv}}" class="paste-box">
@@ -117,42 +209,11 @@
 		</view>
 	</view>
 
-	<view class="section">
+	<view wx:if="{{openConflicts.length === 0}}" class="section">
 		<view class="section-head">
 			<text class="section-title">{{t.conflictsSection}}</text>
-			<text wx:if="{{openConflicts.length > 0}}" class="count-pill">{{openConflicts.length}}</text>
 		</view>
-		<view wx:if="{{openConflicts.length === 0}}" class="empty">{{t.noOpenConflicts}}</view>
-		<view wx:for="{{openConflicts}}" wx:key="key" class="card">
-			<view class="card-title">{{item.practiceName}}</view>
-			<view class="fine">{{item.hint}}</view>
-			<view wx:for="{{item.sides}}" wx:for-item="side" wx:key="revisionId" class="rev-card">
-				<view class="rev-meta">
-					<text class="rev-device">{{side.device}}</text>
-					<text wx:if="{{side.isCurrent}}" class="tag">{{t.currentTag}}</text>
-				</view>
-				<view class="rev-time">{{side.savedAt}}</view>
-				<view wx:if="{{side.deleted}}" class="rev-summary rev-deleted">{{t.deleted}}</view>
-				<block wx:else>
-					<view class="rev-summary">{{side.practiceLine}}</view>
-					<view class="rev-summary">{{side.summary}}</view>
-					<view wx:if="{{side.note}}" class="rev-note">{{side.note}}</view>
-				</block>
-				<view class="rev-action">
-					<button
-						class="btn btn-small {{side.isCurrent ? '' : 'btn-primary'}}"
-						disabled="{{busyAction}}"
-						data-entry-id="{{side.entryId}}"
-						data-revision-id="{{side.revisionId}}"
-						data-device="{{side.device}}"
-						data-is-current="{{side.isCurrent}}"
-						bindtap="onResolveConflict"
-					>
-						{{side.isCurrent ? t.keepThis : t.restore}}
-					</button>
-				</view>
-			</view>
-		</view>
+		<view class="empty">{{t.noOpenConflicts}}</view>
 
 		<view wx:if="{{resolvedConflicts.length > 0}}">
 			<view class="resolved-toggle" bindtap="onToggleResolved">{{resolvedToggleLabel}}</view>
@@ -178,29 +239,11 @@
 		</view>
 	</view>
 
-	<view class="section">
+	<view wx:if="{{duplicates.length === 0}}" class="section">
 		<view class="section-head">
 			<text class="section-title">{{t.duplicatesSection}}</text>
-			<text wx:if="{{duplicates.length > 0}}" class="count-pill">{{duplicates.length}}</text>
 		</view>
-		<view wx:if="{{duplicates.length === 0}}" class="empty">{{t.noDuplicates}}</view>
-		<view wx:for="{{duplicates}}" wx:key="key" class="card">
-			<view class="card-title">{{item.practiceName}}</view>
-			<view class="fine">{{t.duplicateHint}}</view>
-			<view wx:for="{{item.entries}}" wx:for-item="e" wx:key="entryId" class="rev-card">
-				<view class="rev-meta">
-					<text class="rev-device">{{e.device}}</text>
-				</view>
-				<view class="rev-summary">{{e.time}}</view>
-				<view class="rev-summary">{{e.summary}}</view>
-				<view wx:if="{{e.note}}" class="rev-note">{{e.note}}</view>
-			</view>
-			<view class="button-row" style="margin-top: 20rpx;">
-				<button class="btn btn-small" disabled="{{busyAction}}" data-index="{{index}}" data-answer="different-sessions" bindtap="onAnswerDuplicate">{{t.differentSessions}}</button>
-				<button class="btn btn-small btn-primary" disabled="{{busyAction}}" data-index="{{index}}" data-answer="same-session" bindtap="onAnswerDuplicate">{{t.sameSession}}</button>
-			</view>
-			<view class="fine">{{t.duplicateFootnote}}</view>
-		</view>
+		<view class="empty">{{t.noDuplicates}}</view>
 	</view>
 </view>
 

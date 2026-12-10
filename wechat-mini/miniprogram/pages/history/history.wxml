@@ -1,26 +1,76 @@
 <view class="screen">
 	<view class="screen-header">
-		<view class="screen-sub">{{entryCountText}}</view>
+		<view class="screen-head-bar">
+			<view class="screen-sub">{{entryCountText}}</view>
+			<button class="btn btn-small btn-tonal btn-ico-row" bindtap="onOpenPastLog">
+				<view class="ico ico-sm ico-calendar"></view>
+				<text>{{t.logPastButton}}</text>
+			</button>
+		</view>
 	</view>
 
-	<view wx:if="{{days.length === 0}}" class="section">
+	<view wx:if="{{hasEntries}}" class="history-controls">
+		<view class="search-box">
+			<view class="ico ico-sm ico-search" style="color: var(--ink-3);"></view>
+			<input class="search-input" value="{{query}}" placeholder="{{t.searchPlaceholder}}" bindinput="onSearchInput" />
+			<text wx:if="{{query}}" class="search-clear" bindtap="onClearSearch">×</text>
+		</view>
+		<scroll-view wx:if="{{filterChips.length > 1}}" class="filter-scroll" scroll-x="true">
+			<view class="filter-row">
+				<view class="chip {{activeFilter === 'all' ? 'active' : ''}}" data-id="all" bindtap="onSelectFilter">{{t.filterAll}}</view>
+				<view wx:for="{{filterChips}}" wx:key="id" class="chip {{activeFilter === item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="onSelectFilter">{{item.label}}</view>
+			</view>
+		</scroll-view>
+		<view wx:if="{{filterStatusText}}" class="fine" style="margin-top: 0;">{{filterStatusText}}</view>
+	</view>
+
+	<view wx:if="{{!hasEntries}}" class="section">
 		<view class="empty">{{t.empty}}</view>
 	</view>
 
+	<view wx:elif="{{days.length === 0}}" class="section">
+		<view class="empty">
+			<view>{{t.noFilterMatches}}</view>
+			<button class="btn btn-small" style="margin-top: 16rpx;" bindtap="onClearFilters">{{t.clearFilters}}</button>
+		</view>
+	</view>
+
 	<view wx:for="{{days}}" wx:key="day" class="history-day">
-		<view class="history-date">
-			<text>{{item.label}}</text>
-			<text class="history-count">{{item.count}}</text>
+		<view class="history-date-row">
+			<view class="history-date">
+				<text>{{item.label}}</text>
+				<text class="history-count">{{item.count}}</text>
+				<text wx:if="{{item.minutesText}}" class="history-count">· {{item.minutesText}}</text>
+			</view>
+			<view class="day-add-btn" hover-class="tap-active" data-day="{{item.day}}" bindtap="onAddOnDay">+</view>
 		</view>
 		<view class="entry-list">
-			<view wx:for="{{item.entries}}" wx:for-item="entry" wx:key="entryId" class="entry-row" hover-class="tap-active" data-entry-id="{{entry.entryId}}" bindtap="onOpenEntry">
-				<text class="entry-time">{{entry.time}}</text>
-				<view class="entry-body">
-					<text class="entry-practice">{{entry.practiceName}}</text>
-					<text class="entry-summary">{{entry.summary}}</text>
-					<text wx:if="{{entry.note}}" class="entry-note">{{entry.note}}</text>
+			<view wx:for="{{item.entries}}" wx:for-item="entry" wx:key="entryId" class="swipe-row {{swipedId === entry.entryId ? 'is-swiped' : ''}}">
+				<view
+					class="swipe-delete-btn"
+					data-entry-id="{{entry.entryId}}"
+					data-revision-id="{{entry.revisionId}}"
+					data-name="{{entry.practiceName}}"
+					bindtap="onDeleteSwiped"
+				>
+					{{t.delete}}
 				</view>
-				<text class="entry-chevron">›</text>
+				<view
+					class="entry-row swipe-front {{swipedId === entry.entryId ? 'swiped' : ''}}"
+					hover-class="tap-active"
+					data-entry-id="{{entry.entryId}}"
+					bindtouchstart="onRowTouchStart"
+					bindtouchend="onRowTouchEnd"
+					bindtap="onOpenEntry"
+				>
+					<text class="entry-time">{{entry.time}}</text>
+					<view class="entry-body">
+						<text class="entry-practice">{{entry.practiceName}}</text>
+						<text class="entry-summary">{{entry.summary}}</text>
+						<text wx:if="{{entry.note}}" class="entry-note">{{entry.note}}</text>
+					</view>
+					<text class="entry-chevron">›</text>
+				</view>
 			</view>
 		</view>
 	</view>

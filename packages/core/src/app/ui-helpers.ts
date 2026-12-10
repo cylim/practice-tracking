@@ -1,8 +1,9 @@
 // Pure UI calculation helpers shared by Web and WeChat Mini Program screens.
+import { localDate } from '../domain/entries'
 import type { HeatmapCell } from '../domain/stats'
-import type { Catalog, LocalDate, MeasureKey } from '../domain/types'
+import type { Catalog, Entry, EntryDraft, LocalDate, MeasureKey, MeasureValues, PracticeId } from '../domain/types'
 import { displayStepName, getMessages, type Locale } from '../i18n/index'
-import { addDays, formatDay, resolveMeasure, unitAmount, unitLabel } from './format'
+import { addDays, daysBetween, formatDay, fromDateAndTime, isValidLocalDate, resolveMeasure, unitAmount, unitLabel, weekStart } from './format'
 
 export const HEATMAP_WEEKS = 26
 
@@ -63,4 +64,105 @@ export function measureTotalAmount(catalog: Catalog, key: MeasureKey, sum: numbe
 	if (!ref) return String(sum)
 	if (ref.measure.kind === 'done') return getMessages(locale).stats.doneCount(sum)
 	return unitAmount(sum, ref.measure.unit, locale)
+}
+
+export interface CalendarDayCell {
+	readonly day: LocalDate
+	readonly dayOfMonth: number
+	readonly inMonth: boolean
+	readonly isToday: boolean
+	readonly isFuture: boolean
+	readonly existingCount: number
+}
+
+/** Builds a Monday-first calendar grid covering the full weeks of `(year, monthIndex0)`. */
+export function buildMonthCalendar(
+	year: number,
+	monthIndex0: number,
+	todayDay: LocalDate,
+	practiceEntries: readonly Entry[],
+): CalendarDayCell[] {
+	const counts = new Map<LocalDate, number>()
+	for (const e of practiceEntries) {
+		const d = localDate(e.performedAt)
+		counts.set(d, (counts.get(d) ?? 0) + 1)
+	}
+	const pad2 = (n: number) => String(n).padStart(2, '0')
+	const firstOfMonth = `${year}-${pad2(monthIndex0 + 1)}-01` as LocalDate
+	const nextMonth = new Date(Date.UTC(year, monthIndex0 + 1, 1))
+	const nextMonthFirst = `${nextMonth.getUTCFullYear()}-${pad2(nextMonth.getUTCMonth() + 1)}-01` as LocalDate
+	const lastOfMonth = addDays(nextMonthFirst, -1)
+	const gridStart = weekStart(firstOfMonth)
+	const gridEnd = addDays(weekStart(lastOfMonth), 6)
+	const totalDays = daysBetween(gridStart, gridEnd) + 1
+	const out: CalendarDayCell[] = []
+	for (let i = 0; i < totalDays; i++) {
+		const day = addDays(gridStart, i)
+		const cellYear = Number(day.slice(0, 4))
+		const cellMonth = Number(day.slice(5, 7))
+		out.push({
+			day,
+			dayOfMonth: Number(day.slice(8, 10)),
+			inMonth: cellYear === year && cellMonth === monthIndex0 + 1,
+			isToday: day === todayDay,
+			isFuture: day > todayDay,
+			existingCount: counts.get(day) ?? 0,
+		})
+	}
+	return out
+}
+
+/** Inclusive list of days from `from` through `to`, capped at `maxDays`. Empty when `from > to` or invalid. */
+export function daysInRange(from: LocalDate, to: LocalDate, maxDays = 366): LocalDate[] {
+	if (!isValidLocalDate(from) || !isValidLocalDate(to) || from > to) return []
+	const count = Math.min(maxDays, daysBetween(from, to) + 1)
+	const out: LocalDate[] = []
+	for (let i = 0; i < count; i++) out.push(addDays(from, i))
+	return out
+}
+
+/** Days in `[from, to]` where `practiceId` has fewer than `targetPerDay` Entries. */
+export function missedDaysInRange(
+	from: LocalDate,
+	to: LocalDate,
+	practiceId: PracticeId,
+	entries: readonly Entry[],
+	targetPerDay = 1,
+): LocalDate[] {
+	const target = Math.max(1, targetPerDay)
+	const counts = new Map<LocalDate, number>()
+	for (const e of entries) {
+		if (e.practiceId !== practiceId) continue
+		const d = localDate(e.performedAt)
+		counts.set(d, (counts.get(d) ?? 0) + 1)
+	}
+	return daysInRange(from, to).filter((d) => (counts.get(d) ?? 0) < target)
+}
+
+/** Builds sorted EntryDrafts across every chosen day and session time. */
+export function buildBackfillDrafts(params: {
+	readonly practiceId: PracticeId
+	readonly days: readonly LocalDate[]
+	readonly times: readonly string[]
+	readonly values: MeasureValues
+	readonly note: string
+}): EntryDraft[] {
+	const uniqueDays = [...new Set(params.days)].filter(isValidLocalDate).sort()
+	const validTimes = [...params.times].filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort()
+	const cleanNote = params.note.trim()
+	const out: EntryDraft[] = []
+	for (const day of uniqueDays) {
+		for (const time of validTimes) {
+			const performedAt = fromDateAndTime(day, time)
+			if (performedAt) {
+				out.push({
+					practiceId: params.practiceId,
+					performedAt,
+					values: { ...params.values },
+					note: cleanNote,
+				})
+			}
+		}
+	}
+	return out
 }

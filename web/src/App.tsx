@@ -1,7 +1,7 @@
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
-import { getMessages } from '@practice-tracking/core'
-import { TabIcon } from './app/components'
-import { useRoute, TABS, type Route, type Tab } from './app/route'
+import { addDays, getMessages, today } from '@practice-tracking/core'
+import { CalendarIcon, FlameIcon, TabIcon } from './app/components'
+import { navigate, useRoute, TABS, type Route, type Tab } from './app/route'
 import { EntryForm } from './app/screens/EntryForm'
 import { History } from './app/screens/History'
 import { NameDevice } from './app/screens/NameDevice'
@@ -11,6 +11,21 @@ import { Sync } from './app/screens/Sync'
 import { Today } from './app/screens/Today'
 import { AppProvider, cachedWebLocale, useApp } from './app/state'
 import { ToastProvider } from './app/toast'
+
+const DESKTOP_MEDIA = '(min-width: 900px)'
+
+function useIsDesktop(): boolean {
+	const [desktop, setDesktop] = useState(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP_MEDIA).matches : false))
+	useEffect(() => {
+		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+		const mq = window.matchMedia(DESKTOP_MEDIA)
+		const update = () => setDesktop(mq.matches)
+		update()
+		mq.addEventListener('change', update)
+		return () => mq.removeEventListener('change', update)
+	}, [])
+	return desktop
+}
 
 const bootMessages = () => getMessages(cachedWebLocale())
 
@@ -38,6 +53,7 @@ export default function App() {
 function Shell() {
 	const { device, openConflicts, duplicates, messages } = useApp()
 	const route = useRoute()
+	const isDesktop = useIsDesktop()
 	// Unsaved Catalog edits outlive the Settings screen, so a tab switch never discards them.
 	const [catalogDraft, setCatalogDraft] = useState<CatalogDraft | null>(null)
 	const onForm = route.screen === 'new-entry' || route.screen === 'edit-entry'
@@ -55,7 +71,8 @@ function Shell() {
 			{!onForm && (
 				<nav className="tabbar" aria-label={messages.nav.screensLabel}>
 					<span className="rail-mark" aria-hidden="true">
-						{messages.appShortName}
+						<FlameIcon size={16} className="rail-flame" />
+						<span>{messages.appShortName}</span>
 					</span>
 					{TABS.map((tab) => (
 						<a
@@ -65,7 +82,9 @@ function Shell() {
 							aria-current={route.screen === tab ? 'page' : undefined}
 							data-testid={`tab-${tab}`}
 						>
-							<TabIcon tab={tab} />
+							<span className="tab-icon-wrap">
+								<TabIcon tab={tab} />
+							</span>
 							<span className="tab-label">{messages.tabs[tab]}</span>
 							{tab === 'sync' && alerts > 0 && (
 								<span className="tab-badge" aria-label={messages.nav.alertsToReview(alerts)}>
@@ -74,6 +93,17 @@ function Shell() {
 							)}
 						</a>
 					))}
+					{isDesktop && (
+						<button
+							type="button"
+							className="rail-cta"
+							onClick={() => navigate({ screen: 'new-entry', day: addDays(today(), -1) })}
+							data-testid="rail-log-past"
+						>
+							<CalendarIcon size={16} />
+							<span>{messages.history.logPastButton}</span>
+						</button>
+					)}
 				</nav>
 			)}
 			<main className="content">
@@ -86,7 +116,7 @@ function Shell() {
 function Screen({ route, catalogDraft }: { route: Route; catalogDraft: CatalogDraftState }) {
 	switch (route.screen) {
 		case 'today':
-			return <Today />
+			return <Today route={route} />
 		case 'history':
 			return <History />
 		case 'stats':

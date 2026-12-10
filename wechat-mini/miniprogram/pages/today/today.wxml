@@ -9,21 +9,56 @@
 			<view class="segment-btn {{locale === 'en' ? 'active' : ''}}" data-locale="en" bindtap="onSetLocale">{{t.english}}</view>
 		</view>
 	</view>
-	<view class="hero-flame"></view>
-	<view class="first-title">{{t.nameTitle}}</view>
-	<view class="first-lede">{{t.nameLede}}</view>
-	<view class="field">
-		<text class="field-label">{{t.deviceNameLabel}}</text>
-		<input class="text-input" value="{{deviceDraft}}" placeholder="{{t.devicePlaceholder}}" maxlength="40" bindinput="onDeviceInput" confirm-type="done" bindconfirm="onSaveDevice" />
+	<view class="first-launch-card">
+		<view class="hero-flame-wrap">
+			<view class="hero-flame"></view>
+		</view>
+		<view class="first-title">{{t.nameTitle}}</view>
+		<view class="first-lede">{{t.nameLede}}</view>
+		<view class="field">
+			<text class="field-label">{{t.deviceNameLabel}}</text>
+			<input class="text-input" value="{{deviceDraft}}" placeholder="{{t.devicePlaceholder}}" maxlength="40" bindinput="onDeviceInput" confirm-type="done" bindconfirm="onSaveDevice" />
+			<view class="chip-row" style="margin-top: 14rpx;">
+				<view wx:for="{{suggestions}}" wx:key="*this" class="chip {{deviceDraft === item ? 'active' : ''}}" data-name="{{item}}" bindtap="onPickSuggestion">{{item}}</view>
+			</view>
+		</view>
+		<button class="btn btn-primary btn-block {{!canSaveDevice ? 'btn-disabled' : ''}}" disabled="{{!canSaveDevice}}" bindtap="onSaveDevice">{{t.startLogging}}</button>
 	</view>
-	<button class="btn btn-primary btn-block {{!canSaveDevice ? 'btn-disabled' : ''}}" disabled="{{!canSaveDevice}}" bindtap="onSaveDevice">{{t.startLogging}}</button>
 	<view class="fine">{{t.footerMini}}</view>
 </view>
 
-<view wx:else class="screen">
+<view wx:else class="screen" bindtouchstart="onSwipeStart" bindtouchend="onSwipeEnd">
 	<view class="today-head">
-		<view class="today-weekday">{{weekday}}</view>
+		<view class="today-head-row">
+			<view class="today-weekday">
+				<text>{{weekday}}</text>
+				<text wx:if="{{relLabel}}" class="rel-pill">{{relLabel}}</text>
+			</view>
+			<view class="day-switcher">
+				<view class="day-switch-btn" hover-class="tap-active" bindtap="onPrevDay">‹</view>
+				<picker mode="date" value="{{selectedDay}}" end="{{todayDay}}" bindchange="onPickDay">
+					<view class="day-switch-btn" hover-class="tap-active">
+						<view class="cal-glyph"></view>
+					</view>
+				</picker>
+				<view class="day-switch-btn {{!isPast ? 'disabled' : ''}}" hover-class="{{isPast ? 'tap-active' : ''}}" bindtap="onNextDay">›</view>
+			</view>
+		</view>
 		<view class="today-date">{{dateTitle}}</view>
+
+		<view wx:if="{{isPast}}" class="past-banner">
+			<text class="past-banner-text">{{pastBannerText}}</text>
+			<button class="btn btn-small" bindtap="onBackToToday">{{t.backToToday}}</button>
+		</view>
+
+		<view wx:if="{{summaryEntriesText}}" class="today-meta">
+			<text>{{summaryEntriesText}}</text>
+			<text wx:if="{{summaryDurationText}}" class="meta-dot">·</text>
+			<text wx:if="{{summaryDurationText}}">{{summaryDurationText}}</text>
+			<text wx:if="{{summaryRoutinesText}}" class="meta-dot">·</text>
+			<text wx:if="{{summaryRoutinesText}}" class="{{summaryRoutinesMet ? 'today-meta-met' : ''}}">{{summaryRoutinesText}}</text>
+		</view>
+
 		<view wx:if="{{conflictBadge || duplicateBadge}}" class="badges">
 			<view wx:if="{{conflictBadge}}" class="badge-alert" bindtap="onGoSync">
 				<view class="badge-dot"></view>
@@ -69,15 +104,44 @@
 		</view>
 	</view>
 
+	<view wx:if="{{dayEntries.length > 0}}" class="section">
+		<view class="section-head">
+			<text class="section-title">{{dayEntriesSectionTitle}}</text>
+			<text class="text-action" bindtap="onGoHistory">{{t.viewHistoryLink}}</text>
+		</view>
+		<view class="day-entry-list">
+			<view wx:for="{{dayEntries}}" wx:key="entryId" class="day-entry-row" hover-class="tap-active" data-entry-id="{{item.entryId}}" bindtap="onOpenEntry">
+				<text class="day-entry-time">{{item.time}}</text>
+				<view class="day-entry-body">
+					<text class="day-entry-practice">{{item.practiceName}}</text>
+					<text class="day-entry-summary">{{item.summary}}</text>
+					<text wx:if="{{item.note}}" class="day-entry-note">{{item.note}}</text>
+				</view>
+				<text class="day-entry-chevron">›</text>
+			</view>
+		</view>
+		<view wx:if="{{dayEntriesMoreLabel}}" class="text-action" style="margin-top: 12rpx;" bindtap="onToggleAllDayEntries">{{dayEntriesMoreLabel}}</view>
+	</view>
+
 	<view class="section">
 		<view class="section-head">
 			<text class="section-title">{{t.logAPracticeSection}}</text>
+			<button class="btn btn-small btn-tonal btn-ico-row" bindtap="onOpenBatchLog">
+				<view class="ico ico-sm ico-calendar"></view>
+				<text>{{t.logPastEntriesLink}}</text>
+			</button>
 		</view>
 		<view wx:for="{{groups}}" wx:key="id" class="group-block">
-			<view class="group-name">{{item.name}}</view>
+			<view class="group-name">
+				<view class="ico ico-sm group-ico {{item.id === 'hatha-yoga' ? 'ico-sunrise' : item.id === 'kriyas-and-meditations' ? 'ico-lotus' : 'ico-leaf'}}"></view>
+				<text>{{item.name}}</text>
+			</view>
 			<view class="practice-grid">
-				<view wx:for="{{item.practices}}" wx:for-item="p" wx:key="id" class="practice-btn" hover-class="tap-active" data-practice-id="{{p.id}}" bindtap="onOpenPractice">
+				<view wx:for="{{item.practices}}" wx:for-item="p" wx:key="id" class="practice-btn {{p.logged ? 'is-logged' : ''}}" hover-class="tap-active" data-practice-id="{{p.id}}" bindtap="onOpenPractice">
 					<text>{{p.name}}</text>
+					<view wx:if="{{p.logged}}" class="logged-badge">
+						<view class="ico ico-check logged-check"></view>
+					</view>
 				</view>
 			</view>
 		</view>
