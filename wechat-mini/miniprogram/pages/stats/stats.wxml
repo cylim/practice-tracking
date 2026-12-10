@@ -1,11 +1,21 @@
 <view class="screen">
-	<view wx:if="{{mandalas.length > 0}}" class="section" style="margin-top: 8rpx;">
+	<view wx:if="{{kpis.length > 0}}" class="kpi-grid">
+		<view wx:for="{{kpis}}" wx:key="label" class="kpi-card">
+			<text class="kpi-val">{{item.value}}</text>
+			<text class="kpi-label">{{item.label}}</text>
+		</view>
+	</view>
+
+	<view wx:if="{{mandalas.length > 0}}" class="section" style="margin-top: 24rpx;">
 		<view class="section-head">
 			<text class="section-title">{{t.mandalasSection}}</text>
 		</view>
 		<view wx:for="{{mandalas}}" wx:key="id" class="card">
 			<view class="mandala-head">
-				<text class="mandala-name">{{item.name}}</text>
+				<view class="mandala-name-wrap">
+					<view class="ico ico-sm ico-lotus" style="color: var(--leaf);"></view>
+					<text class="mandala-name">{{item.name}}</text>
+				</view>
 				<text class="mandala-text">{{item.text}}</text>
 			</view>
 			<view class="mandala-bar">
@@ -26,6 +36,7 @@
 				<view class="streak-val">
 					<text class="streak-num">{{item.days}}</text>
 					<text class="streak-unit">{{item.unit}}</text>
+					<view wx:if="{{item.days > 0}}" class="flame-dot lit streak-flame"></view>
 				</view>
 				<text class="streak-name">{{item.name}}</text>
 			</view>
@@ -59,7 +70,10 @@
 					</view>
 				</scroll-view>
 			</view>
-			<view class="heatmap-readout">{{selectedReadout}}</view>
+			<view class="heatmap-bar">
+				<view class="heatmap-readout">{{selectedReadout}}</view>
+				<view wx:if="{{heatmapLogLabel}}" class="text-action" bindtap="onLogSelectedDay">{{heatmapLogLabel}}</view>
+			</view>
 			<view class="heatmap-legend">
 				<text>{{t.heatmapLess}}</text>
 				<view class="legend-swatch hm-0"></view>
@@ -105,4 +119,13 @@
 			</view>
 		</view>
 	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
 </view>

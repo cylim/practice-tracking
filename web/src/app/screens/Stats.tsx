@@ -2,17 +2,20 @@ import { useState } from 'react'
 import {
 	addDays,
 	buildHeatmapMonthLabels,
+	dayTotalMinutes,
 	describeHeatmapCell,
 	displayPracticeName,
 	displayPracticeNameById,
 	findPractice,
 	formatDate,
+	formatDay,
 	formatPeriod,
 	heatmap,
 	HEATMAP_WEEKS,
 	heatmapLevel,
 	isCurrentOn,
 	isoWeek,
+	localDate,
 	mandalaProgress,
 	mandalaText,
 	measureTotalAmount,
@@ -28,7 +31,8 @@ import {
 	type MeasureKey,
 	type PeriodTotal,
 } from '@practice-tracking/core'
-import { Empty, ScreenHeader, Section } from '../components'
+import { ChevronLeftIcon, ChevronRightIcon, Empty, FlameIcon, LotusIcon, PlusIcon, ScreenHeader, Section } from '../components'
+import { navigate } from '../route'
 import { useApp } from '../state'
 import { useNow } from '../clock'
 
@@ -41,9 +45,38 @@ export function Stats() {
 		.sort((a, b) => b.days - a.days)
 	const mandalas = config.routines.filter((r) => isCurrentOn(r, day) && r.mandala)
 
+	const activeDayCount = new Set(currentEntries.map((e) => localDate(e.performedAt))).size
+	const totalMinutesAll = dayTotalMinutes(currentEntries, config.catalog)
+
 	return (
 		<div className="screen" data-testid="screen-stats">
 			<ScreenHeader title={messages.stats.title} />
+
+			{currentEntries.length > 0 && (
+				<div className="kpi-grid" data-testid="stats-kpis">
+					<div className="kpi-card">
+						<span className="kpi-val">{currentEntries.length}</span>
+						<span className="kpi-label">{messages.stats.overviewEntries}</span>
+					</div>
+					<div className="kpi-card">
+						<span className="kpi-val">{activeDayCount}</span>
+						<span className="kpi-label">{messages.stats.overviewActiveDays}</span>
+					</div>
+					<div className="kpi-card">
+						{totalMinutesAll !== null && totalMinutesAll > 0 ? (
+							<>
+								<span className="kpi-val">{messages.format.formatDurationShort(totalMinutesAll)}</span>
+								<span className="kpi-label">{messages.stats.overviewTime}</span>
+							</>
+						) : (
+							<>
+								<span className="kpi-val">{practicesWithEntries.length}</span>
+								<span className="kpi-label">{messages.stats.overviewPractices}</span>
+							</>
+						)}
+					</div>
+				</div>
+			)}
 
 			{mandalas.length > 0 && (
 				<Section title={messages.stats.mandalasSection}>
@@ -56,7 +89,12 @@ export function Stats() {
 							return (
 								<li key={routine.id} className="mandala" data-testid={`mandala-${routine.practiceId}`}>
 									<div className="mandala-head">
-										<span className="mandala-name">{name}</span>
+										<span className="mandala-name">
+											<span className="mandala-icon" aria-hidden="true">
+												<LotusIcon size={16} />
+											</span>
+											<span>{name}</span>
+										</span>
 										<span className="mandala-text">{text}</span>
 									</div>
 									<div
@@ -89,6 +127,7 @@ export function Stats() {
 							<li key={practice.id} className={days > 0 ? 'streak' : 'streak streak-zero'} data-testid={`streak-${practice.id}`}>
 								<span className="streak-num">{days}</span>
 								<span className="streak-unit">{messages.stats.streakDayUnit(days)}</span>
+								{days > 0 && <FlameIcon size={14} className="streak-flame" />}
 								<span className="streak-name">{displayPracticeName(practice, locale)}</span>
 							</li>
 						))}
@@ -160,7 +199,6 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 					viewBox={`0 0 ${width} ${height}`}
 					role="radiogroup"
 					aria-label={messages.stats.heatmapAria(HEATMAP_WEEKS, activeDays, hasRoutines, fullDays)}
-					onPointerLeave={() => setSelected(now)}
 				>
 					{cells.map((cell, i) => {
 						const col = Math.floor(i / 7)
@@ -204,9 +242,22 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 					})}
 				</svg>
 			</div>
-			<p className="heatmap-readout" aria-live="polite">
-				{selectedCell ? describeHeatmapCell(selectedCell, locale) : ''}
-			</p>
+			<div className="heatmap-bar">
+				<p className="heatmap-readout" aria-live="polite">
+					{selectedCell ? describeHeatmapCell(selectedCell, locale) : ''}
+				</p>
+				{selectedCell && (
+					<button
+						type="button"
+						className="btn btn-pill btn-tonal heatmap-log-btn"
+						onClick={() => navigate({ screen: 'new-entry', day: selectedCell.day })}
+						data-testid="heatmap-log-day"
+					>
+						<PlusIcon size={13} />
+						<span>{messages.stats.heatmapLogForDay(formatDay(selectedCell.day, locale))}</span>
+					</button>
+				)}
+			</div>
 			<div className="heatmap-legend">
 				<span>{messages.stats.heatmapLess}</span>
 				{[0, 1, 2, 3, 4].map((n) => (
@@ -268,17 +319,13 @@ function Totals({
 		>
 			<div className="period-nav">
 				<button type="button" className="icon-btn" onClick={() => go(-1)} disabled={index <= 0} aria-label={messages.stats.prevPeriod(by)}>
-					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-						<path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-					</svg>
+					<ChevronLeftIcon size={20} />
 				</button>
 				<span className="period-name" data-testid="totals-period">
 					{formatPeriod(period, locale)}
 				</span>
 				<button type="button" className="icon-btn" onClick={() => go(1)} disabled={index >= periods.length - 1} aria-label={messages.stats.nextPeriod(by)}>
-					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-						<path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-					</svg>
+					<ChevronRightIcon size={20} />
 				</button>
 			</div>
 			{inPeriod.length === 0 ? (

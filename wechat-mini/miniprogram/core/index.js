@@ -700,7 +700,14 @@ var EN_MESSAGES = {
 		language: "Language",
 		languageDescription: "Applies only on this device. Your Log and Config stay compatible across languages.",
 		english: "English",
-		chinese: "中文"
+		chinese: "中文",
+		theme: "Theme",
+		themeSystem: "System",
+		themeLight: "Light",
+		themeDark: "Dark",
+		clear: "Clear",
+		showAllCount: (count) => `Show all ${count}`,
+		showLess: "Show less"
 	},
 	boot: {
 		openingLog: "Opening your Log",
@@ -719,7 +726,12 @@ var EN_MESSAGES = {
 		renamedToast: "Device renamed",
 		saveFailedToast: "Could not save the device name",
 		footerWeb: "Your Log stays in this browser. Nothing is sent anywhere.",
-		footerMini: "Your Log stays on this device in WeChat local storage. Nothing is sent to any server."
+		footerMini: "Your Log stays on this device in WeChat local storage. Nothing is sent to any server.",
+		suggestions: [
+			"phone",
+			"laptop",
+			"tablet"
+		]
 	},
 	today: {
 		conflictBadge: (count) => pluralEn(count, "Conflict"),
@@ -741,7 +753,19 @@ var EN_MESSAGES = {
 		logAPracticeSection: "Log a Practice",
 		loggedToast: (name) => `Logged ${name}`,
 		couldNotLogToast: (name) => `Could not log ${name}`,
-		syncLink: "Sync"
+		syncLink: "Sync",
+		prevDayAria: "Previous day",
+		nextDayAria: "Next day",
+		pickDateAria: "Jump to date",
+		backToToday: "Back to Today",
+		viewingPastBanner: (dayLabel) => `Logging for ${dayLabel}`,
+		loggedTodaySection: "Logged today",
+		loggedOnDaySection: (dayLabel) => `Logged on ${dayLabel}`,
+		logPastEntriesLink: "Log past Entries",
+		summaryEntries: (count) => pluralEn(count, "Entry", "Entries"),
+		summaryRoutines: (done, total) => `${done} of ${total} Routines`,
+		loggedOnDayToast: (name, dayLabel) => `Logged ${name} for ${dayLabel}`,
+		viewHistoryLink: "History"
 	},
 	entryForm: {
 		entryTitle: "Entry",
@@ -754,6 +778,8 @@ var EN_MESSAGES = {
 		doneAtLabel: "Done at",
 		dateLabel: "Date",
 		timeLabel: "Time",
+		hourLabel: "Hour",
+		minuteLabel: "Minute",
 		noteLabel: "Note",
 		notePlaceholder: "Optional note",
 		totalLabel: (formattedMinutes) => `Total ${formattedMinutes}`,
@@ -766,14 +792,64 @@ var EN_MESSAGES = {
 		outsideAllowedHint: (value, allowed) => `${value} is not one of the allowed values now (${allowed.join(", ")}).`,
 		stepperOneLess: (label) => `${label}: one less`,
 		stepperOneMore: (label) => `${label}: one more`,
-		warmupWarning: (slowCycles) => `Do ${slowCycles} slow Cycles or 1 Surya Kriya before fast Surya Shakti.`
+		warmupWarning: (slowCycles) => `Do ${slowCycles} slow Cycles or 1 Surya Kriya before fast Surya Shakti.`,
+		logPastTitle: "Log past Entries",
+		modeSingle: "Single Entry",
+		modeBatch: "Multiple days",
+		quickToday: "Today",
+		quickYesterday: "Yesterday",
+		quickDaysAgo: (n) => `${n} days ago`,
+		timeMorning: "Morning",
+		timeNoon: "Noon",
+		timeEvening: "Evening",
+		timeNow: "Now",
+		pastDateBadge: (rel) => `Backdating: ${rel}`,
+		futureDateNotice: "This date is in the future.",
+		saveAndAddAnother: "Save & add another",
+		sessionsPerDayLabel: "Sessions per day",
+		sessionTimeLabel: (n) => n === 1 ? "Session 1" : `Session ${n}`,
+		selectDatesLabel: "Select dates",
+		prevMonthAria: "Previous month",
+		nextMonthAria: "Next month",
+		weekdaysNarrow: [
+			"M",
+			"T",
+			"W",
+			"T",
+			"F",
+			"S",
+			"S"
+		],
+		quickLast7: "Last 7 days",
+		quickMissed7: "Missed (7d)",
+		quickLast30: "Last 30 days",
+		rangeFromLabel: "From",
+		rangeToLabel: "To",
+		selectRangeButton: "Select range",
+		batchSummary: (entryCount, dayCount, rangeText) => `Will add ${pluralEn(entryCount, "Entry", "Entries")} across ${pluralEn(dayCount, "day")} (${rangeText})`,
+		batchExistingOverlap: (dayCount) => `${pluralEn(dayCount, "selected day")} already ${dayCount === 1 ? "has" : "have"} this Practice logged.`,
+		batchSubmit: (entryCount) => entryCount > 0 ? `Add ${pluralEn(entryCount, "Entry", "Entries")}` : "Select dates",
+		batchEmptyHint: "Tap dates on the calendar or pick a quick range above.",
+		batchInvalidTimesError: (count, sample) => count === 1 ? `${sample} does not exist on that day due to a clock change. Pick another time.` : `${count} chosen times do not exist on those days (such as ${sample}). Pick another time.`,
+		batchAddedToast: (entryCount, name) => `Added ${pluralEn(entryCount, "Entry", "Entries")} of ${name}`,
+		calendarLegendExisting: "Already logged",
+		calendarLegendSelected: "Selected",
+		loggedMeta: (device, time) => `Recorded on ${device} · ${time}`
 	},
 	history: {
 		title: "History",
 		entryCount: (count) => pluralEn(count, "Entry", "Entries"),
 		empty: "Entries you log appear here, newest first.",
 		today: "Today",
-		yesterday: "Yesterday"
+		yesterday: "Yesterday",
+		logPastButton: "Log past",
+		addOnDayAria: (dayLabel) => `Log an Entry on ${dayLabel}`,
+		searchPlaceholder: "Search Practices, notes, or dates...",
+		filterAll: "All",
+		showingFiltered: (shown, total) => `Showing ${shown} of ${total}`,
+		noFilterMatches: "No Entries match your search or filter.",
+		clearFilters: "Clear filters",
+		daysCount: (count) => pluralEn(count, "day")
 	},
 	stats: {
 		title: "Stats",
@@ -811,7 +887,12 @@ var EN_MESSAGES = {
 		totalsEmptyAll: "Totals appear once you log Entries.",
 		totalEntries: (count) => pluralEn(count, "Entry", "Entries"),
 		totalMinutesShort: (minutes) => `${Math.round(minutes)} min`,
-		doneCount: (sum) => `${sum} done`
+		doneCount: (sum) => `${sum} done`,
+		overviewEntries: "Entries",
+		overviewActiveDays: "Active days",
+		overviewTime: "Total time",
+		overviewPractices: "Practices",
+		heatmapLogForDay: (dayLabel) => `Log for ${dayLabel}`
 	},
 	sync: {
 		title: "Sync",
@@ -872,7 +953,8 @@ var EN_MESSAGES = {
 		duplicateFootnote: "Same session keeps one of the two Entries and deletes the other on every device.",
 		keptOneToast: "Kept one Entry",
 		keptBothToast: "Kept both Entries",
-		staleDuplicateError: "One of these Entries was deleted since this list was shown, so nothing was saved."
+		staleDuplicateError: "One of these Entries was deleted since this list was shown, so nothing was saved.",
+		needsReviewHint: "Items needing your review are shown first."
 	},
 	settings: {
 		title: "Settings",
@@ -921,7 +1003,12 @@ var EN_MESSAGES = {
 		addStep: "Add Step",
 		addAPractice: "Add a Practice",
 		addPractice: "Add Practice",
-		resetDefaultName: "Reset default"
+		resetDefaultName: "Reset default",
+		appearanceSection: "Appearance",
+		appearanceDescription: "Follows your system appearance or locks light stone or dark brahma muhurta.",
+		activeTag: "Active",
+		endedTag: "Ended",
+		stepsCount: (count) => pluralEn(count, "Step")
 	},
 	format: {
 		weekdaysShort: WEEKDAYS_SHORT$1,
@@ -971,7 +1058,17 @@ var EN_MESSAGES = {
 		mandalaStarts: (date) => `Starts ${date}`,
 		mandalaComplete: (days) => `Complete, ${days} of ${days}`,
 		mandalaDayOf: (day, days, restarts) => `Day ${day} of ${days}${restarts > 0 ? `, restarted ${pluralEn(restarts, "time")}` : ""}`,
-		mandalaPassed: (days, met, left, restarts) => `All ${days} days have passed, ${met} met. ${pluralEn(left, "more met day")} complete${left === 1 ? "s" : ""} it${restarts > 0 ? `, restarted ${pluralEn(restarts, "time")}` : ""}`
+		mandalaPassed: (days, met, left, restarts) => `All ${days} days have passed, ${met} met. ${pluralEn(left, "more met day")} complete${left === 1 ? "s" : ""} it${restarts > 0 ? `, restarted ${pluralEn(restarts, "time")}` : ""}`,
+		daysAgo: (n) => pluralEn(n, "day") + " ago",
+		inDays: (n) => `in ${pluralEn(n, "day")}`,
+		dateRange: (from, to) => from === to ? from : `${from} – ${to}`,
+		formatDurationShort: (minutes) => {
+			const total = Math.round(minutes);
+			const h = Math.floor(total / 60);
+			const m = total % 60;
+			if (h === 0) return `${total} min`;
+			return m > 0 ? `${h} h ${m} min` : `${h} h`;
+		}
 	},
 	validation: {
 		allowedValuesInvalid: "Allowed values are whole numbers separated by commas, such as 4, 6, 8.",
@@ -1188,7 +1285,14 @@ var ZH_CN_MESSAGES = {
 		language: "语言",
 		languageDescription: "仅对当前设备生效。日志与配置文件在不同语言间完全通用。",
 		english: "English",
-		chinese: "中文"
+		chinese: "中文",
+		theme: "外观主题",
+		themeSystem: "跟随系统",
+		themeLight: "浅色",
+		themeDark: "深色",
+		clear: "清空",
+		showAllCount: (count) => `展开全部 ${count} 条`,
+		showLess: "收起"
 	},
 	boot: {
 		openingLog: "正在打开日志",
@@ -1207,7 +1311,12 @@ var ZH_CN_MESSAGES = {
 		renamedToast: "设备已重命名",
 		saveFailedToast: "无法保存设备名称",
 		footerWeb: "日志仅保存在此浏览器中，不会上传到任何服务器。",
-		footerMini: "日志仅保存在本机微信本地存储中，不会上传到任何服务器。"
+		footerMini: "日志仅保存在本机微信本地存储中，不会上传到任何服务器。",
+		suggestions: [
+			"手机",
+			"电脑",
+			"平板"
+		]
 	},
 	today: {
 		conflictBadge: (count) => `${count} 项冲突`,
@@ -1229,7 +1338,19 @@ var ZH_CN_MESSAGES = {
 		logAPracticeSection: "记录练习",
 		loggedToast: (name) => `已记录 ${name}`,
 		couldNotLogToast: (name) => `无法记录 ${name}`,
-		syncLink: "同步"
+		syncLink: "同步",
+		prevDayAria: "前一天",
+		nextDayAria: "后一天",
+		pickDateAria: "跳转到日期",
+		backToToday: "回到今天",
+		viewingPastBanner: (dayLabel) => `正在补录 ${dayLabel} 的练习`,
+		loggedTodaySection: "今日已记录",
+		loggedOnDaySection: (dayLabel) => `${dayLabel} 的记录`,
+		logPastEntriesLink: "补录过往记录",
+		summaryEntries: (count) => `${count} 条记录`,
+		summaryRoutines: (done, total) => `计划 ${done}/${total}`,
+		loggedOnDayToast: (name, dayLabel) => `已为 ${dayLabel} 记录 ${name}`,
+		viewHistoryLink: "历史"
 	},
 	entryForm: {
 		entryTitle: "记录",
@@ -1242,6 +1363,8 @@ var ZH_CN_MESSAGES = {
 		doneAtLabel: "练习时间",
 		dateLabel: "日期",
 		timeLabel: "时间",
+		hourLabel: "小时",
+		minuteLabel: "分钟",
 		noteLabel: "备注",
 		notePlaceholder: "可选备注",
 		totalLabel: (formattedMinutes) => `总时长 ${formattedMinutes}`,
@@ -1254,14 +1377,64 @@ var ZH_CN_MESSAGES = {
 		outsideAllowedHint: (value, allowed) => `${value} 不在当前允许的选项内（${allowed.join("、")}）。`,
 		stepperOneLess: (label) => `${label}减 1`,
 		stepperOneMore: (label) => `${label}加 1`,
-		warmupWarning: (slowCycles) => `快速苏利亚夏克提前请先做 ${slowCycles} 轮慢速，或先做 1 轮苏利亚克里亚。`
+		warmupWarning: (slowCycles) => `快速苏利亚夏克提前请先做 ${slowCycles} 轮慢速，或先做 1 轮苏利亚克里亚。`,
+		logPastTitle: "补录过往记录",
+		modeSingle: "单条记录",
+		modeBatch: "批量补录多天",
+		quickToday: "今天",
+		quickYesterday: "昨天",
+		quickDaysAgo: (n) => `${n} 天前`,
+		timeMorning: "清晨",
+		timeNoon: "中午",
+		timeEvening: "傍晚",
+		timeNow: "此刻",
+		pastDateBadge: (rel) => `补录日期：${rel}`,
+		futureDateNotice: "所选日期在未来。",
+		saveAndAddAnother: "保存并再记一条",
+		sessionsPerDayLabel: "每天次数",
+		sessionTimeLabel: (n) => `第 ${n} 次时间`,
+		selectDatesLabel: "选择日期",
+		prevMonthAria: "上个月",
+		nextMonthAria: "下个月",
+		weekdaysNarrow: [
+			"一",
+			"二",
+			"三",
+			"四",
+			"五",
+			"六",
+			"日"
+		],
+		quickLast7: "近 7 天",
+		quickMissed7: "近 7 天未打卡",
+		quickLast30: "近 30 天",
+		rangeFromLabel: "从",
+		rangeToLabel: "至",
+		selectRangeButton: "选中区间",
+		batchSummary: (entryCount, dayCount, rangeText) => `将在 ${dayCount} 天（${rangeText}）共补录 ${entryCount} 条记录`,
+		batchExistingOverlap: (dayCount) => `有 ${dayCount} 个已选日期当天已有该练习的记录。`,
+		batchSubmit: (entryCount) => entryCount > 0 ? `补录 ${entryCount} 条记录` : "请选择日期",
+		batchEmptyHint: "点选日历日期，或使用上方快捷范围。",
+		batchInvalidTimesError: (count, sample) => count === 1 ? `${sample} 在该日因时区切换不存在，请更换时间。` : `有 ${count} 个所选时间在该日不存在（例如 ${sample}），请更换时间。`,
+		batchAddedToast: (entryCount, name) => `已补录 ${entryCount} 条 ${name}`,
+		calendarLegendExisting: "已有记录",
+		calendarLegendSelected: "已选中",
+		loggedMeta: (device, time) => `记录于 ${device} · ${time}`
 	},
 	history: {
 		title: "历史",
 		entryCount: (count) => `共 ${count} 条记录`,
 		empty: "记录的练习会按时间倒序显示在这里。",
 		today: "今天",
-		yesterday: "昨天"
+		yesterday: "昨天",
+		logPastButton: "补录往日",
+		addOnDayAria: (dayLabel) => `在 ${dayLabel} 补录一条记录`,
+		searchPlaceholder: "搜索练习名称、备注或日期...",
+		filterAll: "全部",
+		showingFiltered: (shown, total) => `显示 ${shown} / ${total} 条`,
+		noFilterMatches: "没有符合搜索或筛选条件的记录。",
+		clearFilters: "清除筛选",
+		daysCount: (count) => `${count} 天`
 	},
 	stats: {
 		title: "统计",
@@ -1299,7 +1472,12 @@ var ZH_CN_MESSAGES = {
 		totalsEmptyAll: "开始记录练习后，汇总会显示在这里。",
 		totalEntries: (count) => `${count} 次记录`,
 		totalMinutesShort: (minutes) => `${Math.round(minutes)} 分钟`,
-		doneCount: (sum) => `完成 ${sum} 次`
+		doneCount: (sum) => `完成 ${sum} 次`,
+		overviewEntries: "总记录",
+		overviewActiveDays: "练习天数",
+		overviewTime: "累计时长",
+		overviewPractices: "练习种类",
+		heatmapLogForDay: (dayLabel) => `补录 ${dayLabel}`
 	},
 	sync: {
 		title: "同步",
@@ -1360,7 +1538,8 @@ var ZH_CN_MESSAGES = {
 		duplicateFootnote: "选择「同一次练习」会保留其中一条记录，并在所有设备上删除另一条。",
 		keptOneToast: "已合并为一条记录",
 		keptBothToast: "已保留两条记录",
-		staleDuplicateError: "列表显示后其中一条记录已被删除，因此未保存任何修改。"
+		staleDuplicateError: "列表显示后其中一条记录已被删除，因此未保存任何修改。",
+		needsReviewHint: "待处理的项目优先显示在上方。"
 	},
 	settings: {
 		title: "设置",
@@ -1409,7 +1588,12 @@ var ZH_CN_MESSAGES = {
 		addStep: "添加步骤",
 		addAPractice: "添加练习",
 		addPractice: "添加练习",
-		resetDefaultName: "恢复默认"
+		resetDefaultName: "恢复默认",
+		appearanceSection: "外观主题",
+		appearanceDescription: "可跟随系统深浅色，或固定为浅色石韵或深色黎明。",
+		activeTag: "进行中",
+		endedTag: "已停用",
+		stepsCount: (count) => `${count} 个步骤`
 	},
 	format: {
 		weekdaysShort: WEEKDAYS_SHORT,
@@ -1453,7 +1637,17 @@ var ZH_CN_MESSAGES = {
 		mandalaStarts: (date) => `${date} 开始`,
 		mandalaComplete: (days) => `已完成，${days} / ${days} 天`,
 		mandalaDayOf: (day, days, restarts) => `第 ${day} / ${days} 天${restarts > 0 ? `，已重启 ${restarts} 次` : ""}`,
-		mandalaPassed: (days, met, left, restarts) => `${days} 天已过，已达标 ${met} 天，还差 ${left} 天完成${restarts > 0 ? `，已重启 ${restarts} 次` : ""}`
+		mandalaPassed: (days, met, left, restarts) => `${days} 天已过，已达标 ${met} 天，还差 ${left} 天完成${restarts > 0 ? `，已重启 ${restarts} 次` : ""}`,
+		daysAgo: (n) => `${n} 天前`,
+		inDays: (n) => `${n} 天后`,
+		dateRange: (from, to) => from === to ? from : `${from} 至 ${to}`,
+		formatDurationShort: (minutes) => {
+			const total = Math.round(minutes);
+			const h = Math.floor(total / 60);
+			const m = total % 60;
+			if (h === 0) return `${total} 分钟`;
+			return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+		}
 	},
 	validation: {
 		allowedValuesInvalid: "允许的值必须是用逗号分隔的非负整数，例如 4, 6, 8。",
@@ -3652,6 +3846,98 @@ function weekdayIndex(day) {
 function weekStart(day) {
 	return addDays(day, -weekdayIndex(day));
 }
+/** True when `value` is a valid `YYYY-MM-DD` calendar date. */
+function isValidLocalDate(value) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	if (!m) return false;
+	const y = Number(m[1]);
+	const mo = Number(m[2]);
+	const d = Number(m[3]);
+	const dt = new Date(Date.UTC(y, mo - 1, d));
+	return !Number.isNaN(dt.getTime()) && dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+/** Shifts `(year, monthIndex0)` by `delta` months across year boundaries. */
+function monthShift(year, monthIndex0, delta) {
+	const dt = new Date(Date.UTC(year, monthIndex0 + delta, 1));
+	return {
+		year: dt.getUTCFullYear(),
+		monthIndex0: dt.getUTCMonth()
+	};
+}
+/** Formats a month and year, such as "December 2026" or "2026年12月". */
+function formatMonthYear(year, monthIndex0, locale = "en") {
+	return getMessages(locale).format.formatMonthPeriod(String(year), monthIndex0);
+}
+/** Relative label compared to `nowDay`, or null when `day === nowDay`. */
+function relativeDayLabel(day, nowDay, locale = "en") {
+	const diff = daysBetween(day, nowDay);
+	const m = getMessages(locale);
+	if (diff === 0) return null;
+	if (diff === 1) return m.history.yesterday;
+	if (diff > 1) return m.format.daysAgo(diff);
+	return m.format.inDays(-diff);
+}
+function formatMinutesHHMM(totalMinutes) {
+	const clamped = Math.max(0, Math.min(1439, totalMinutes));
+	return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+/** First wall-clock minute on `day` at or after `startMinutes` that exists in local time (skipping DST spring-forward gaps), or earlier on `day` if none follow. */
+function firstValidTimeOnDay(day, startMinutes) {
+	const clamped = Math.max(0, Math.min(1439, startMinutes));
+	for (let m = clamped; m <= 1439; m++) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
+		if (dt) return dt;
+	}
+	for (let m = clamped - 1; m >= 0; m--) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
+		if (dt) return dt;
+	}
+	return null;
+}
+/**
+* Sensible time pre-fill when logging on `day`: now when `day` is today,
+* `07:00` when the day has no Entries yet, or 5 minutes after the day's latest Entry.
+* Always stays on `day`, skipping non-existent DST spring-forward local times.
+*/
+function suggestedTimeForDay(day, existingEntries, now = /* @__PURE__ */ new Date()) {
+	var _firstValidTimeOnDay;
+	if (day === today(now)) return toLocalDateTime(now);
+	let maxMinutes = -1;
+	for (const e of existingEntries) {
+		if (localDate(e.performedAt) !== day) continue;
+		const parts = e.performedAt.slice(11, 16).split(":");
+		const hh = Number(parts[0]);
+		const mm = Number(parts[1]);
+		if (Number.isFinite(hh) && Number.isFinite(mm)) maxMinutes = Math.max(maxMinutes, hh * 60 + mm);
+	}
+	return (_firstValidTimeOnDay = firstValidTimeOnDay(day, maxMinutes < 0 ? 420 : Math.min(1439, maxMinutes + 5))) !== null && _firstValidTimeOnDay !== void 0 ? _firstValidTimeOnDay : toLocalDateTime(now);
+}
+/** Shifts a `YYYY-MM-DDTHH:MM` input string's time by `deltaMinutes`, clamped to that date (`00:00`–`23:59`). */
+function bumpInputTime(value, deltaMinutes) {
+	const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(value);
+	if (!m) return value;
+	const h = Number(m[2]);
+	const mi = Number(m[3]);
+	if (h < 0 || h > 23 || mi < 0 || mi > 59) return value;
+	const total = Math.max(0, Math.min(1439, h * 60 + mi + deltaMinutes));
+	return `${m[1]}T${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+/** Total timed minutes across a list of Entries, or null when none record time. */
+function dayTotalMinutes(entries, catalog) {
+	let total = null;
+	for (const e of entries) {
+		var _total;
+		const min = entryMinutes(e, catalog);
+		if (min !== null) total = ((_total = total) !== null && _total !== void 0 ? _total : 0) + min;
+	}
+	return total;
+}
+/** Short summary of a Practice's Defaults for Settings summaries. */
+function practiceDefaultSummary(practice, locale = "en") {
+	const visibleSteps = practice.steps.filter((s) => !s.hidden);
+	if (visibleSteps.length > 0) return getMessages(locale).settings.stepsCount(visibleSteps.length);
+	return summarizeValues(practice, defaultValues(practice), locale);
+}
 /** "Tue 8 Dec" (en) or "12月8日 周二" (zh-CN). */
 function formatDay(day, locale = "en") {
 	const d = utcDate(day);
@@ -3942,6 +4228,93 @@ function measureTotalAmount(catalog, key, sum, locale = "en") {
 	if (ref.measure.kind === "done") return getMessages(locale).stats.doneCount(sum);
 	return unitAmount(sum, ref.measure.unit, locale);
 }
+/** Builds a Monday-first calendar grid covering the full weeks of `(year, monthIndex0)`. */
+function buildMonthCalendar(year, monthIndex0, todayDay, practiceEntries) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const e of practiceEntries) {
+		var _counts$get;
+		const d = localDate(e.performedAt);
+		counts.set(d, ((_counts$get = counts.get(d)) !== null && _counts$get !== void 0 ? _counts$get : 0) + 1);
+	}
+	const pad2 = (n) => String(n).padStart(2, "0");
+	const firstOfMonth = `${year}-${pad2(monthIndex0 + 1)}-01`;
+	const nextMonth = new Date(Date.UTC(year, monthIndex0 + 1, 1));
+	const lastOfMonth = addDays(`${nextMonth.getUTCFullYear()}-${pad2(nextMonth.getUTCMonth() + 1)}-01`, -1);
+	const gridStart = weekStart(firstOfMonth);
+	const totalDays = daysBetween(gridStart, addDays(weekStart(lastOfMonth), 6)) + 1;
+	const out = [];
+	for (let i = 0; i < totalDays; i++) {
+		var _counts$get2;
+		const day = addDays(gridStart, i);
+		const cellYear = Number(day.slice(0, 4));
+		const cellMonth = Number(day.slice(5, 7));
+		out.push({
+			day,
+			dayOfMonth: Number(day.slice(8, 10)),
+			inMonth: cellYear === year && cellMonth === monthIndex0 + 1,
+			isToday: day === todayDay,
+			isFuture: day > todayDay,
+			existingCount: (_counts$get2 = counts.get(day)) !== null && _counts$get2 !== void 0 ? _counts$get2 : 0
+		});
+	}
+	return out;
+}
+/** Inclusive list of days from `from` through `to`, capped at `maxDays`. Empty when `from > to` or invalid. */
+function daysInRange(from, to, maxDays = 366) {
+	if (!isValidLocalDate(from) || !isValidLocalDate(to) || from > to) return [];
+	const count = Math.min(maxDays, daysBetween(from, to) + 1);
+	const out = [];
+	for (let i = 0; i < count; i++) out.push(addDays(from, i));
+	return out;
+}
+/** Days in `[from, to]` where `practiceId` has fewer than `targetPerDay` Entries. */
+function missedDaysInRange(from, to, practiceId, entries, targetPerDay = 1) {
+	const target = Math.max(1, targetPerDay);
+	const counts = /* @__PURE__ */ new Map();
+	for (const e of entries) {
+		var _counts$get3;
+		if (e.practiceId !== practiceId) continue;
+		const d = localDate(e.performedAt);
+		counts.set(d, ((_counts$get3 = counts.get(d)) !== null && _counts$get3 !== void 0 ? _counts$get3 : 0) + 1);
+	}
+	return daysInRange(from, to).filter((d) => {
+		var _counts$get4;
+		return ((_counts$get4 = counts.get(d)) !== null && _counts$get4 !== void 0 ? _counts$get4 : 0) < target;
+	});
+}
+/** Builds sorted EntryDrafts across every chosen day and session time, reporting any pairs that do not exist in local time (e.g. DST gaps). */
+function planBackfillDrafts(params) {
+	const uniqueDays = [...new Set(params.days)].filter(isValidLocalDate).sort();
+	const validTimes = [...params.times].filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort();
+	const cleanNote = params.note.trim();
+	const drafts = [];
+	const invalid = [];
+	for (const day of uniqueDays) for (const time of validTimes) {
+		const performedAt = fromDateAndTime(day, time);
+		if (performedAt) drafts.push({
+			practiceId: params.practiceId,
+			performedAt,
+			values: { ...params.values },
+			note: cleanNote
+		});
+		else invalid.push({
+			day,
+			time
+		});
+	}
+	return {
+		drafts,
+		invalid
+	};
+}
+/** First Warm-up warning across a list of candidate drafts, or null when every draft satisfies the warm-up rule. */
+function firstWarmupWarning(drafts, existing, locale = "en") {
+	for (const draft of drafts) {
+		const warning = warmupWarning(draft, existing, locale);
+		if (warning) return warning;
+	}
+	return null;
+}
 // packages/core/src/app/controller.ts
 async function loadSnapshot(store, defaultLocale) {
 	const [revisions, config, device, storedLocale] = await Promise.all([
@@ -4005,8 +4378,36 @@ function createPracticeController(data, set, io) {
 		duplicates: findDuplicates(revisions),
 		history,
 		logEntry: (draft) => reviseEntry([], () => createEntry(draft, ctx())),
+		logEntries: async (drafts) => {
+			if (drafts.length === 0) return [];
+			return reviseEntries([], () => {
+				const base = ctx();
+				return drafts.map((draft, i) => createEntry(draft, {
+					...base,
+					now: new Date(base.now.getTime() + i)
+				}));
+			});
+		},
 		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf) => editEntry(historyOf(entryId), draft, ctx())),
 		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf) => deleteEntry(historyOf(entryId), ctx())),
+		deleteEntries: async (entryIds) => {
+			const uniqueIds = [...new Set(entryIds)];
+			if (uniqueIds.length === 0) return [];
+			return reviseEntries(uniqueIds, (historyOf) => {
+				const base = ctx();
+				const out = [];
+				for (const id of uniqueIds) {
+					const hist = historyOf(id);
+					const winner = [...winningRevisions(hist).values()][0];
+					if (!winner || winner.deleted) continue;
+					out.push(deleteEntry(hist, {
+						...base,
+						now: new Date(base.now.getTime() + out.length)
+					}));
+				}
+				return out;
+			});
+		},
 		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf) => restoreRevision(historyOf(entryId), revisionId, ctx())),
 		answerDuplicate: (pair, answer) => reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),
 		saveConfig,
@@ -4100,6 +4501,8 @@ exports.answerDuplicate = answerDuplicate;
 exports.base32 = base32;
 exports.beats = beats;
 exports.buildHeatmapMonthLabels = buildHeatmapMonthLabels;
+exports.buildMonthCalendar = buildMonthCalendar;
+exports.bumpInputTime = bumpInputTime;
 exports.canAddStep = canAddStep;
 exports.canTurnBackOn = canTurnBackOn;
 exports.catalogProblems = catalogProblems;
@@ -4108,7 +4511,9 @@ exports.createEntry = createEntry;
 exports.createPracticeController = createPracticeController;
 exports.currentEntries = currentEntries;
 exports.dayLabel = dayLabel;
+exports.dayTotalMinutes = dayTotalMinutes;
 exports.daysBetween = daysBetween;
+exports.daysInRange = daysInRange;
 exports.decimalPlaces = decimalPlaces;
 exports.decodeFileBytes = decodeFileBytes;
 exports.decodeUtf8Fatal = decodeUtf8Fatal;
@@ -4136,11 +4541,13 @@ exports.fileSlug = fileSlug;
 exports.findConflicts = findConflicts;
 exports.findDuplicates = findDuplicates;
 exports.findPractice = findPractice;
+exports.firstWarmupWarning = firstWarmupWarning;
 exports.formatDate = formatDate;
 exports.formatDateTime = formatDateTime;
 exports.formatDay = formatDay;
 exports.formatLongDay = formatLongDay;
 exports.formatMinutes = formatMinutes;
+exports.formatMonthYear = formatMonthYear;
 exports.formatPeriod = formatPeriod;
 exports.formatRecordedAt = formatRecordedAt;
 exports.formatTime = formatTime;
@@ -4158,6 +4565,7 @@ exports.isDeviceId = isDeviceId;
 exports.isEntryId = isEntryId;
 exports.isLocale = isLocale;
 exports.isRevisionId = isRevisionId;
+exports.isValidLocalDate = isValidLocalDate;
 exports.isoWeek = isoWeek;
 exports.loadSnapshot = loadSnapshot;
 exports.localDate = localDate;
@@ -4170,6 +4578,8 @@ exports.measureKey = measureKey;
 exports.measureLabel = measureLabel;
 exports.measureTotalAmount = measureTotalAmount;
 exports.measureTotalName = measureTotalName;
+exports.missedDaysInRange = missedDaysInRange;
+exports.monthShift = monthShift;
 exports.newDeviceId = newDeviceId;
 exports.newEntryId = newEntryId;
 exports.newRevisionId = newRevisionId;
@@ -4180,11 +4590,14 @@ exports.parseAllowed = parseAllowed;
 exports.parseConfigJson = parseConfigJson;
 exports.parseLogCsv = parseLogCsv;
 exports.pickablePractices = pickablePractices;
+exports.planBackfillDrafts = planBackfillDrafts;
 exports.planImport = planImport;
 exports.plural = plural;
+exports.practiceDefaultSummary = practiceDefaultSummary;
 exports.practiceMeasureKeys = practiceMeasureKeys;
 exports.randomBase32 = randomBase32;
 exports.randomBytes = randomBytes;
+exports.relativeDayLabel = relativeDayLabel;
 exports.resolveMeasure = resolveMeasure;
 exports.restoreRevision = restoreRevision;
 exports.revisionChecksum = revisionChecksum;
@@ -4197,6 +4610,7 @@ exports.sha256 = sha256;
 exports.stepBy = stepBy;
 exports.stepSeedKey = stepSeedKey;
 exports.streak = streak;
+exports.suggestedTimeForDay = suggestedTimeForDay;
 exports.summarizeEntry = summarizeEntry;
 exports.summarizeValues = summarizeValues;
 exports.toDateAndTime = toDateAndTime;

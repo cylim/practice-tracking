@@ -1,17 +1,20 @@
 import {
 	addDays,
 	buildHeatmapMonthLabels,
+	dayTotalMinutes,
 	describeHeatmapCell,
 	displayPracticeName,
 	displayPracticeNameById,
 	findPractice,
 	formatDate,
+	formatDay,
 	formatPeriod,
 	heatmap,
 	HEATMAP_WEEKS,
 	heatmapLevel,
 	isCurrentOn,
 	isoWeek,
+	localDate,
 	mandalaProgress,
 	mandalaText,
 	measureTotalAmount,
@@ -59,6 +62,7 @@ interface TotalRowVM {
 
 Page({
 	data: {
+		kpis: [] as { value: string; label: string }[],
 		mandalas: [] as MandalaVM[],
 		streaks: [] as StreakVM[],
 		weekdays: [] as readonly string[],
@@ -67,6 +71,7 @@ Page({
 		heatmapScrollLeft: 9999,
 		selectedDay: '' as LocalDate,
 		selectedReadout: '',
+		heatmapLogLabel: '',
 		heatmapFootnote: '',
 		totalsBy: 'week' as 'week' | 'month',
 		periodLabel: '',
@@ -74,6 +79,7 @@ Page({
 		canNextPeriod: false,
 		totalRows: [] as TotalRowVM[],
 		totalsEmptyText: '',
+		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
 		t: {} as Record<string, string>,
 	},
 
@@ -106,6 +112,20 @@ Page({
 
 		const day = today(new Date())
 		const locale = app.locale
+
+		const practicesWithEntries = app.config.catalog.practices.filter((p) => app.currentEntries.some((e) => e.practiceId === p.id))
+		const activeDayCount = new Set(app.currentEntries.map((e) => localDate(e.performedAt))).size
+		const totalMinutesAll = dayTotalMinutes(app.currentEntries, app.config.catalog)
+		const kpis: { value: string; label: string }[] =
+			app.currentEntries.length > 0
+				? [
+						{ value: String(app.currentEntries.length), label: m.stats.overviewEntries },
+						{ value: String(activeDayCount), label: m.stats.overviewActiveDays },
+						totalMinutesAll !== null && totalMinutesAll > 0
+							? { value: m.format.formatDurationShort(totalMinutesAll), label: m.stats.overviewTime }
+							: { value: String(practicesWithEntries.length), label: m.stats.overviewPractices },
+					]
+				: []
 
 		const mandalas: MandalaVM[] = []
 		for (const routine of app.config.routines) {
@@ -194,6 +214,7 @@ Page({
 		})
 
 		this.setData({
+			kpis,
 			mandalas,
 			streaks,
 			weekdays: m.stats.heatmapWeekdays,
@@ -201,12 +222,20 @@ Page({
 			heatmapCols,
 			selectedDay,
 			selectedReadout: selectedCell ? describeHeatmapCell(selectedCell, locale) : '',
+			heatmapLogLabel: selectedCell ? m.stats.heatmapLogForDay(formatDay(selectedCell.day, locale)) : '',
 			heatmapFootnote: hasRoutines ? m.stats.heatmapFootnoteWithRoutines : m.stats.heatmapFootnoteWithoutRoutines,
 			periodLabel: formatPeriod(period, locale),
 			canPrevPeriod: periodIdx > 0,
 			canNextPeriod: periodIdx < periods.length - 1,
 			totalRows,
 			totalsEmptyText: app.currentEntries.length > 0 ? m.stats.totalsEmptyPeriod(formatPeriod(period, locale)) : m.stats.totalsEmptyAll,
+			toast: state.toast
+				? {
+						message: state.toast.message,
+						...(state.toast.detail ? { detail: state.toast.detail } : {}),
+						...(state.toast.actionLabel ? { actionLabel: state.toast.actionLabel } : {}),
+					}
+				: null,
 			t: {
 				title: m.stats.title,
 				mandalasSection: m.stats.mandalasSection,
@@ -224,10 +253,20 @@ Page({
 
 	onSelectDay(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { day: LocalDate }>) {
 		const picked = e.currentTarget.dataset.day
-		const locale = appStore.getState().locale
+		const state = appStore.getState()
+		const locale = state.locale
 		const cell = this.heatmapCells.find((c) => c.day === picked)
 		if (!cell) return
-		this.setData({ selectedDay: picked, selectedReadout: describeHeatmapCell(cell, locale) })
+		this.setData({
+			selectedDay: picked,
+			selectedReadout: describeHeatmapCell(cell, locale),
+			heatmapLogLabel: state.messages.stats.heatmapLogForDay(formatDay(cell.day, locale)),
+		})
+	},
+
+	onLogSelectedDay() {
+		const day = this.data.selectedDay || today(new Date())
+		wx.navigateTo({ url: `/pages/entry-form/entry-form?day=${encodeURIComponent(day)}` })
 	},
 
 	onTotalsBy(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { by: 'week' | 'month' }>) {
@@ -245,5 +284,13 @@ Page({
 		if (!next) return
 		this.pickedPeriod[by] = next
 		this.refresh()
+	},
+
+	onToastAction() {
+		void appStore.runToastAction()
+	},
+
+	onDismissToast() {
+		appStore.dismissToast()
 	},
 })

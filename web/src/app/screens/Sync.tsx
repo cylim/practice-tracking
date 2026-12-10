@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MutableRefObject } from 'react'
 import {
 	describeChange,
 	displayPracticeNameById,
@@ -16,7 +16,7 @@ import {
 	type MeasureKey,
 	type Revision,
 } from '@practice-tracking/core'
-import { Empty, ScreenHeader, Section, WarningNote } from '../components'
+import { DownloadIcon, Empty, ScreenHeader, Section, UploadIcon, WarningNote } from '../components'
 import { useApp, type ConfigImportPreview, type LogImportPreview } from '../state'
 import { useToast } from '../toast'
 import { useNow } from '../clock'
@@ -30,86 +30,125 @@ export function Sync() {
 	const now = useNow()
 	const status = exportStatus(app.device?.lastExportedAt ?? null, app.currentEntries.length, now, locale)
 	const resolved = app.conflicts.filter((c) => !app.openConflicts.includes(c))
+	const hasAlerts = app.openConflicts.length > 0 || app.duplicates.length > 0
+	const logPlanRef = useRef<((file: File) => void) | null>(null)
+	const configPlanRef = useRef<((file: File) => void) | null>(null)
+	const [dragging, setDragging] = useState(false)
+
+	const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+		e.preventDefault()
+		setDragging(false)
+		const file = e.dataTransfer.files[0]
+		if (!file) return
+		const lower = file.name.toLowerCase()
+		if (lower.endsWith('.json') || file.type === 'application/json') configPlanRef.current?.(file)
+		else logPlanRef.current?.(file)
+	}
+
+	const conflictsSection = (
+		<Section title={messages.sync.conflictsSection} aside={app.openConflicts.length > 0 ? <span className="count-pill">{app.openConflicts.length}</span> : undefined}>
+			{app.openConflicts.length === 0 ? (
+				<Empty>{messages.sync.noOpenConflicts}</Empty>
+			) : (
+				<ul className="card-list">
+					{app.openConflicts.map((c) => (
+						<ConflictCard key={`${c.entryId}-${c.parentRevisionId}`} conflict={c} open />
+					))}
+				</ul>
+			)}
+			{resolved.length > 0 && (
+				<details className="resolved">
+					<summary>{messages.sync.resolvedConflictsSummary(resolved.length)}</summary>
+					<ul className="card-list">
+						{resolved.map((c) => (
+							<ConflictCard key={`${c.entryId}-${c.parentRevisionId}`} conflict={c} open={false} />
+						))}
+					</ul>
+				</details>
+			)}
+		</Section>
+	)
+
+	const duplicatesSection = (
+		<Section title={messages.sync.duplicatesSection} aside={app.duplicates.length > 0 ? <span className="count-pill">{app.duplicates.length}</span> : undefined}>
+			{app.duplicates.length === 0 ? (
+				<Empty>{messages.sync.noDuplicates}</Empty>
+			) : (
+				<ul className="card-list">
+					{app.duplicates.map((pair) => (
+						<DuplicateCard key={`${pair.a.entryId}-${pair.b.entryId}`} pair={pair} />
+					))}
+				</ul>
+			)}
+		</Section>
+	)
 
 	return (
 		<div className="screen" data-testid="screen-sync">
 			<ScreenHeader title={messages.sync.title}>
-				<p className="screen-sub">{messages.sync.subtitle}</p>
+				<p className="screen-sub">{hasAlerts ? messages.sync.needsReviewHint : messages.sync.subtitle}</p>
 			</ScreenHeader>
 
+			{app.openConflicts.length > 0 && conflictsSection}
+			{app.duplicates.length > 0 && duplicatesSection}
+
 			<Section title={messages.sync.exportSection}>
-				<p className={status.due ? 'export-line export-line-due' : 'export-line'} data-testid="export-status">
-					{status.text}
-				</p>
-				<div className="button-stack">
-					<button
-						type="button"
-						className="btn btn-primary"
-						data-testid="export-log"
-						onClick={() =>
-							app
-								.exportLog()
-								.then(() => toast({ message: messages.sync.exportedLogToast }))
-								.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
-						}
-					>
-						{messages.sync.exportLogCsv}
-					</button>
-					<button
-						type="button"
-						className="btn"
-						data-testid="export-config"
-						onClick={() =>
-							app
-								.exportConfig()
-								.then(() => toast({ message: messages.sync.exportedConfigToast }))
-								.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
-						}
-					>
-						{messages.sync.exportConfigJson}
-					</button>
+				<div className="card">
+					<p className={status.due ? 'export-line export-line-due' : 'export-line'} data-testid="export-status">
+						<span className={status.due ? 'status-dot status-dot-warn' : 'status-dot status-dot-ok'} aria-hidden="true" />
+						<span>{status.text}</span>
+					</p>
+					<div className="button-stack">
+						<button
+							type="button"
+							className="btn btn-primary"
+							data-testid="export-log"
+							onClick={() =>
+								app
+									.exportLog()
+									.then(() => toast({ message: messages.sync.exportedLogToast }))
+									.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
+							}
+						>
+							<DownloadIcon size={17} />
+							<span>{messages.sync.exportLogCsv}</span>
+						</button>
+						<button
+							type="button"
+							className="btn"
+							data-testid="export-config"
+							onClick={() =>
+								app
+									.exportConfig()
+									.then(() => toast({ message: messages.sync.exportedConfigToast }))
+									.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
+							}
+						>
+							<DownloadIcon size={17} />
+							<span>{messages.sync.exportConfigJson}</span>
+						</button>
+					</div>
+					<p className="fine">{messages.sync.exportHintWeb}</p>
 				</div>
-				<p className="fine">{messages.sync.exportHintWeb}</p>
 			</Section>
 
 			<Section title={messages.sync.importSection}>
-				<LogImport />
-				<ConfigImport />
+				<div
+					className={dragging ? 'card import-card import-card-drag' : 'card import-card'}
+					onDragOver={(e) => {
+						e.preventDefault()
+						setDragging(true)
+					}}
+					onDragLeave={() => setDragging(false)}
+					onDrop={handleDrop}
+				>
+					<LogImport planRef={logPlanRef} />
+					<ConfigImport planRef={configPlanRef} />
+				</div>
 			</Section>
 
-			<Section title={messages.sync.conflictsSection} aside={app.openConflicts.length > 0 ? <span className="count-pill">{app.openConflicts.length}</span> : undefined}>
-				{app.openConflicts.length === 0 ? (
-					<Empty>{messages.sync.noOpenConflicts}</Empty>
-				) : (
-					<ul className="card-list">
-						{app.openConflicts.map((c) => (
-							<ConflictCard key={`${c.entryId}-${c.parentRevisionId}`} conflict={c} open />
-						))}
-					</ul>
-				)}
-				{resolved.length > 0 && (
-					<details className="resolved">
-						<summary>{messages.sync.resolvedConflictsSummary(resolved.length)}</summary>
-						<ul className="card-list">
-							{resolved.map((c) => (
-								<ConflictCard key={`${c.entryId}-${c.parentRevisionId}`} conflict={c} open={false} />
-							))}
-						</ul>
-					</details>
-				)}
-			</Section>
-
-			<Section title={messages.sync.duplicatesSection} aside={app.duplicates.length > 0 ? <span className="count-pill">{app.duplicates.length}</span> : undefined}>
-				{app.duplicates.length === 0 ? (
-					<Empty>{messages.sync.noDuplicates}</Empty>
-				) : (
-					<ul className="card-list">
-						{app.duplicates.map((pair) => (
-							<DuplicateCard key={`${pair.a.entryId}-${pair.b.entryId}`} pair={pair} />
-						))}
-					</ul>
-				)}
-			</Section>
+			{app.openConflicts.length === 0 && conflictsSection}
+			{app.duplicates.length === 0 && duplicatesSection}
 		</div>
 	)
 }
@@ -126,14 +165,15 @@ function FilePicker({ label, accept, testId, onFile }: { label: string; accept: 
 	return (
 		<>
 			<button type="button" className="btn" onClick={() => input.current?.click()} data-testid={testId}>
-				{label}
+				<UploadIcon size={17} />
+				<span>{label}</span>
 			</button>
 			<input ref={input} type="file" accept={accept} className="visually-hidden" tabIndex={-1} aria-hidden="true" onChange={pick} data-testid={`${testId}-input`} />
 		</>
 	)
 }
 
-function LogImport() {
+function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => void) | null> }) {
 	const app = useApp()
 	const { messages } = app
 	const toast = useToast()
@@ -141,28 +181,51 @@ function LogImport() {
 	const [replanned, setReplanned] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [saving, setSaving] = useState(false)
+	const savingRef = useRef(false)
+	const opRef = useRef(0)
 
 	const show = (p: LogImportPreview | null, again = false) => {
 		setPreview(p)
 		setReplanned(again)
 	}
 	const plan = (file: File) => {
+		if (savingRef.current) return
+		const op = ++opRef.current
 		setError(null)
 		show(null)
-		app.planLogImport(file).then(show, (e: unknown) => setError(messages.sync.couldNotReadFile(file.name, message(e))))
+		app.planLogImport(file).then(
+			(next) => {
+				if (op === opRef.current) show(next)
+			},
+			(e: unknown) => {
+				if (op === opRef.current) setError(messages.sync.couldNotReadFile(file.name, message(e)))
+			},
+		)
 	}
+	useEffect(() => {
+		planRef.current = plan
+		return () => {
+			planRef.current = null
+		}
+	})
+
 	const confirm = async (p: LogImportPreview) => {
+		if (savingRef.current) return
+		savingRef.current = true
 		setSaving(true)
+		const op = ++opRef.current
 		try {
 			const result = await app.applyLogImport(p)
+			if (op !== opRef.current) return
 			if ('replanned' in result) show(result.replanned, true)
 			else {
 				toast({ message: messages.sync.importedRevisionsToast(result.saved) })
 				show(null)
 			}
 		} catch (e) {
-			setError(message(e))
+			if (op === opRef.current) setError(message(e))
 		} finally {
+			savingRef.current = false
 			setSaving(false)
 		}
 	}
@@ -327,7 +390,7 @@ function PreviewActions({
 	const { messages } = useApp()
 	return (
 		<div className="preview-actions">
-			<button type="button" className="btn" onClick={onCancel} data-testid={`${testId}-cancel`}>
+			<button type="button" className="btn" disabled={disabled} onClick={onCancel} data-testid={`${testId}-cancel`}>
 				{messages.common.cancel}
 			</button>
 			<button type="button" className="btn btn-primary" onClick={onConfirm} disabled={disabled} data-testid={`${testId}-confirm`}>
@@ -339,17 +402,54 @@ function PreviewActions({
 
 // ---- Config import ----
 
-function ConfigImport() {
+function ConfigImport({ planRef }: { planRef: MutableRefObject<((file: File) => void) | null> }) {
 	const app = useApp()
 	const { messages } = app
 	const toast = useToast()
 	const [preview, setPreview] = useState<ConfigImportPreview | null>(null)
 	const [error, setError] = useState<string | null>(null)
 
+	const [saving, setSaving] = useState(false)
+	const savingRef = useRef(false)
+	const opRef = useRef(0)
+
 	const plan = (file: File) => {
+		if (savingRef.current) return
+		const op = ++opRef.current
 		setError(null)
 		setPreview(null)
-		app.planConfigImport(file).then(setPreview, (e: unknown) => setError(messages.sync.couldNotReadFile(file.name, message(e))))
+		app.planConfigImport(file).then(
+			(next) => {
+				if (op === opRef.current) setPreview(next)
+			},
+			(e: unknown) => {
+				if (op === opRef.current) setError(messages.sync.couldNotReadFile(file.name, message(e)))
+			},
+		)
+	}
+	useEffect(() => {
+		planRef.current = plan
+		return () => {
+			planRef.current = null
+		}
+	})
+
+	const confirmConfig = async (configToApply: NonNullable<Extract<ConfigImportPreview, { ok: true }>['config']>) => {
+		if (savingRef.current) return
+		savingRef.current = true
+		setSaving(true)
+		const op = ++opRef.current
+		try {
+			await app.applyConfigImport(configToApply)
+			if (op !== opRef.current) return
+			toast({ message: messages.sync.configReplacedToast })
+			setPreview(null)
+		} catch (e) {
+			if (op === opRef.current) setError(message(e))
+		} finally {
+			savingRef.current = false
+			setSaving(false)
+		}
 	}
 
 	return (
@@ -377,17 +477,12 @@ function ConfigImport() {
 							)}
 							<PreviewActions
 								confirmLabel={messages.sync.replaceConfigButton}
-								disabled={false}
-								onConfirm={() =>
-									app.applyConfigImport(preview.config).then(
-										() => {
-											toast({ message: messages.sync.configReplacedToast })
-											setPreview(null)
-										},
-										(e: unknown) => setError(message(e)),
-									)
-								}
-								onCancel={() => setPreview(null)}
+								disabled={saving}
+								onConfirm={() => void confirmConfig(preview.config)}
+								onCancel={() => {
+									opRef.current++
+									setPreview(null)
+								}}
 								testId="import-config"
 							/>
 						</>

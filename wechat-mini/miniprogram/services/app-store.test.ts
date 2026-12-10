@@ -153,5 +153,43 @@ describe('MiniAppStore', () => {
 		expect(parsed.errors).toEqual([])
 		expect(parsed.rows).toHaveLength(1)
 		expect(parsed.rows[0]?.kind).toBe('intact')
+
+		const days = bundle.daysInRange('2026-12-01' as never, '2026-12-03' as never)
+		expect(days).toHaveLength(3)
+		expect(bundle.isValidLocalDate('2026-12-01')).toBe(true)
+	})
+
+	it('logs and undoes a batch of backfilled Entries cleanly', async () => {
+		const store = new MiniAppStore({
+			storeFactory: () => createWxStore(memoryAdapter()),
+			io: { saveFile: () => {} },
+			syncChrome: false,
+		})
+		await store.init()
+		const ctrl = store.getState().controller!
+		await ctrl.setDeviceName('微信手机')
+		const drafts = bundleOrDrafts()
+		const revs = await store.getState().controller!.logEntries(drafts)
+		expect(revs).toHaveLength(2)
+		expect(store.getState().controller!.currentEntries).toHaveLength(2)
+		await store.getState().controller!.deleteEntries(revs.map((r) => r.entryId))
+		expect(store.getState().controller!.currentEntries).toHaveLength(0)
+
+		function bundleOrDrafts() {
+			return [
+				{
+					practiceId: 'shambhavi' as PracticeId,
+					performedAt: '2026-12-01T06:30:00+08:00' as LocalDateTime,
+					values: { ['shambhavi/times' as MeasureKey]: 1 },
+					note: '',
+				},
+				{
+					practiceId: 'shambhavi' as PracticeId,
+					performedAt: '2026-12-02T06:30:00+08:00' as LocalDateTime,
+					values: { ['shambhavi/times' as MeasureKey]: 1 },
+					note: '',
+				},
+			]
+		}
 	})
 })

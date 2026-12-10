@@ -17,6 +17,7 @@ import {
 	newRoutineId,
 	parseAllowed,
 	pickablePractices,
+	practiceDefaultSummary,
 	seedGroupDefaultName,
 	seedPracticeDefaultName,
 	seedStepDefaultName,
@@ -72,6 +73,7 @@ interface PracticeVM {
 	id: PracticeId
 	title: string
 	name: string
+	defaultSummary: string
 	customized: boolean
 	hidden: boolean
 	expanded: boolean
@@ -230,6 +232,7 @@ Page({
 						id: p.id,
 						title: name || p.id,
 						name,
+						defaultSummary: practiceDefaultSummary(p, locale),
 						customized: isCustomizedSeedPractice(p),
 						hidden: Boolean(p.hidden),
 						expanded: this.expandedPractices.has(p.id),
@@ -332,6 +335,8 @@ Page({
 				unsavedChanges: m.settings.unsavedChanges,
 				discard: m.settings.discard,
 				saveCatalog: m.settings.saveCatalog,
+				activeTag: m.settings.activeTag,
+				endedTag: m.settings.endedTag,
 			},
 		})
 	},

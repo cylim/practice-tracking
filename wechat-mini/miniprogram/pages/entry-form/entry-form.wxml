@@ -16,6 +16,17 @@
 </view>
 
 <view wx:else class="form-page">
+	<view wx:if="{{!isEdit}}" class="segmented mode-switch">
+		<view class="segment-btn btn-ico-row {{mode === 'single' ? 'active' : ''}}" data-mode="single" bindtap="onSwitchMode">
+			<view class="ico ico-sm ico-clock"></view>
+			<text>{{t.modeSingle}}</text>
+		</view>
+		<view class="segment-btn btn-ico-row {{mode === 'batch' ? 'active' : ''}}" data-mode="batch" bindtap="onSwitchMode">
+			<view class="ico ico-sm ico-calendar"></view>
+			<text>{{t.modeBatch}}</text>
+		</view>
+	</view>
+
 	<view class="field">
 		<text class="field-label">{{t.practiceLabel}}</text>
 		<picker mode="selector" range="{{practiceOptions}}" range-key="label" value="{{practiceIndex}}" bindchange="onPracticeChange">
@@ -26,26 +37,156 @@
 		</picker>
 	</view>
 
-	<view class="field-pair">
-		<view class="field">
-			<text class="field-label">{{t.dateLabel}}</text>
-			<picker mode="date" value="{{dateStr}}" bindchange="onDateChange">
-				<view class="picker-box">
-					<text>{{dateStr}}</text>
-					<text class="chevron">▾</text>
+	<block wx:if="{{mode === 'single'}}">
+		<view class="form-card">
+			<view wx:if="{{pastBadgeText}}" class="past-badge">{{pastBadgeText}}</view>
+			<view class="chip-row" style="margin-bottom: 18rpx;">
+				<view wx:for="{{quickDays}}" wx:key="offset" class="chip {{item.active ? 'active' : ''}}" data-day="{{item.day}}" bindtap="onQuickDay">{{item.label}}</view>
+			</view>
+			<view class="field-pair">
+				<view class="field" style="margin-bottom: 0;">
+					<text class="field-label">{{t.dateLabel}}</text>
+					<picker mode="date" value="{{dateStr}}" bindchange="onDateChange">
+						<view class="picker-box">
+							<text>{{dateStr}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
 				</view>
-			</picker>
-		</view>
-		<view class="field">
-			<text class="field-label">{{t.timeLabel}}</text>
-			<picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
-				<view class="picker-box">
-					<text>{{timeStr}}</text>
-					<text class="chevron">▾</text>
+				<view class="field" style="margin-bottom: 0;">
+					<text class="field-label">{{t.timeLabel}}</text>
+					<picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
+						<view class="picker-box">
+							<text>{{timeStr}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
 				</view>
-			</picker>
+			</view>
+			<view class="chip-row" style="margin-top: 18rpx;">
+				<view wx:for="{{quickTimes}}" wx:key="time" class="chip btn-ico-row {{item.active ? 'active' : ''}}" data-time="{{item.time}}" bindtap="onQuickTime">
+					<view class="ico ico-sm {{item.time === '06:30' ? 'ico-sunrise' : item.time === '12:00' ? 'ico-sun' : 'ico-moon'}}"></view>
+					<text>{{item.label}}</text>
+				</view>
+				<view class="chip btn-ico-row" data-time="now" bindtap="onQuickTime">
+					<view class="ico ico-sm ico-clock"></view>
+					<text>{{t.timeNow}}</text>
+				</view>
+			</view>
+			<view wx:if="{{isFutureSingle}}" class="hint-inline">{{t.futureDateNotice}}</view>
 		</view>
-	</view>
+	</block>
+
+	<block wx:else>
+		<view class="form-card">
+			<view class="cal-head">
+				<text class="field-label" style="margin: 0;">{{t.selectDatesLabel}}</text>
+				<view class="cal-nav">
+					<view class="cal-nav-btn" hover-class="tap-active" data-delta="-1" bindtap="onShiftCalMonth">‹</view>
+					<text class="cal-month">{{calMonthLabel}}</text>
+					<view class="cal-nav-btn {{!calCanNext ? 'disabled' : ''}}" hover-class="{{calCanNext ? 'tap-active' : ''}}" data-delta="1" bindtap="onShiftCalMonth">›</view>
+				</view>
+			</view>
+
+			<view class="cal-weekdays">
+				<text wx:for="{{weekdaysNarrow}}" wx:key="index">{{item}}</text>
+			</view>
+			<view class="cal-grid">
+				<view
+					wx:for="{{calDays}}"
+					wx:key="day"
+					class="cal-day {{item.inMonth ? '' : 'outside'}} {{item.isToday ? 'today' : ''}} {{item.selected ? 'selected' : ''}} {{item.isFuture ? 'future' : ''}}"
+					data-day="{{item.day}}"
+					data-future="{{item.isFuture}}"
+					bindtap="onToggleCalDay"
+				>
+					<text>{{item.dayOfMonth}}</text>
+					<view wx:if="{{item.hasExisting}}" class="cal-dot"></view>
+				</view>
+			</view>
+
+			<view class="cal-legend">
+				<view class="cal-legend-item">
+					<view class="cal-dot-sample"></view>
+					<text>{{t.calendarLegendExisting}}</text>
+				</view>
+				<view class="cal-legend-item">
+					<view class="cal-sel-sample"></view>
+					<text>{{t.calendarLegendSelected}}</text>
+				</view>
+			</view>
+
+			<view class="chip-row" style="margin-top: 18rpx;">
+				<view class="chip" data-kind="7" bindtap="onBatchQuick">{{t.quickLast7}}</view>
+				<view class="chip" data-kind="missed" bindtap="onBatchQuick">{{t.quickMissed7}}</view>
+				<view class="chip" data-kind="30" bindtap="onBatchQuick">{{t.quickLast30}}</view>
+				<view wx:if="{{selectedCount > 0}}" class="chip" data-kind="clear" bindtap="onBatchQuick">{{t.clear}}</view>
+			</view>
+
+			<view class="range-box">
+				<view class="field-pair">
+					<view class="field" style="margin-bottom: 0;">
+						<text class="field-label">{{t.rangeFromLabel}}</text>
+						<picker mode="date" value="{{rangeFrom}}" end="{{todayDay}}" bindchange="onRangeFromChange">
+							<view class="picker-box picker-sm">
+								<text>{{rangeFrom}}</text>
+								<text class="chevron">▾</text>
+							</view>
+						</picker>
+					</view>
+					<view class="field" style="margin-bottom: 0;">
+						<text class="field-label">{{t.rangeToLabel}}</text>
+						<picker mode="date" value="{{rangeTo}}" end="{{todayDay}}" bindchange="onRangeToChange">
+							<view class="picker-box picker-sm">
+								<text>{{rangeTo}}</text>
+								<text class="chevron">▾</text>
+							</view>
+						</picker>
+					</view>
+				</view>
+				<button class="btn btn-small btn-block" style="margin-top: 14rpx;" disabled="{{!canApplyRange}}" bindtap="onApplyRange">{{t.selectRangeButton}}</button>
+			</view>
+		</view>
+
+		<view class="form-card">
+			<view class="control-row" style="padding-top: 0;">
+				<text class="control-label">{{t.sessionsPerDayLabel}}</text>
+				<view class="segmented">
+					<view class="segment-btn {{sessionsPerDay === 1 ? 'active' : ''}}" data-count="1" bindtap="onSetSessions">1</view>
+					<view class="segment-btn {{sessionsPerDay === 2 ? 'active' : ''}}" data-count="2" bindtap="onSetSessions">2</view>
+				</view>
+			</view>
+			<view class="field-pair" style="margin-top: 12rpx;">
+				<view class="field" style="margin-bottom: 0;">
+					<text class="field-label">{{t.session1Label}}</text>
+					<picker mode="time" value="{{batchTime1}}" data-slot="1" bindchange="onBatchTimeChange">
+						<view class="picker-box">
+							<text>{{batchTime1}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
+				</view>
+				<view wx:if="{{sessionsPerDay === 2}}" class="field" style="margin-bottom: 0;">
+					<text class="field-label">{{t.session2Label}}</text>
+					<picker mode="time" value="{{batchTime2}}" data-slot="2" bindchange="onBatchTimeChange">
+						<view class="picker-box">
+							<text>{{batchTime2}}</text>
+							<text class="chevron">▾</text>
+						</view>
+					</picker>
+				</view>
+			</view>
+		</view>
+
+		<view class="batch-summary {{batchCount > 0 && !batchInvalidText ? 'ready' : ''}}">
+			<view wx:if="{{batchInvalidText}}" class="form-error">{{batchInvalidText}}</view>
+			<block wx:elif="{{batchSummaryText}}">
+				<view class="batch-summary-main">{{batchSummaryText}}</view>
+				<view wx:if="{{batchOverlapText}}" class="batch-summary-warn">{{batchOverlapText}}</view>
+			</block>
+			<view wx:else>{{t.batchEmptyHint}}</view>
+		</view>
+	</block>
 
 	<view wx:if="{{practiceControls.length > 0}}" class="measure-card">
 		<view wx:for="{{practiceControls}}" wx:key="key">
@@ -75,37 +216,46 @@
 		</view>
 	</view>
 
-	<view wx:for="{{steps}}" wx:key="id" class="measure-card">
-		<view class="step-head">
-			<view class="step-num">{{item.index}}</view>
-			<text class="step-name">{{item.name}}</text>
-		</view>
-		<view wx:if="{{item.hint}}" class="step-hint">{{item.hint}}</view>
-		<view wx:for="{{item.controls}}" wx:for-item="ctrl" wx:key="key">
-			<view wx:if="{{ctrl.kind === 'done'}}" class="control-row">
-				<text class="control-label">{{ctrl.label}}</text>
-				<switch checked="{{ctrl.checked}}" color="#2f6d4c" data-key="{{ctrl.key}}" bindchange="onDoneToggle" />
+	<view wx:for="{{steps}}" wx:key="id" class="measure-card {{item.compactDone ? 'measure-compact' : ''}}">
+		<view wx:if="{{item.compactDone}}" class="control-row">
+			<view class="step-head" style="margin-bottom: 0;">
+				<view class="step-num">{{item.index}}</view>
+				<text class="step-name">{{item.name}}</text>
 			</view>
-			<view wx:elif="{{ctrl.kind === 'choice'}}">
-				<view class="control-row">
+			<switch checked="{{item.compactChecked}}" color="#2f6d4c" data-key="{{item.compactKey}}" bindchange="onDoneToggle" />
+		</view>
+		<block wx:else>
+			<view class="step-head">
+				<view class="step-num">{{item.index}}</view>
+				<text class="step-name">{{item.name}}</text>
+			</view>
+			<view wx:if="{{item.hint}}" class="step-hint">{{item.hint}}</view>
+			<view wx:for="{{item.controls}}" wx:for-item="ctrl" wx:key="key">
+				<view wx:if="{{ctrl.kind === 'done'}}" class="control-row">
 					<text class="control-label">{{ctrl.label}}</text>
-					<view class="segmented">
-						<view wx:for="{{ctrl.options}}" wx:for-item="opt" wx:key="*this" class="segment-btn {{ctrl.value === opt ? 'active' : ''}}" data-key="{{ctrl.key}}" data-value="{{opt}}" bindtap="onChoiceTap">
-							{{opt}}
+					<switch checked="{{ctrl.checked}}" color="#2f6d4c" data-key="{{ctrl.key}}" bindchange="onDoneToggle" />
+				</view>
+				<view wx:elif="{{ctrl.kind === 'choice'}}">
+					<view class="control-row">
+						<text class="control-label">{{ctrl.label}}</text>
+						<view class="segmented">
+							<view wx:for="{{ctrl.options}}" wx:for-item="opt" wx:key="*this" class="segment-btn {{ctrl.value === opt ? 'active' : ''}}" data-key="{{ctrl.key}}" data-value="{{opt}}" bindtap="onChoiceTap">
+								{{opt}}
+							</view>
 						</view>
 					</view>
+					<view wx:if="{{ctrl.outsideHint}}" class="step-hint">{{ctrl.outsideHint}}</view>
 				</view>
-				<view wx:if="{{ctrl.outsideHint}}" class="step-hint">{{ctrl.outsideHint}}</view>
-			</view>
-			<view wx:else class="control-row">
-				<text class="control-label">{{ctrl.label}}</text>
-				<view class="stepper">
-					<button class="stepper-btn" disabled="{{ctrl.disableMinus}}" data-key="{{ctrl.key}}" data-delta="-1" bindtap="onStepTap">−</button>
-					<input class="stepper-input" type="digit" value="{{ctrl.valueText}}" data-key="{{ctrl.key}}" bindinput="onNumberInput" />
-					<button class="stepper-btn" data-key="{{ctrl.key}}" data-delta="1" bindtap="onStepTap">+</button>
+				<view wx:else class="control-row">
+					<text class="control-label">{{ctrl.label}}</text>
+					<view class="stepper">
+						<button class="stepper-btn" disabled="{{ctrl.disableMinus}}" data-key="{{ctrl.key}}" data-delta="-1" bindtap="onStepTap">−</button>
+						<input class="stepper-input" type="digit" value="{{ctrl.valueText}}" data-key="{{ctrl.key}}" bindinput="onNumberInput" />
+						<button class="stepper-btn" data-key="{{ctrl.key}}" data-delta="1" bindtap="onStepTap">+</button>
+					</view>
 				</view>
 			</view>
-		</view>
+		</block>
 	</view>
 
 	<view wx:if="{{totalTimeText}}" class="total-time">{{totalTimeText}}</view>
@@ -116,10 +266,30 @@
 		<textarea class="textarea-input" value="{{note}}" placeholder="{{t.notePlaceholder}}" auto-height bindinput="onNoteInput" />
 	</view>
 
+	<view wx:if="{{loggedMetaText}}" class="entry-meta-foot">{{loggedMetaText}}</view>
+
 	<view wx:if="{{error}}" class="form-error">{{error}}</view>
 
 	<view class="action-bar">
-		<button wx:if="{{isEdit}}" class="btn btn-danger" disabled="{{saving}}" bindtap="onDelete">{{t.delete}}</button>
-		<button class="btn btn-primary btn-save" disabled="{{saving}}" bindtap="onSave">{{isEdit ? t.saveChanges : t.saveEntry}}</button>
+		<block wx:if="{{isEdit}}">
+			<button class="btn btn-danger" disabled="{{saving}}" bindtap="onDelete">{{t.delete}}</button>
+			<button class="btn btn-primary btn-save" disabled="{{saving}}" bindtap="onSave">{{t.saveChanges}}</button>
+		</block>
+		<block wx:elif="{{mode === 'batch'}}">
+			<button class="btn btn-primary btn-save {{batchCount === 0 || batchInvalidText ? 'btn-disabled' : ''}}" disabled="{{saving || batchCount === 0 || batchInvalidText}}" bindtap="onSave">{{batchSubmitLabel}}</button>
+		</block>
+		<block wx:else>
+			<button class="btn" disabled="{{saving}}" bindtap="onSaveAnother">{{t.saveAndAddAnother}}</button>
+			<button class="btn btn-primary btn-save" disabled="{{saving}}" bindtap="onSave">{{t.saveEntry}}</button>
+		</block>
 	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar toast-bar-above-actions">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
 </view>

@@ -183,6 +183,8 @@ export class MiniAppStore {
 			this.showToast({
 				message: m.common.couldNotAction(current.actionLabel ?? m.common.save),
 				detail: err instanceof Error ? err.message : String(err),
+				...(current.actionLabel ? { actionLabel: current.actionLabel } : {}),
+				actionRun: current.actionRun,
 			})
 		}
 	}

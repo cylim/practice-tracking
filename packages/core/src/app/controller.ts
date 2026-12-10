@@ -65,8 +65,12 @@ export interface PracticeController {
 	readonly duplicates: readonly DuplicatePair[]
 	history(entryId: EntryId): Revision[]
 	logEntry(draft: EntryDraft): Promise<Revision>
+	/** Saves multiple new Entries atomically in one transaction. */
+	logEntries(drafts: readonly EntryDraft[]): Promise<readonly Revision[]>
 	editEntry(entryId: EntryId, draft: EntryDraft): Promise<Revision>
 	deleteEntry(entryId: EntryId): Promise<Revision>
+	/** Deletes multiple live Entries atomically in one transaction, skipping any already deleted. */
+	deleteEntries(entryIds: readonly EntryId[]): Promise<readonly Revision[]>
 	/** Makes that Revision's content current and settles the Entry's Conflicts. */
 	restoreRevision(entryId: EntryId, revisionId: RevisionId): Promise<readonly Revision[]>
 	answerDuplicate(pair: DuplicatePair, answer: DuplicateAnswer): Promise<Revision>
@@ -142,8 +146,30 @@ export function createPracticeController(
 		duplicates: findDuplicates(revisions),
 		history,
 		logEntry: (draft) => reviseEntry([], () => revise.createEntry(draft, ctx())),
+		logEntries: async (drafts) => {
+			if (drafts.length === 0) return []
+			return reviseEntries([], () => {
+				const base = ctx()
+				return drafts.map((draft, i) => revise.createEntry(draft, { ...base, now: new Date(base.now.getTime() + i) }))
+			})
+		},
 		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf) => revise.editEntry(historyOf(entryId), draft, ctx())),
 		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf) => revise.deleteEntry(historyOf(entryId), ctx())),
+		deleteEntries: async (entryIds) => {
+			const uniqueIds = [...new Set(entryIds)]
+			if (uniqueIds.length === 0) return []
+			return reviseEntries(uniqueIds, (historyOf) => {
+				const base = ctx()
+				const out: Revision[] = []
+				for (const id of uniqueIds) {
+					const hist = historyOf(id)
+					const winner = [...winningRevisions(hist).values()][0]
+					if (!winner || winner.deleted) continue
+					out.push(revise.deleteEntry(hist, { ...base, now: new Date(base.now.getTime() + out.length) }))
+				}
+				return out
+			})
+		},
 		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf) => revise.restoreRevision(historyOf(entryId), revisionId, ctx())),
 		answerDuplicate: (pair, answer) =>
 			reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => revise.answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),

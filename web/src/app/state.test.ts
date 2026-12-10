@@ -164,3 +164,28 @@ describe('answerDuplicate', () => {
 		expect(shown).toHaveLength(before.length)
 	})
 })
+
+describe('logEntries and deleteEntries', () => {
+	it('logs multiple past Entries atomically and deletes only live Entries on batch Undo', async () => {
+		const name = freshName()
+		const store = await storeWithDevice(name, device('phone', 'd0000000001'))
+		const tabA = await openTab(store)
+		const created = await tabA.logEntries([
+			{ ...sck('day 1'), performedAt: '2026-12-01T06:30:00+08:00' as LocalDateTime },
+			{ ...sck('day 2'), performedAt: '2026-12-02T06:30:00+08:00' as LocalDateTime },
+			{ ...sck('day 3'), performedAt: '2026-12-03T06:30:00+08:00' as LocalDateTime },
+		])
+		expect(created).toHaveLength(3)
+		const afterLog = await openTab(await openStore(name))
+		expect(afterLog.currentEntries).toHaveLength(3)
+
+		// Delete one Entry separately, then run batch Undo on all three IDs.
+		await afterLog.deleteEntry(created[0]!.entryId)
+		const tabB = await openTab(await openStore(name))
+		const deleted = await tabB.deleteEntries(created.map((r) => r.entryId))
+		expect(deleted).toHaveLength(2)
+
+		const afterUndo = await openTab(await openStore(name))
+		expect(afterUndo.currentEntries).toEqual([])
+	})
+})

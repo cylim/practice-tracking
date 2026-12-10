@@ -21,6 +21,13 @@
 	opacity: 0.65;
 }
 
+.settings-row-head {
+	display: flex;
+	align-items: center;
+	gap: 12rpx;
+	flex-wrap: wrap;
+}
+
 .settings-row-name {
 	font-size: 32rpx;
 	font-weight: 700;
@@ -78,9 +85,16 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	gap: 12rpx;
 	padding: 12rpx 0;
 	font-weight: 700;
 	font-size: 30rpx;
+}
+
+.cat-practice-meta {
+	font-size: 24rpx;
+	font-weight: 500;
+	color: var(--ink-3);
 }
 
 .cat-practice-body {

@@ -233,7 +233,7 @@ Page({
 				: null,
 			t: {
 				title: m.sync.title,
-				subtitle: m.sync.subtitle,
+				subtitle: app.openConflicts.length > 0 || app.duplicates.length > 0 ? m.sync.needsReviewHint : m.sync.subtitle,
 				exportSection: m.sync.exportSection,
 				exportLogCsv: m.sync.exportLogCsv,
 				exportConfigJson: m.sync.exportConfigJson,

@@ -4,20 +4,29 @@ import type { EntryId, LocalDate, LocalDateTime, MeasureKey, MeasureValues, Prac
 import type { FieldChange } from '../log/merge'
 import {
 	addDays,
+	bumpInputTime,
 	daysBetween,
+	dayTotalMinutes,
 	describeChange,
 	exportStatus,
 	fileSlug,
 	formatDay,
+	formatMonthYear,
 	formatPeriod,
 	fromInputValue,
+	isValidLocalDate,
 	logFileName,
 	mandalaText,
+	monthShift,
 	configFileName,
 	measureLabel,
+	practiceDefaultSummary,
+	relativeDayLabel,
+	suggestedTimeForDay,
 	summarizeValues,
 	weekStart,
 } from './format'
+import type { Entry } from '../domain/types'
 
 const day = (s: string) => s as LocalDate
 const key = (s: string) => s as MeasureKey
@@ -164,5 +173,108 @@ describe('mandalaText', () => {
 	})
 	it('says complete once the met days reach the length', () => {
 		expect(mandalaText({ ...progress, day: 50, met: 40, complete: true })).toBe('Complete, 40 of 40')
+	})
+})
+
+describe('date validation, month shifting, and backfilling helpers', () => {
+	it('validates YYYY-MM-DD calendar dates strictly', () => {
+		expect(isValidLocalDate('2026-12-08')).toBe(true)
+		expect(isValidLocalDate('2024-02-29')).toBe(true)
+		expect(isValidLocalDate('2026-02-29')).toBe(false)
+		expect(isValidLocalDate('2026-02-30')).toBe(false)
+		expect(isValidLocalDate('2026-13-01')).toBe(false)
+		expect(isValidLocalDate('2026-12-8')).toBe(false)
+	})
+
+	it('shifts months cleanly across year boundaries and formats month/year', () => {
+		expect(monthShift(2026, 0, -1)).toEqual({ year: 2025, monthIndex0: 11 })
+		expect(monthShift(2026, 11, 1)).toEqual({ year: 2027, monthIndex0: 0 })
+		expect(formatMonthYear(2026, 11, 'en')).toBe('December 2026')
+		expect(formatMonthYear(2026, 11, 'zh-CN')).toBe('2026年12月')
+	})
+
+	it('suggests 07:00 on an empty past day, +5 min after latest Entry, and bumps input times within the day', () => {
+		const now = new Date(2026, 11, 8, 10, 0)
+		expect(suggestedTimeForDay(day('2026-12-07'), [], now)).toMatch(/^2026-12-07T07:00:00[+-]\d{2}:\d{2}$/)
+
+		const existing: Entry[] = [
+			{
+				v: 1,
+				revisionId: 'r0000000000000001' as never,
+				entryId: 'e000000000001' as EntryId,
+				parentRevisionId: null,
+				recordedAt: '2026-12-07T06:30:00.000Z' as UtcDateTime,
+				device: 'phone',
+				deviceId: 'd0000000001' as never,
+				deleted: false,
+				practiceId: 'shoonya' as PracticeId,
+				performedAt: '2026-12-07T06:30:00+08:00' as LocalDateTime,
+				values: {},
+				note: '',
+				pairedWith: null,
+			},
+			{
+				v: 1,
+				revisionId: 'r0000000000000002' as never,
+				entryId: 'e000000000002' as EntryId,
+				parentRevisionId: null,
+				recordedAt: '2026-12-07T18:10:00.000Z' as UtcDateTime,
+				device: 'phone',
+				deviceId: 'd0000000001' as never,
+				deleted: false,
+				practiceId: 'shoonya' as PracticeId,
+				performedAt: '2026-12-07T18:10:00+08:00' as LocalDateTime,
+				values: {},
+				note: '',
+				pairedWith: null,
+			},
+		]
+		expect(suggestedTimeForDay(day('2026-12-07'), existing, now)).toMatch(/^2026-12-07T18:15:00[+-]\d{2}:\d{2}$/)
+		expect(bumpInputTime('2026-12-07T06:55', 5)).toBe('2026-12-07T07:00')
+		expect(bumpInputTime('2026-12-07T23:58', 10)).toBe('2026-12-07T23:59')
+	})
+
+	it('computes relative day labels, total day minutes, and practice default summaries', () => {
+		expect(relativeDayLabel(day('2026-12-08'), day('2026-12-08'), 'en')).toBeNull()
+		expect(relativeDayLabel(day('2026-12-07'), day('2026-12-08'), 'en')).toBe('Yesterday')
+		expect(relativeDayLabel(day('2026-12-05'), day('2026-12-08'), 'en')).toBe('3 days ago')
+		expect(relativeDayLabel(day('2026-12-05'), day('2026-12-08'), 'zh-CN')).toBe('3 天前')
+
+		const entries: Entry[] = [
+			{
+				v: 1,
+				revisionId: 'r0000000000000001' as never,
+				entryId: 'e000000000001' as EntryId,
+				parentRevisionId: null,
+				recordedAt: '2026-12-07T06:30:00.000Z' as UtcDateTime,
+				device: 'phone',
+				deviceId: 'd0000000001' as never,
+				deleted: false,
+				practiceId: 'shoonya' as PracticeId,
+				performedAt: '2026-12-07T06:30:00+08:00' as LocalDateTime,
+				values: { [key('shoonya/minutes')]: 15 },
+				note: '',
+				pairedWith: null,
+			},
+			{
+				v: 1,
+				revisionId: 'r0000000000000002' as never,
+				entryId: 'e000000000002' as EntryId,
+				parentRevisionId: null,
+				recordedAt: '2026-12-07T07:00:00.000Z' as UtcDateTime,
+				device: 'phone',
+				deviceId: 'd0000000001' as never,
+				deleted: false,
+				practiceId: 'upa-yoga' as PracticeId,
+				performedAt: '2026-12-07T07:00:00+08:00' as LocalDateTime,
+				values: { [key('upa-yoga/minutes')]: 10 },
+				note: '',
+				pairedWith: null,
+			},
+		]
+		expect(dayTotalMinutes(entries, SEED_CATALOG)).toBe(25)
+		expect(practiceDefaultSummary(practice('shoonya'), 'en')).toBe('15 min')
+		expect(practiceDefaultSummary(practice('sck'), 'en')).toBe('8 Steps')
+		expect(practiceDefaultSummary(practice('sck'), 'zh-CN')).toBe('8 个步骤')
 	})
 })

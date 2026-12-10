@@ -49,6 +49,13 @@ export interface Messages {
 		readonly languageDescription: string
 		readonly english: string
 		readonly chinese: string
+		readonly theme: string
+		readonly themeSystem: string
+		readonly themeLight: string
+		readonly themeDark: string
+		readonly clear: string
+		readonly showAllCount: (count: number) => string
+		readonly showLess: string
 	}
 	readonly boot: {
 		readonly openingLog: string
@@ -68,6 +75,7 @@ export interface Messages {
 		readonly saveFailedToast: string
 		readonly footerWeb: string
 		readonly footerMini: string
+		readonly suggestions: readonly string[]
 	}
 	readonly today: {
 		readonly conflictBadge: (count: number) => string
@@ -90,6 +98,18 @@ export interface Messages {
 		readonly loggedToast: (name: string) => string
 		readonly couldNotLogToast: (name: string) => string
 		readonly syncLink: string
+		readonly prevDayAria: string
+		readonly nextDayAria: string
+		readonly pickDateAria: string
+		readonly backToToday: string
+		readonly viewingPastBanner: (dayLabel: string) => string
+		readonly loggedTodaySection: string
+		readonly loggedOnDaySection: (dayLabel: string) => string
+		readonly logPastEntriesLink: string
+		readonly summaryEntries: (count: number) => string
+		readonly summaryRoutines: (done: number, total: number) => string
+		readonly loggedOnDayToast: (name: string, dayLabel: string) => string
+		readonly viewHistoryLink: string
 	}
 	readonly entryForm: {
 		readonly entryTitle: string
@@ -102,6 +122,8 @@ export interface Messages {
 		readonly doneAtLabel: string
 		readonly dateLabel: string
 		readonly timeLabel: string
+		readonly hourLabel: string
+		readonly minuteLabel: string
 		readonly noteLabel: string
 		readonly notePlaceholder: string
 		readonly totalLabel: (formattedMinutes: string) => string
@@ -115,6 +137,40 @@ export interface Messages {
 		readonly stepperOneLess: (label: string) => string
 		readonly stepperOneMore: (label: string) => string
 		readonly warmupWarning: (slowCycles: number) => string
+		readonly logPastTitle: string
+		readonly modeSingle: string
+		readonly modeBatch: string
+		readonly quickToday: string
+		readonly quickYesterday: string
+		readonly quickDaysAgo: (n: number) => string
+		readonly timeMorning: string
+		readonly timeNoon: string
+		readonly timeEvening: string
+		readonly timeNow: string
+		readonly pastDateBadge: (rel: string) => string
+		readonly futureDateNotice: string
+		readonly saveAndAddAnother: string
+		readonly sessionsPerDayLabel: string
+		readonly sessionTimeLabel: (n: number) => string
+		readonly selectDatesLabel: string
+		readonly prevMonthAria: string
+		readonly nextMonthAria: string
+		readonly weekdaysNarrow: readonly [string, string, string, string, string, string, string]
+		readonly quickLast7: string
+		readonly quickMissed7: string
+		readonly quickLast30: string
+		readonly rangeFromLabel: string
+		readonly rangeToLabel: string
+		readonly selectRangeButton: string
+		readonly batchSummary: (entryCount: number, dayCount: number, rangeText: string) => string
+		readonly batchExistingOverlap: (dayCount: number) => string
+		readonly batchSubmit: (entryCount: number) => string
+		readonly batchEmptyHint: string
+		readonly batchInvalidTimesError: (count: number, sample: string) => string
+		readonly batchAddedToast: (entryCount: number, name: string) => string
+		readonly calendarLegendExisting: string
+		readonly calendarLegendSelected: string
+		readonly loggedMeta: (device: string, time: string) => string
 	}
 	readonly history: {
 		readonly title: string
@@ -122,6 +178,14 @@ export interface Messages {
 		readonly empty: string
 		readonly today: string
 		readonly yesterday: string
+		readonly logPastButton: string
+		readonly addOnDayAria: (dayLabel: string) => string
+		readonly searchPlaceholder: string
+		readonly filterAll: string
+		readonly showingFiltered: (shown: number, total: number) => string
+		readonly noFilterMatches: string
+		readonly clearFilters: string
+		readonly daysCount: (count: number) => string
 	}
 	readonly stats: {
 		readonly title: string
@@ -152,6 +216,11 @@ export interface Messages {
 		readonly totalEntries: (count: number) => string
 		readonly totalMinutesShort: (minutes: number) => string
 		readonly doneCount: (sum: number) => string
+		readonly overviewEntries: string
+		readonly overviewActiveDays: string
+		readonly overviewTime: string
+		readonly overviewPractices: string
+		readonly heatmapLogForDay: (dayLabel: string) => string
 	}
 	readonly sync: {
 		readonly title: string
@@ -213,6 +282,7 @@ export interface Messages {
 		readonly keptOneToast: string
 		readonly keptBothToast: string
 		readonly staleDuplicateError: string
+		readonly needsReviewHint: string
 	}
 	readonly settings: {
 		readonly title: string
@@ -267,6 +337,11 @@ export interface Messages {
 		readonly addAPractice: string
 		readonly addPractice: string
 		readonly resetDefaultName: string
+		readonly appearanceSection: string
+		readonly appearanceDescription: string
+		readonly activeTag: string
+		readonly endedTag: string
+		readonly stepsCount: (count: number) => string
 	}
 	readonly format: {
 		readonly weekdaysShort: readonly [string, string, string, string, string, string, string]
@@ -298,6 +373,10 @@ export interface Messages {
 		readonly mandalaComplete: (days: number) => string
 		readonly mandalaDayOf: (day: number, days: number, restarts: number) => string
 		readonly mandalaPassed: (days: number, met: number, left: number, restarts: number) => string
+		readonly daysAgo: (n: number) => string
+		readonly inDays: (n: number) => string
+		readonly dateRange: (from: string, to: string) => string
+		readonly formatDurationShort: (minutes: number) => string
 	}
 	readonly validation: {
 		readonly allowedValuesInvalid: string
