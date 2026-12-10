@@ -344,6 +344,13 @@ Page({
 		const performedAt = this.data.isPast
 			? suggestedTimeForDay(this.data.selectedDay, app.currentEntries, now)
 			: toLocalDateTime(now)
+		if (this.data.isPast && localDate(performedAt) !== this.data.selectedDay) {
+			appStore.showToast({
+				message: state.messages.today.couldNotLogToast(name),
+				detail: state.messages.entryForm.invalidDateError,
+			})
+			return
+		}
 		const draft: EntryDraft = {
 			practiceId: practice.id,
 			performedAt,

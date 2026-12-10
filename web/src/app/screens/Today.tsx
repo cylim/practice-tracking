@@ -67,6 +67,10 @@ export function Today({ route }: { route: TodayRoute }) {
 	const quickLog = async (practice: PracticeDef) => {
 		const name = displayPracticeName(practice, locale)
 		const performedAt = isPast ? suggestedTimeForDay(selectedDay, currentEntries, now) : toLocalDateTime(new Date())
+		if (isPast && localDate(performedAt) !== selectedDay) {
+			toast({ message: messages.today.couldNotLogToast(name), detail: messages.entryForm.invalidDateError })
+			return
+		}
 		const draft: EntryDraft = { practiceId: practice.id, performedAt, values: defaultValues(practice), note: '' }
 		const warning = warmupWarning(draft, currentEntries, locale)
 		setBusy(practice.id)

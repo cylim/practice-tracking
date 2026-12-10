@@ -198,13 +198,15 @@ Page({
 		if (!entryId || !revisionId || !state.controller) return
 		this.setData({ swipedId: '' })
 		try {
-			const deleted = await state.controller.deleteEntry(entryId as EntryId)
-			const restoreId = deleted.parentRevisionId ?? (revisionId as RevisionId)
-			appStore.showToast({
-				message: state.messages.entryForm.deletedToast(name),
-				actionLabel: state.messages.common.undo,
-				actionRun: () => state.controller?.restoreRevision(entryId as EntryId, restoreId),
-			})
+			const [deleted] = await state.controller.deleteEntries([entryId as EntryId])
+			if (deleted) {
+				const restoreId = deleted.parentRevisionId ?? (revisionId as RevisionId)
+				appStore.showToast({
+					message: state.messages.entryForm.deletedToast(name),
+					actionLabel: state.messages.common.undo,
+					actionRun: () => state.controller?.restoreRevision(entryId as EntryId, restoreId),
+				})
+			}
 		} catch (err) {
 			appStore.showToast({
 				message: state.messages.common.couldNotAction(state.messages.common.delete),

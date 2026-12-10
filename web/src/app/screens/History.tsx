@@ -38,12 +38,14 @@ export function History() {
 		const name = displayPracticeNameById(config.catalog, entry.practiceId, locale)
 		setSwipedId(null)
 		try {
-			const deleted = await app.deleteEntry(entry.entryId)
-			const restoreId = deleted.parentRevisionId ?? entry.revisionId
-			toast({
-				message: messages.entryForm.deletedToast(name),
-				action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, restoreId) },
-			})
+			const [deleted] = await app.deleteEntries([entry.entryId])
+			if (deleted) {
+				const restoreId = deleted.parentRevisionId ?? entry.revisionId
+				toast({
+					message: messages.entryForm.deletedToast(name),
+					action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, restoreId) },
+				})
+			}
 		} catch (error) {
 			toast({ message: messages.common.couldNotAction(messages.common.delete), detail: error instanceof Error ? error.message : String(error) })
 		}

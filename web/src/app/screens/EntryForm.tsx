@@ -3,6 +3,7 @@ import {
 	addDays,
 	buildMonthCalendar,
 	bumpInputTime,
+	daysBetween,
 	daysInRange,
 	defaultValues,
 	displayGroupName,
@@ -205,6 +206,8 @@ function EntryFormBody({
 	const [saving, setSaving] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [openPicker, setOpenPicker] = useState<'date' | 'time' | null>(null)
+	const [hourDraft, setHourDraft] = useState<string | null>(null)
+	const [minuteDraft, setMinuteDraft] = useState<string | null>(null)
 	const [singleCalMonth, setSingleCalMonth] = useState(() => initialMonth(initialDay, todayDay))
 
 	// Multiple-days batch backfill state
@@ -293,7 +296,31 @@ function EntryFormBody({
 
 	const setTimeOnly = (time: string) => {
 		const datePart = /^\d{4}-\d{2}-\d{2}$/.test(whenDate) ? whenDate : todayDay
+		setHourDraft(null)
+		setMinuteDraft(null)
 		setWhen(`${datePart}T${time}`)
+	}
+
+	const applyBatchSelection = (days: readonly LocalDate[]) => {
+		setSelectedDays(new Set(days))
+		const anchor = days.at(-1)
+		if (anchor) setCalMonth(initialMonth(anchor, todayDay))
+	}
+
+	const commitHourDraft = () => {
+		if (hourDraft !== null && hourDraft !== '') {
+			const parsed = Number(hourDraft)
+			if (parsed >= 0 && parsed <= 23) setTimeOnly(`${pad2(parsed)}:${pad2(whenMinute)}`)
+		}
+		setHourDraft(null)
+	}
+
+	const commitMinuteDraft = () => {
+		if (minuteDraft !== null && minuteDraft !== '') {
+			const parsed = Number(minuteDraft)
+			if (parsed >= 0 && parsed <= 59) setTimeOnly(`${pad2(whenHour)}:${pad2(parsed)}`)
+		}
+		setMinuteDraft(null)
 	}
 
 	const toggleDay = (day: LocalDate) => {
@@ -374,12 +401,14 @@ function EntryFormBody({
 		if (!entry) return
 		setSaving(true)
 		try {
-			const deleted = await app.deleteEntry(entry.entryId)
-			const restoreId = deleted.parentRevisionId ?? entry.revisionId
-			toast({
-				message: messages.entryForm.deletedToast(practiceName),
-				action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, restoreId) },
-			})
+			const [deleted] = await app.deleteEntries([entry.entryId])
+			if (deleted) {
+				const restoreId = deleted.parentRevisionId ?? entry.revisionId
+				toast({
+					message: messages.entryForm.deletedToast(practiceName),
+					action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, restoreId) },
+				})
+			}
 			goBack()
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err))
@@ -630,13 +659,16 @@ function EntryFormBody({
 												maxLength={2}
 												className="time-wheel-val"
 												aria-label={messages.entryForm.hourLabel}
-												value={pad2(whenHour)}
+												value={hourDraft ?? pad2(whenHour)}
 												onChange={(e) => {
-													const raw = e.currentTarget.value.replace(/\D/g, '')
-													if (!raw) return
-													const parsed = Number(raw)
-													if (parsed >= 0 && parsed <= 23) setTimeOnly(`${pad2(parsed)}:${pad2(whenMinute)}`)
+													const raw = e.currentTarget.value.replace(/\D/g, '').slice(0, 2)
+													setHourDraft(raw)
+													if (raw.length === 2) {
+														const parsed = Number(raw)
+														if (parsed >= 0 && parsed <= 23) setWhen(`${/^\d{4}-\d{2}-\d{2}$/.test(whenDate) ? whenDate : todayDay}T${pad2(parsed)}:${pad2(whenMinute)}`)
+													}
 												}}
+												onBlur={commitHourDraft}
 												data-testid="time-hour-val"
 											/>
 											<button
@@ -672,13 +704,16 @@ function EntryFormBody({
 												maxLength={2}
 												className="time-wheel-val"
 												aria-label={messages.entryForm.minuteLabel}
-												value={pad2(whenMinute)}
+												value={minuteDraft ?? pad2(whenMinute)}
 												onChange={(e) => {
-													const raw = e.currentTarget.value.replace(/\D/g, '')
-													if (!raw) return
-													const parsed = Number(raw)
-													if (parsed >= 0 && parsed <= 59) setTimeOnly(`${pad2(whenHour)}:${pad2(parsed)}`)
+													const raw = e.currentTarget.value.replace(/\D/g, '').slice(0, 2)
+													setMinuteDraft(raw)
+													if (raw.length === 2) {
+														const parsed = Number(raw)
+														if (parsed >= 0 && parsed <= 59) setWhen(`${/^\d{4}-\d{2}-\d{2}$/.test(whenDate) ? whenDate : todayDay}T${pad2(whenHour)}:${pad2(parsed)}`)
+													}
 												}}
+												onBlur={commitMinuteDraft}
 												data-testid="time-min-val"
 											/>
 											<button
@@ -820,7 +855,7 @@ function EntryFormBody({
 								<button
 									type="button"
 									className="chip"
-									onClick={() => setSelectedDays(new Set(daysInRange(addDays(todayDay, -6), todayDay)))}
+									onClick={() => applyBatchSelection(daysInRange(addDays(todayDay, -6), todayDay))}
 									data-testid="batch-quick-7"
 								>
 									{messages.entryForm.quickLast7}
@@ -829,7 +864,7 @@ function EntryFormBody({
 									type="button"
 									className="chip"
 									onClick={() =>
-										setSelectedDays(new Set(missedDaysInRange(addDays(todayDay, -6), todayDay, practiceId, app.currentEntries, routineTarget(practiceId))))
+										applyBatchSelection(missedDaysInRange(addDays(todayDay, -6), todayDay, practiceId, app.currentEntries, routineTarget(practiceId)))
 									}
 									data-testid="batch-quick-missed-7"
 								>
@@ -838,7 +873,7 @@ function EntryFormBody({
 								<button
 									type="button"
 									className="chip"
-									onClick={() => setSelectedDays(new Set(daysInRange(addDays(todayDay, -29), todayDay)))}
+									onClick={() => applyBatchSelection(daysInRange(addDays(todayDay, -29), todayDay))}
 									data-testid="batch-quick-30"
 								>
 									{messages.entryForm.quickLast30}
@@ -877,10 +912,11 @@ function EntryFormBody({
 								<button
 									type="button"
 									className="btn btn-small btn-tonal"
-									disabled={!rangeFrom || !rangeTo || rangeFrom > rangeTo || rangeTo > todayDay}
+									disabled={!rangeFrom || !rangeTo || rangeFrom > rangeTo || rangeTo > todayDay || daysBetween(rangeFrom, rangeTo) > 365}
 									onClick={() => {
+										if (daysBetween(rangeFrom, rangeTo) > 365) return
 										const list = daysInRange(rangeFrom, rangeTo)
-										if (list.length > 0) setSelectedDays(new Set(list))
+										if (list.length > 0) applyBatchSelection(list)
 									}}
 									data-testid="batch-range-apply"
 								>

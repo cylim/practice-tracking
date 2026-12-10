@@ -390,7 +390,7 @@ function PreviewActions({
 	const { messages } = useApp()
 	return (
 		<div className="preview-actions">
-			<button type="button" className="btn" onClick={onCancel} data-testid={`${testId}-cancel`}>
+			<button type="button" className="btn" disabled={disabled} onClick={onCancel} data-testid={`${testId}-cancel`}>
 				{messages.common.cancel}
 			</button>
 			<button type="button" className="btn btn-primary" onClick={onConfirm} disabled={disabled} data-testid={`${testId}-confirm`}>

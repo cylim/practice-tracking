@@ -1340,7 +1340,8 @@ async function runScenarios(browser) {
 		// Undo removes all 6 atomically.
 		await byTestId(phone, 'toast-action').click()
 		await byTestId(phone, 'toast').waitFor({ state: 'detached' })
-		assertEqual((await rowsFor(phone, 'Yoga Namaskar')).length, 0, 'phone: batch Undo removes all 6 Entries')
+		await openTab(phone, 'history')
+		await waitForCount(phone.page.locator('[data-testid^="entry-"]').filter({ hasText: 'Yoga Namaskar' }), 0, 'phone: batch Undo removes all 6 Entries')
 
 		// Re-add 3 consecutive days of Yoga Namaskar so Stats displays the Streak & updated KPIs.
 		await openTab(phone, 'today')

@@ -2,6 +2,7 @@ import {
 	addDays,
 	buildMonthCalendar,
 	bumpInputTime,
+	daysBetween,
 	daysInRange,
 	defaultValues,
 	displayGroupName,
@@ -441,7 +442,13 @@ Page({
 			weekdaysNarrow: m.entryForm.weekdaysNarrow,
 			calDays,
 			selectedCount: this.selectedDays.size,
-			canApplyRange: Boolean(this.data.rangeFrom && this.data.rangeTo && this.data.rangeFrom <= this.data.rangeTo && this.data.rangeTo <= todayDay),
+			canApplyRange: Boolean(
+				this.data.rangeFrom &&
+					this.data.rangeTo &&
+					this.data.rangeFrom <= this.data.rangeTo &&
+					this.data.rangeTo <= todayDay &&
+					daysBetween(this.data.rangeFrom, this.data.rangeTo) <= 365,
+			),
 			batchCount: batchDrafts.length,
 			batchSummaryText,
 			batchOverlapText,
@@ -550,6 +557,15 @@ Page({
 		this.rebuildView()
 	},
 
+	focusCalendarOnSelection() {
+		if (this.selectedDays.size === 0) return
+		const sorted = [...this.selectedDays].sort()
+		const latest = sorted[sorted.length - 1]
+		if (!latest) return
+		this.calYear = Number(latest.slice(0, 4))
+		this.calMonth0 = Number(latest.slice(5, 7)) - 1
+	},
+
 	onBatchQuick(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { kind: string }>) {
 		const kind = e.currentTarget.dataset.kind
 		const app = appStore.getState().controller
@@ -565,6 +581,7 @@ Page({
 		} else if (kind === 'clear') {
 			this.selectedDays = new Set()
 		}
+		this.focusCalendarOnSelection()
 		this.rebuildView()
 	},
 
@@ -579,9 +596,11 @@ Page({
 	},
 
 	onApplyRange() {
+		if (!this.data.rangeFrom || !this.data.rangeTo || daysBetween(this.data.rangeFrom, this.data.rangeTo) > 365) return
 		const list = daysInRange(this.data.rangeFrom, this.data.rangeTo)
 		if (list.length > 0) {
 			this.selectedDays = new Set(list)
+			this.focusCalendarOnSelection()
 			this.rebuildView()
 		}
 	},
@@ -743,13 +762,15 @@ Page({
 		const practiceName = practice ? displayPracticeName(practice, app.locale) : entry.practiceId
 		this.setData({ saving: true, error: '' })
 		try {
-			const deleted = await app.deleteEntry(entry.entryId)
-			const restoreId = deleted.parentRevisionId ?? entry.revisionId
-			appStore.showToast({
-				message: m.entryForm.deletedToast(practiceName),
-				actionLabel: m.common.undo,
-				actionRun: () => appStore.getState().controller?.restoreRevision(entry.entryId, restoreId),
-			})
+			const [deleted] = await app.deleteEntries([entry.entryId])
+			if (deleted) {
+				const restoreId = deleted.parentRevisionId ?? entry.revisionId
+				appStore.showToast({
+					message: m.entryForm.deletedToast(practiceName),
+					actionLabel: m.common.undo,
+					actionRun: () => appStore.getState().controller?.restoreRevision(entry.entryId, restoreId),
+				})
+			}
 			wx.navigateBack({ fail: () => wx.switchTab({ url: '/pages/history/history' }) })
 		} catch (err) {
 			this.setData({ saving: false, error: err instanceof Error ? err.message : String(err) })
