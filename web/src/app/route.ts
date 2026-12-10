@@ -67,9 +67,15 @@ export function routeHash(route: Route): string {
 	}
 }
 
+const routeListeners = new Set<() => void>()
+
 function subscribe(onChange: () => void): () => void {
+	routeListeners.add(onChange)
 	window.addEventListener('hashchange', onChange)
-	return () => window.removeEventListener('hashchange', onChange)
+	return () => {
+		routeListeners.delete(onChange)
+		window.removeEventListener('hashchange', onChange)
+	}
 }
 
 export function useRoute(): Route {
@@ -88,6 +94,14 @@ export function navigate(route: Route): void {
 	const next = depth() + 1
 	window.location.hash = routeHash(route)
 	window.history.replaceState({ depth: next }, '')
+}
+
+/** Replaces the current URL hash in place without adding a browser history entry or clearing in-app depth. */
+export function replaceRoute(route: Route): void {
+	const nextHash = routeHash(route)
+	if (window.location.hash === nextHash) return
+	window.history.replaceState(window.history.state, '', nextHash)
+	for (const listener of routeListeners) listener()
 }
 
 /** Goes back one screen, or to Today when the app was opened straight onto this screen. */

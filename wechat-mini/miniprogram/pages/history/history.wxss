@@ -108,7 +108,7 @@
 	bottom: 0;
 	width: 156rpx;
 	background: var(--alert);
-	color: #fff;
+	color: var(--surface);
 	font-size: 26rpx;
 	font-weight: 600;
 	display: flex;

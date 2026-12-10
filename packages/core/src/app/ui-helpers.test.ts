@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, EntryId, LocalDate, LocalDateTime, MeasureKey, MeasureValues, PracticeId, UtcDateTime } from '../domain/types'
-import { buildBackfillDrafts, buildMonthCalendar, daysInRange, missedDaysInRange } from './ui-helpers'
+import { firstWarmupWarning, planBackfillDrafts, buildMonthCalendar, daysInRange, missedDaysInRange } from './ui-helpers'
 
 const day = (s: string) => s as LocalDate
 
@@ -69,15 +69,16 @@ describe('daysInRange and missedDaysInRange', () => {
 	})
 })
 
-describe('buildBackfillDrafts', () => {
-	it('deduplicates and sorts days and session times into ordered EntryDrafts', () => {
-		const drafts = buildBackfillDrafts({
+describe('planBackfillDrafts', () => {
+	it('deduplicates and sorts days and session times into ordered EntryDrafts with zero invalid slots', () => {
+		const { drafts, invalid } = planBackfillDrafts({
 			practiceId: 'shambhavi' as PracticeId,
 			days: [day('2026-12-03'), day('2026-12-01'), day('2026-12-03')],
 			times: ['18:00', '06:30'],
 			values: { ['shambhavi/times' as MeasureKey]: 1 },
 			note: '  morning and evening  ',
 		})
+		expect(invalid).toEqual([])
 		expect(drafts).toHaveLength(4)
 		expect(drafts.map((d) => d.performedAt.slice(0, 16))).toEqual([
 			'2026-12-01T06:30',
@@ -86,5 +87,22 @@ describe('buildBackfillDrafts', () => {
 			'2026-12-03T18:00',
 		])
 		expect(drafts[0]?.note).toBe('morning and evening')
+	})
+})
+
+describe('firstWarmupWarning', () => {
+	it('flags a later day in a batch even when the first day already has an earlier Surya Kriya', () => {
+		const existing = [entryOn('surya-kriya', '2026-12-01T06:00:00+08:00', '1')]
+		const { drafts } = planBackfillDrafts({
+			practiceId: 'surya-shakti' as PracticeId,
+			days: [day('2026-12-01'), day('2026-12-02')],
+			times: ['06:30'],
+			values: {
+				['surya-shakti/slow/cycles' as MeasureKey]: 0,
+				['surya-shakti/fast/cycles' as MeasureKey]: 12,
+			},
+			note: '',
+		})
+		expect(firstWarmupWarning(drafts, existing, 'en')).toContain('3 slow Cycles')
 	})
 })

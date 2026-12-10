@@ -181,15 +181,26 @@ function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => voi
 	const [replanned, setReplanned] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [saving, setSaving] = useState(false)
+	const savingRef = useRef(false)
+	const opRef = useRef(0)
 
 	const show = (p: LogImportPreview | null, again = false) => {
 		setPreview(p)
 		setReplanned(again)
 	}
 	const plan = (file: File) => {
+		if (savingRef.current) return
+		const op = ++opRef.current
 		setError(null)
 		show(null)
-		app.planLogImport(file).then(show, (e: unknown) => setError(messages.sync.couldNotReadFile(file.name, message(e))))
+		app.planLogImport(file).then(
+			(next) => {
+				if (op === opRef.current) show(next)
+			},
+			(e: unknown) => {
+				if (op === opRef.current) setError(messages.sync.couldNotReadFile(file.name, message(e)))
+			},
+		)
 	}
 	useEffect(() => {
 		planRef.current = plan
@@ -199,17 +210,22 @@ function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => voi
 	})
 
 	const confirm = async (p: LogImportPreview) => {
+		if (savingRef.current) return
+		savingRef.current = true
 		setSaving(true)
+		const op = ++opRef.current
 		try {
 			const result = await app.applyLogImport(p)
+			if (op !== opRef.current) return
 			if ('replanned' in result) show(result.replanned, true)
 			else {
 				toast({ message: messages.sync.importedRevisionsToast(result.saved) })
 				show(null)
 			}
 		} catch (e) {
-			setError(message(e))
+			if (op === opRef.current) setError(message(e))
 		} finally {
+			savingRef.current = false
 			setSaving(false)
 		}
 	}
@@ -393,10 +409,23 @@ function ConfigImport({ planRef }: { planRef: MutableRefObject<((file: File) => 
 	const [preview, setPreview] = useState<ConfigImportPreview | null>(null)
 	const [error, setError] = useState<string | null>(null)
 
+	const [saving, setSaving] = useState(false)
+	const savingRef = useRef(false)
+	const opRef = useRef(0)
+
 	const plan = (file: File) => {
+		if (savingRef.current) return
+		const op = ++opRef.current
 		setError(null)
 		setPreview(null)
-		app.planConfigImport(file).then(setPreview, (e: unknown) => setError(messages.sync.couldNotReadFile(file.name, message(e))))
+		app.planConfigImport(file).then(
+			(next) => {
+				if (op === opRef.current) setPreview(next)
+			},
+			(e: unknown) => {
+				if (op === opRef.current) setError(messages.sync.couldNotReadFile(file.name, message(e)))
+			},
+		)
 	}
 	useEffect(() => {
 		planRef.current = plan
@@ -404,6 +433,24 @@ function ConfigImport({ planRef }: { planRef: MutableRefObject<((file: File) => 
 			planRef.current = null
 		}
 	})
+
+	const confirmConfig = async (configToApply: NonNullable<Extract<ConfigImportPreview, { ok: true }>['config']>) => {
+		if (savingRef.current) return
+		savingRef.current = true
+		setSaving(true)
+		const op = ++opRef.current
+		try {
+			await app.applyConfigImport(configToApply)
+			if (op !== opRef.current) return
+			toast({ message: messages.sync.configReplacedToast })
+			setPreview(null)
+		} catch (e) {
+			if (op === opRef.current) setError(message(e))
+		} finally {
+			savingRef.current = false
+			setSaving(false)
+		}
+	}
 
 	return (
 		<div className="import-block">
@@ -430,17 +477,12 @@ function ConfigImport({ planRef }: { planRef: MutableRefObject<((file: File) => 
 							)}
 							<PreviewActions
 								confirmLabel={messages.sync.replaceConfigButton}
-								disabled={false}
-								onConfirm={() =>
-									app.applyConfigImport(preview.config).then(
-										() => {
-											toast({ message: messages.sync.configReplacedToast })
-											setPreview(null)
-										},
-										(e: unknown) => setError(message(e)),
-									)
-								}
-								onCancel={() => setPreview(null)}
+								disabled={saving}
+								onConfirm={() => void confirmConfig(preview.config)}
+								onCancel={() => {
+									opRef.current++
+									setPreview(null)
+								}}
 								testId="import-config"
 							/>
 						</>

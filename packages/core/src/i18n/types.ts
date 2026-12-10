@@ -54,8 +54,6 @@ export interface Messages {
 		readonly themeLight: string
 		readonly themeDark: string
 		readonly clear: string
-		readonly all: string
-		readonly add: string
 		readonly showAllCount: (count: number) => string
 		readonly showLess: string
 	}
@@ -108,7 +106,6 @@ export interface Messages {
 		readonly loggedTodaySection: string
 		readonly loggedOnDaySection: (dayLabel: string) => string
 		readonly logPastEntriesLink: string
-		readonly routineCustomizeHint: string
 		readonly summaryEntries: (count: number) => string
 		readonly summaryRoutines: (done: number, total: number) => string
 		readonly loggedOnDayToast: (name: string, dayLabel: string) => string
@@ -169,6 +166,7 @@ export interface Messages {
 		readonly batchExistingOverlap: (dayCount: number) => string
 		readonly batchSubmit: (entryCount: number) => string
 		readonly batchEmptyHint: string
+		readonly batchInvalidTimesError: (count: number, sample: string) => string
 		readonly batchAddedToast: (entryCount: number, name: string) => string
 		readonly calendarLegendExisting: string
 		readonly calendarLegendSelected: string

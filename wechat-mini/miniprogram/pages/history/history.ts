@@ -7,6 +7,7 @@ import {
 	entriesByDay,
 	formatDay,
 	formatTime,
+	localDate,
 	summarizeEntry,
 	today,
 	type EntryId,
@@ -87,7 +88,7 @@ Page({
 			if (!needle) return true
 			const name = displayPracticeNameById(app.config.catalog, e.practiceId, app.locale).toLowerCase()
 			const summary = summarizeEntry(app.config.catalog, e.practiceId, e.values, app.locale).toLowerCase()
-			const dayStr = formatDay(e.performedAt.slice(0, 10) as LocalDate, app.locale).toLowerCase()
+			const dayStr = formatDay(localDate(e.performedAt), app.locale).toLowerCase()
 			return name.includes(needle) || summary.includes(needle) || e.note.toLowerCase().includes(needle) || dayStr.includes(needle)
 		})
 
@@ -197,11 +198,12 @@ Page({
 		if (!entryId || !revisionId || !state.controller) return
 		this.setData({ swipedId: '' })
 		try {
-			await state.controller.deleteEntry(entryId as EntryId)
+			const deleted = await state.controller.deleteEntry(entryId as EntryId)
+			const restoreId = deleted.parentRevisionId ?? (revisionId as RevisionId)
 			appStore.showToast({
 				message: state.messages.entryForm.deletedToast(name),
 				actionLabel: state.messages.common.undo,
-				actionRun: () => state.controller?.restoreRevision(entryId as EntryId, revisionId as RevisionId),
+				actionRun: () => state.controller?.restoreRevision(entryId as EntryId, restoreId),
 			})
 		} catch (err) {
 			appStore.showToast({

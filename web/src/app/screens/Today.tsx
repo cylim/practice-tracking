@@ -27,7 +27,7 @@ import {
 	type PracticeId,
 } from '@practice-tracking/core'
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, Flames, LeafIcon, LotusIcon, Section, SunriseIcon } from '../components'
-import { navigate, type Route } from '../route'
+import { navigate, replaceRoute, type Route } from '../route'
 import { useApp } from '../state'
 import { useToast } from '../toast'
 import { useNow } from '../clock'
@@ -39,18 +39,11 @@ export function Today({ route }: { route: TodayRoute }) {
 	const { config, currentEntries, device, openConflicts, duplicates, locale, messages } = app
 	const toast = useToast()
 	const [busy, setBusy] = useState<PracticeId | null>(null)
-	const [pickedDay, setPickedDay] = useState<LocalDate | null>(route.day ?? null)
-	const [seenRouteDay, setSeenRouteDay] = useState(route.day)
 	const [showAllDayEntries, setShowAllDayEntries] = useState(false)
-	if (seenRouteDay !== route.day) {
-		setSeenRouteDay(route.day)
-		setPickedDay(route.day ?? null)
-		setShowAllDayEntries(false)
-	}
 
 	const now = useNow()
 	const todayDay = today(now)
-	const selectedDay = pickedDay && pickedDay <= todayDay ? pickedDay : todayDay
+	const selectedDay = route.day && route.day <= todayDay ? route.day : todayDay
 	const isPast = selectedDay < todayDay
 	const heading = formatLongDay(selectedDay, locale)
 	const relLabel = relativeDayLabel(selectedDay, todayDay, locale)
@@ -68,7 +61,7 @@ export function Today({ route }: { route: TodayRoute }) {
 
 	const selectDay = (day: LocalDate) => {
 		setShowAllDayEntries(false)
-		setPickedDay(day >= todayDay ? null : day)
+		replaceRoute(day >= todayDay ? { screen: 'today' } : { screen: 'today', day })
 	}
 
 	const quickLog = async (practice: PracticeDef) => {

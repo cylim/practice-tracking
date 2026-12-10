@@ -1,7 +1,6 @@
 import { Fragment, useId, useState, type FormEvent } from 'react'
 import {
 	addDays,
-	buildBackfillDrafts,
 	buildMonthCalendar,
 	bumpInputTime,
 	daysInRange,
@@ -12,11 +11,13 @@ import {
 	displayStepName,
 	entryMinutes,
 	findPractice,
+	firstWarmupWarning,
 	formatDate,
 	formatDateTime,
 	formatDay,
 	formatMinutes,
 	formatMonthYear,
+	formatRecordedAt,
 	fromInputValue,
 	isCurrentOn,
 	localDate,
@@ -24,6 +25,7 @@ import {
 	missedDaysInRange,
 	monthShift,
 	pickablePractices,
+	planBackfillDrafts,
 	relativeDayLabel,
 	suggestedTimeForDay,
 	summarizeEntry,
@@ -223,20 +225,25 @@ function EntryFormBody({
 
 	const activeTimes = sessionsPerDay === 2 ? [sessionTimes[0], sessionTimes[1]] : [sessionTimes[0]]
 	const sortedSelectedDays = [...selectedDays].sort()
-	const batchDrafts =
+	const batchPlan =
 		mode === 'batch'
-			? buildBackfillDrafts({
+			? planBackfillDrafts({
 					practiceId,
 					days: sortedSelectedDays,
 					times: activeTimes,
 					values,
 					note,
 				})
-			: []
+			: { drafts: [], invalid: [] }
+	const batchDrafts = batchPlan.drafts
+	const batchInvalid = batchPlan.invalid
+	const batchInvalidMessage =
+		batchInvalid.length > 0
+			? messages.entryForm.batchInvalidTimesError(batchInvalid.length, `${formatDate(batchInvalid[0]!.day, locale)} ${batchInvalid[0]!.time}`)
+			: null
 	const singleDraft: EntryDraft | null = performedAt ? { practiceId, performedAt, values, note: note.trim() } : null
 	const others = entry ? app.currentEntries.filter((e) => e.entryId !== entry.entryId) : app.currentEntries
-	const representativeDraft = mode === 'batch' ? (batchDrafts[0] ?? null) : singleDraft
-	const warning = representativeDraft ? warmupWarning(representativeDraft, others, locale) : null
+	const warning = mode === 'batch' ? firstWarmupWarning(batchDrafts, others, locale) : singleDraft ? warmupWarning(singleDraft, others, locale) : null
 	const minutes = entryMinutes({ practiceId, values }, catalog)
 
 	const practiceEntries = app.currentEntries.filter((e) => e.practiceId === practiceId)
@@ -301,6 +308,7 @@ function EntryFormBody({
 	const save = async (e: FormEvent) => {
 		e.preventDefault()
 		if (mode === 'batch' && !entry) {
+			if (batchInvalidMessage) return setError(batchInvalidMessage)
 			if (batchDrafts.length === 0) return
 			setSaving(true)
 			setError(null)
@@ -366,10 +374,11 @@ function EntryFormBody({
 		if (!entry) return
 		setSaving(true)
 		try {
-			await app.deleteEntry(entry.entryId)
+			const deleted = await app.deleteEntry(entry.entryId)
+			const restoreId = deleted.parentRevisionId ?? entry.revisionId
 			toast({
 				message: messages.entryForm.deletedToast(practiceName),
-				action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, entry.revisionId) },
+				action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, restoreId) },
 			})
 			goBack()
 		} catch (err) {
@@ -476,9 +485,9 @@ function EntryFormBody({
 				{mode === 'single' ? (
 					<div className="form-card field">
 						<div className="field-label-row">
-							<label htmlFor={ids.when} className="field-label">
+							<span id={ids.when} className="field-label">
 								{messages.entryForm.doneAtLabel}
-							</label>
+							</span>
 							{relBadge && !isFutureSingle && (
 								<span className="past-badge" data-testid="past-date-badge">
 									{messages.entryForm.pastDateBadge(relBadge)}
@@ -501,7 +510,7 @@ function EntryFormBody({
 								)
 							})}
 						</div>
-						<div className="when-bar">
+						<div className="when-bar" role="group" aria-labelledby={ids.when}>
 							<button
 								type="button"
 								className={openPicker === 'date' ? 'when-pill when-pill-open' : 'when-pill'}
@@ -615,9 +624,21 @@ function EntryFormBody({
 													<path d="M5 10h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
 												</svg>
 											</button>
-											<span className="time-wheel-val" data-testid="time-hour-val">
-												{pad2(whenHour)}
-											</span>
+											<input
+												type="text"
+												inputMode="numeric"
+												maxLength={2}
+												className="time-wheel-val"
+												aria-label={messages.entryForm.hourLabel}
+												value={pad2(whenHour)}
+												onChange={(e) => {
+													const raw = e.currentTarget.value.replace(/\D/g, '')
+													if (!raw) return
+													const parsed = Number(raw)
+													if (parsed >= 0 && parsed <= 23) setTimeOnly(`${pad2(parsed)}:${pad2(whenMinute)}`)
+												}}
+												data-testid="time-hour-val"
+											/>
 											<button
 												type="button"
 												className="stepper-btn"
@@ -638,21 +659,33 @@ function EntryFormBody({
 												type="button"
 												className="stepper-btn"
 												aria-label={messages.entryForm.stepperOneLess(messages.entryForm.minuteLabel)}
-												onClick={() => stepMinute(-5)}
+												onClick={() => stepMinute(-1)}
 												data-testid="time-min-dec"
 											>
 												<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
 													<path d="M5 10h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
 												</svg>
 											</button>
-											<span className="time-wheel-val" data-testid="time-min-val">
-												{pad2(whenMinute)}
-											</span>
+											<input
+												type="text"
+												inputMode="numeric"
+												maxLength={2}
+												className="time-wheel-val"
+												aria-label={messages.entryForm.minuteLabel}
+												value={pad2(whenMinute)}
+												onChange={(e) => {
+													const raw = e.currentTarget.value.replace(/\D/g, '')
+													if (!raw) return
+													const parsed = Number(raw)
+													if (parsed >= 0 && parsed <= 59) setTimeOnly(`${pad2(whenHour)}:${pad2(parsed)}`)
+												}}
+												data-testid="time-min-val"
+											/>
 											<button
 												type="button"
 												className="stepper-btn"
 												aria-label={messages.entryForm.stepperOneMore(messages.entryForm.minuteLabel)}
-												onClick={() => stepMinute(5)}
+												onClick={() => stepMinute(1)}
 												data-testid="time-min-inc"
 											>
 												<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
@@ -906,8 +939,12 @@ function EntryFormBody({
 							</div>
 						</div>
 
-						<div className={batchDrafts.length > 0 ? 'batch-summary batch-summary-ready' : 'batch-summary'} data-testid="batch-summary">
-							{batchDrafts.length > 0 && sortedSelectedDays[0] && sortedSelectedDays.at(-1) ? (
+						<div className={batchDrafts.length > 0 && !batchInvalidMessage ? 'batch-summary batch-summary-ready' : 'batch-summary'} data-testid="batch-summary">
+							{batchInvalidMessage ? (
+								<p className="form-error" role="alert" data-testid="batch-invalid-error">
+									{batchInvalidMessage}
+								</p>
+							) : batchDrafts.length > 0 && sortedSelectedDays[0] && sortedSelectedDays.at(-1) ? (
 								<>
 									<p className="batch-summary-main">
 										{messages.entryForm.batchSummary(
@@ -995,7 +1032,7 @@ function EntryFormBody({
 					/>
 				</div>
 
-				{entry && <p className="entry-meta-foot">{messages.entryForm.loggedMeta(entry.device, formatDateTime(entry.performedAt, locale))}</p>}
+				{entry && <p className="entry-meta-foot">{messages.entryForm.loggedMeta(entry.device, formatRecordedAt(entry.recordedAt, locale))}</p>}
 
 				{error && (
 					<p className="form-error" role="alert">
@@ -1015,7 +1052,7 @@ function EntryFormBody({
 						</button>
 					</>
 				) : mode === 'batch' ? (
-					<button type="submit" className="btn btn-primary btn-wide" disabled={saving || batchDrafts.length === 0} data-testid="form-save">
+					<button type="submit" className="btn btn-primary btn-wide" disabled={saving || batchDrafts.length === 0 || Boolean(batchInvalidMessage)} data-testid="form-save">
 						{messages.entryForm.batchSubmit(batchDrafts.length)}
 					</button>
 				) : (

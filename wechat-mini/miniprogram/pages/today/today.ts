@@ -218,7 +218,6 @@ Page({
 				emptyRoutinesBefore: hasAnyRoutines ? m.today.noRoutineTodayBefore : m.today.noRoutinesBefore,
 				emptyRoutinesLink: hasAnyRoutines ? m.today.turnBackOnOrAddLink : m.today.addRoutineLink,
 				emptyRoutinesAfter: hasAnyRoutines ? m.today.noRoutineTodayAfter : m.today.noRoutinesAfter,
-				routineCustomizeHint: m.today.routineCustomizeHint,
 				logAction: m.today.logAction,
 				logAPracticeSection: m.today.logAPracticeSection,
 				logPastEntriesLink: m.today.logPastEntriesLink,

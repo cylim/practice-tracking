@@ -36,7 +36,7 @@
 .kpi-label {
 	font-size: 22rpx;
 	font-weight: 600;
-	color: var(--ink-3);
+	color: var(--ink-2);
 }
 
 .mandala-head {

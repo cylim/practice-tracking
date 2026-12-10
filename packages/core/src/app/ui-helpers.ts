@@ -1,6 +1,6 @@
 // Pure UI calculation helpers shared by Web and WeChat Mini Program screens.
 import { localDate } from '../domain/entries'
-import type { HeatmapCell } from '../domain/stats'
+import { warmupWarning, type HeatmapCell } from '../domain/stats'
 import type { Catalog, Entry, EntryDraft, LocalDate, MeasureKey, MeasureValues, PracticeId } from '../domain/types'
 import { displayStepName, getMessages, type Locale } from '../i18n/index'
 import { addDays, daysBetween, formatDay, fromDateAndTime, isValidLocalDate, resolveMeasure, unitAmount, unitLabel, weekStart } from './format'
@@ -139,30 +139,52 @@ export function missedDaysInRange(
 	return daysInRange(from, to).filter((d) => (counts.get(d) ?? 0) < target)
 }
 
-/** Builds sorted EntryDrafts across every chosen day and session time. */
-export function buildBackfillDrafts(params: {
+export interface InvalidBackfillSlot {
+	readonly day: LocalDate
+	readonly time: string
+}
+
+export interface BackfillPlan {
+	readonly drafts: EntryDraft[]
+	readonly invalid: InvalidBackfillSlot[]
+}
+
+/** Builds sorted EntryDrafts across every chosen day and session time, reporting any pairs that do not exist in local time (e.g. DST gaps). */
+export function planBackfillDrafts(params: {
 	readonly practiceId: PracticeId
 	readonly days: readonly LocalDate[]
 	readonly times: readonly string[]
 	readonly values: MeasureValues
 	readonly note: string
-}): EntryDraft[] {
+}): BackfillPlan {
 	const uniqueDays = [...new Set(params.days)].filter(isValidLocalDate).sort()
 	const validTimes = [...params.times].filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort()
 	const cleanNote = params.note.trim()
-	const out: EntryDraft[] = []
+	const drafts: EntryDraft[] = []
+	const invalid: InvalidBackfillSlot[] = []
 	for (const day of uniqueDays) {
 		for (const time of validTimes) {
 			const performedAt = fromDateAndTime(day, time)
 			if (performedAt) {
-				out.push({
+				drafts.push({
 					practiceId: params.practiceId,
 					performedAt,
 					values: { ...params.values },
 					note: cleanNote,
 				})
+			} else {
+				invalid.push({ day, time })
 			}
 		}
 	}
-	return out
+	return { drafts, invalid }
+}
+
+/** First Warm-up warning across a list of candidate drafts, or null when every draft satisfies the warm-up rule. */
+export function firstWarmupWarning(drafts: readonly EntryDraft[], existing: readonly Entry[], locale: Locale = 'en'): string | null {
+	for (const draft of drafts) {
+		const warning = warmupWarning(draft, existing, locale)
+		if (warning) return warning
+	}
+	return null
 }

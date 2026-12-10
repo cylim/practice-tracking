@@ -665,7 +665,11 @@ button::after {
 	.screen,
 	.flame-dot.lit,
 	.toast-bar,
-	.badge-dot {
+	.badge-dot,
+	.hero-flame-wrap,
+	.hero-flame-wrap::after,
+	.hero-flame,
+	.cal-day.selected {
 		animation: none !important;
 		transition: none !important;
 	}

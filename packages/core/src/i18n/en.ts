@@ -69,8 +69,6 @@ export const EN_MESSAGES: Messages = {
 		themeLight: 'Light',
 		themeDark: 'Dark',
 		clear: 'Clear',
-		all: 'All',
-		add: 'Add',
 		showAllCount: (count) => `Show all ${count}`,
 		showLess: 'Show less',
 	},
@@ -123,7 +121,6 @@ export const EN_MESSAGES: Messages = {
 		loggedTodaySection: 'Logged today',
 		loggedOnDaySection: (dayLabel) => `Logged on ${dayLabel}`,
 		logPastEntriesLink: 'Log past Entries',
-		routineCustomizeHint: 'Tap a Routine to customize counts, or Log to add with Defaults.',
 		summaryEntries: (count) => pluralEn(count, 'Entry', 'Entries'),
 		summaryRoutines: (done, total) => `${done} of ${total} Routines`,
 		loggedOnDayToast: (name, dayLabel) => `Logged ${name} for ${dayLabel}`,
@@ -186,6 +183,10 @@ export const EN_MESSAGES: Messages = {
 		batchExistingOverlap: (dayCount) => `${pluralEn(dayCount, 'selected day')} already ${dayCount === 1 ? 'has' : 'have'} this Practice logged.`,
 		batchSubmit: (entryCount) => (entryCount > 0 ? `Add ${pluralEn(entryCount, 'Entry', 'Entries')}` : 'Select dates'),
 		batchEmptyHint: 'Tap dates on the calendar or pick a quick range above.',
+		batchInvalidTimesError: (count, sample) =>
+			count === 1
+				? `${sample} does not exist on that day due to a clock change. Pick another time.`
+				: `${count} chosen times do not exist on those days (such as ${sample}). Pick another time.`,
 		batchAddedToast: (entryCount, name) => `Added ${pluralEn(entryCount, 'Entry', 'Entries')} of ${name}`,
 		calendarLegendExisting: 'Already logged',
 		calendarLegendSelected: 'Selected',
@@ -199,7 +200,7 @@ export const EN_MESSAGES: Messages = {
 		yesterday: 'Yesterday',
 		logPastButton: 'Log past',
 		addOnDayAria: (dayLabel) => `Log an Entry on ${dayLabel}`,
-		searchPlaceholder: 'Search practices, notes, or dates...',
+		searchPlaceholder: 'Search Practices, notes, or dates...',
 		filterAll: 'All',
 		showingFiltered: (shown, total) => `Showing ${shown} of ${total}`,
 		noFilterMatches: 'No Entries match your search or filter.',

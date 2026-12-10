@@ -79,6 +79,7 @@ Page({
 		canNextPeriod: false,
 		totalRows: [] as TotalRowVM[],
 		totalsEmptyText: '',
+		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
 		t: {} as Record<string, string>,
 	},
 
@@ -228,6 +229,13 @@ Page({
 			canNextPeriod: periodIdx < periods.length - 1,
 			totalRows,
 			totalsEmptyText: app.currentEntries.length > 0 ? m.stats.totalsEmptyPeriod(formatPeriod(period, locale)) : m.stats.totalsEmptyAll,
+			toast: state.toast
+				? {
+						message: state.toast.message,
+						...(state.toast.detail ? { detail: state.toast.detail } : {}),
+						...(state.toast.actionLabel ? { actionLabel: state.toast.actionLabel } : {}),
+					}
+				: null,
 			t: {
 				title: m.stats.title,
 				mandalasSection: m.stats.mandalasSection,
@@ -276,5 +284,13 @@ Page({
 		if (!next) return
 		this.pickedPeriod[by] = next
 		this.refresh()
+	},
+
+	onToastAction() {
+		void appStore.runToastAction()
+	},
+
+	onDismissToast() {
+		appStore.dismissToast()
 	},
 })

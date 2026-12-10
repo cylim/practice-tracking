@@ -8,6 +8,7 @@ import {
 	entriesByDay,
 	formatDay,
 	formatTime,
+	localDate,
 	summarizeEntry,
 	today,
 	type Entry,
@@ -37,10 +38,11 @@ export function History() {
 		const name = displayPracticeNameById(config.catalog, entry.practiceId, locale)
 		setSwipedId(null)
 		try {
-			await app.deleteEntry(entry.entryId)
+			const deleted = await app.deleteEntry(entry.entryId)
+			const restoreId = deleted.parentRevisionId ?? entry.revisionId
 			toast({
 				message: messages.entryForm.deletedToast(name),
-				action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, entry.revisionId) },
+				action: { label: messages.common.undo, run: () => app.restoreRevision(entry.entryId, restoreId) },
 			})
 		} catch (error) {
 			toast({ message: messages.common.couldNotAction(messages.common.delete), detail: error instanceof Error ? error.message : String(error) })
@@ -92,7 +94,7 @@ export function History() {
 		if (!needle) return true
 		const name = displayPracticeNameById(config.catalog, e.practiceId, locale).toLowerCase()
 		const summary = summarizeEntry(config.catalog, e.practiceId, e.values, locale).toLowerCase()
-		const dayStr = formatDay(e.performedAt.slice(0, 10) as typeof now, locale).toLowerCase()
+		const dayStr = formatDay(localDate(e.performedAt), locale).toLowerCase()
 		return name.includes(needle) || summary.includes(needle) || e.note.toLowerCase().includes(needle) || dayStr.includes(needle)
 	})
 
@@ -141,7 +143,7 @@ export function History() {
 							</button>
 						)}
 					</div>
-					{filterPractices.length > 1 && (
+					{(filterPractices.length > 1 || activeFilter !== 'all') && (
 						<div className="filter-chips" role="group" aria-label={messages.entryForm.practiceLabel}>
 							<button
 								type="button"

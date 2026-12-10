@@ -706,8 +706,6 @@ var EN_MESSAGES = {
 		themeLight: "Light",
 		themeDark: "Dark",
 		clear: "Clear",
-		all: "All",
-		add: "Add",
 		showAllCount: (count) => `Show all ${count}`,
 		showLess: "Show less"
 	},
@@ -764,7 +762,6 @@ var EN_MESSAGES = {
 		loggedTodaySection: "Logged today",
 		loggedOnDaySection: (dayLabel) => `Logged on ${dayLabel}`,
 		logPastEntriesLink: "Log past Entries",
-		routineCustomizeHint: "Tap a Routine to customize counts, or Log to add with Defaults.",
 		summaryEntries: (count) => pluralEn(count, "Entry", "Entries"),
 		summaryRoutines: (done, total) => `${done} of ${total} Routines`,
 		loggedOnDayToast: (name, dayLabel) => `Logged ${name} for ${dayLabel}`,
@@ -833,6 +830,7 @@ var EN_MESSAGES = {
 		batchExistingOverlap: (dayCount) => `${pluralEn(dayCount, "selected day")} already ${dayCount === 1 ? "has" : "have"} this Practice logged.`,
 		batchSubmit: (entryCount) => entryCount > 0 ? `Add ${pluralEn(entryCount, "Entry", "Entries")}` : "Select dates",
 		batchEmptyHint: "Tap dates on the calendar or pick a quick range above.",
+		batchInvalidTimesError: (count, sample) => count === 1 ? `${sample} does not exist on that day due to a clock change. Pick another time.` : `${count} chosen times do not exist on those days (such as ${sample}). Pick another time.`,
 		batchAddedToast: (entryCount, name) => `Added ${pluralEn(entryCount, "Entry", "Entries")} of ${name}`,
 		calendarLegendExisting: "Already logged",
 		calendarLegendSelected: "Selected",
@@ -846,7 +844,7 @@ var EN_MESSAGES = {
 		yesterday: "Yesterday",
 		logPastButton: "Log past",
 		addOnDayAria: (dayLabel) => `Log an Entry on ${dayLabel}`,
-		searchPlaceholder: "Search practices, notes, or dates...",
+		searchPlaceholder: "Search Practices, notes, or dates...",
 		filterAll: "All",
 		showingFiltered: (shown, total) => `Showing ${shown} of ${total}`,
 		noFilterMatches: "No Entries match your search or filter.",
@@ -1293,8 +1291,6 @@ var ZH_CN_MESSAGES = {
 		themeLight: "浅色",
 		themeDark: "深色",
 		clear: "清空",
-		all: "全部",
-		add: "补录",
 		showAllCount: (count) => `展开全部 ${count} 条`,
 		showLess: "收起"
 	},
@@ -1351,7 +1347,6 @@ var ZH_CN_MESSAGES = {
 		loggedTodaySection: "今日已记录",
 		loggedOnDaySection: (dayLabel) => `${dayLabel} 的记录`,
 		logPastEntriesLink: "补录过往记录",
-		routineCustomizeHint: "点击计划可修改细节，点右侧打卡按默认值记录。",
 		summaryEntries: (count) => `${count} 条记录`,
 		summaryRoutines: (done, total) => `计划 ${done}/${total}`,
 		loggedOnDayToast: (name, dayLabel) => `已为 ${dayLabel} 记录 ${name}`,
@@ -1420,6 +1415,7 @@ var ZH_CN_MESSAGES = {
 		batchExistingOverlap: (dayCount) => `有 ${dayCount} 个已选日期当天已有该练习的记录。`,
 		batchSubmit: (entryCount) => entryCount > 0 ? `补录 ${entryCount} 条记录` : "请选择日期",
 		batchEmptyHint: "点选日历日期，或使用上方快捷范围。",
+		batchInvalidTimesError: (count, sample) => count === 1 ? `${sample} 在该日因时区切换不存在，请更换时间。` : `有 ${count} 个所选时间在该日不存在（例如 ${sample}），请更换时间。`,
 		batchAddedToast: (entryCount, name) => `已补录 ${entryCount} 条 ${name}`,
 		calendarLegendExisting: "已有记录",
 		calendarLegendSelected: "已选中",
@@ -3881,12 +3877,30 @@ function relativeDayLabel(day, nowDay, locale = "en") {
 	if (diff > 1) return m.format.daysAgo(diff);
 	return m.format.inDays(-diff);
 }
+function formatMinutesHHMM(totalMinutes) {
+	const clamped = Math.max(0, Math.min(1439, totalMinutes));
+	return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+/** First wall-clock minute on `day` at or after `startMinutes` that exists in local time (skipping DST spring-forward gaps), or earlier on `day` if none follow. */
+function firstValidTimeOnDay(day, startMinutes) {
+	const clamped = Math.max(0, Math.min(1439, startMinutes));
+	for (let m = clamped; m <= 1439; m++) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
+		if (dt) return dt;
+	}
+	for (let m = clamped - 1; m >= 0; m--) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
+		if (dt) return dt;
+	}
+	return null;
+}
 /**
 * Sensible time pre-fill when logging on `day`: now when `day` is today,
 * `07:00` when the day has no Entries yet, or 5 minutes after the day's latest Entry.
+* Always stays on `day`, skipping non-existent DST spring-forward local times.
 */
 function suggestedTimeForDay(day, existingEntries, now = /* @__PURE__ */ new Date()) {
-	var _fromDateAndTime, _fromDateAndTime2;
+	var _firstValidTimeOnDay;
 	if (day === today(now)) return toLocalDateTime(now);
 	let maxMinutes = -1;
 	for (const e of existingEntries) {
@@ -3896,9 +3910,7 @@ function suggestedTimeForDay(day, existingEntries, now = /* @__PURE__ */ new Dat
 		const mm = Number(parts[1]);
 		if (Number.isFinite(hh) && Number.isFinite(mm)) maxMinutes = Math.max(maxMinutes, hh * 60 + mm);
 	}
-	if (maxMinutes < 0) return (_fromDateAndTime = fromDateAndTime(day, "07:00")) !== null && _fromDateAndTime !== void 0 ? _fromDateAndTime : toLocalDateTime(now);
-	const next = Math.min(1439, maxMinutes + 5);
-	return (_fromDateAndTime2 = fromDateAndTime(day, `${String(Math.floor(next / 60)).padStart(2, "0")}:${String(next % 60).padStart(2, "0")}`)) !== null && _fromDateAndTime2 !== void 0 ? _fromDateAndTime2 : toLocalDateTime(now);
+	return (_firstValidTimeOnDay = firstValidTimeOnDay(day, maxMinutes < 0 ? 420 : Math.min(1439, maxMinutes + 5))) !== null && _firstValidTimeOnDay !== void 0 ? _firstValidTimeOnDay : toLocalDateTime(now);
 }
 /** Shifts a `YYYY-MM-DDTHH:MM` input string's time by `deltaMinutes`, clamped to that date (`00:00`–`23:59`). */
 function bumpInputTime(value, deltaMinutes) {
@@ -4270,22 +4282,38 @@ function missedDaysInRange(from, to, practiceId, entries, targetPerDay = 1) {
 		return ((_counts$get4 = counts.get(d)) !== null && _counts$get4 !== void 0 ? _counts$get4 : 0) < target;
 	});
 }
-/** Builds sorted EntryDrafts across every chosen day and session time. */
-function buildBackfillDrafts(params) {
+/** Builds sorted EntryDrafts across every chosen day and session time, reporting any pairs that do not exist in local time (e.g. DST gaps). */
+function planBackfillDrafts(params) {
 	const uniqueDays = [...new Set(params.days)].filter(isValidLocalDate).sort();
 	const validTimes = [...params.times].filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)).sort();
 	const cleanNote = params.note.trim();
-	const out = [];
+	const drafts = [];
+	const invalid = [];
 	for (const day of uniqueDays) for (const time of validTimes) {
 		const performedAt = fromDateAndTime(day, time);
-		if (performedAt) out.push({
+		if (performedAt) drafts.push({
 			practiceId: params.practiceId,
 			performedAt,
 			values: { ...params.values },
 			note: cleanNote
 		});
+		else invalid.push({
+			day,
+			time
+		});
 	}
-	return out;
+	return {
+		drafts,
+		invalid
+	};
+}
+/** First Warm-up warning across a list of candidate drafts, or null when every draft satisfies the warm-up rule. */
+function firstWarmupWarning(drafts, existing, locale = "en") {
+	for (const draft of drafts) {
+		const warning = warmupWarning(draft, existing, locale);
+		if (warning) return warning;
+	}
+	return null;
 }
 // packages/core/src/app/controller.ts
 async function loadSnapshot(store, defaultLocale) {
@@ -4472,7 +4500,6 @@ exports.addStep = addStep;
 exports.answerDuplicate = answerDuplicate;
 exports.base32 = base32;
 exports.beats = beats;
-exports.buildBackfillDrafts = buildBackfillDrafts;
 exports.buildHeatmapMonthLabels = buildHeatmapMonthLabels;
 exports.buildMonthCalendar = buildMonthCalendar;
 exports.bumpInputTime = bumpInputTime;
@@ -4514,6 +4541,7 @@ exports.fileSlug = fileSlug;
 exports.findConflicts = findConflicts;
 exports.findDuplicates = findDuplicates;
 exports.findPractice = findPractice;
+exports.firstWarmupWarning = firstWarmupWarning;
 exports.formatDate = formatDate;
 exports.formatDateTime = formatDateTime;
 exports.formatDay = formatDay;
@@ -4562,6 +4590,7 @@ exports.parseAllowed = parseAllowed;
 exports.parseConfigJson = parseConfigJson;
 exports.parseLogCsv = parseLogCsv;
 exports.pickablePractices = pickablePractices;
+exports.planBackfillDrafts = planBackfillDrafts;
 exports.planImport = planImport;
 exports.plural = plural;
 exports.practiceDefaultSummary = practiceDefaultSummary;

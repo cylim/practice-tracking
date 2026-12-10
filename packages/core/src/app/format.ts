@@ -71,9 +71,29 @@ export function relativeDayLabel(day: LocalDate, nowDay: LocalDate, locale: Loca
 	return m.format.inDays(-diff)
 }
 
+function formatMinutesHHMM(totalMinutes: number): string {
+	const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMinutes))
+	return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`
+}
+
+/** First wall-clock minute on `day` at or after `startMinutes` that exists in local time (skipping DST spring-forward gaps), or earlier on `day` if none follow. */
+function firstValidTimeOnDay(day: LocalDate, startMinutes: number): LocalDateTime | null {
+	const clamped = Math.max(0, Math.min(23 * 60 + 59, startMinutes))
+	for (let m = clamped; m <= 23 * 60 + 59; m++) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m))
+		if (dt) return dt
+	}
+	for (let m = clamped - 1; m >= 0; m--) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m))
+		if (dt) return dt
+	}
+	return null
+}
+
 /**
  * Sensible time pre-fill when logging on `day`: now when `day` is today,
  * `07:00` when the day has no Entries yet, or 5 minutes after the day's latest Entry.
+ * Always stays on `day`, skipping non-existent DST spring-forward local times.
  */
 export function suggestedTimeForDay(day: LocalDate, existingEntries: readonly Entry[], now: Date = new Date()): LocalDateTime {
 	if (day === today(now)) return toLocalDateTime(now)
@@ -85,11 +105,8 @@ export function suggestedTimeForDay(day: LocalDate, existingEntries: readonly En
 		const mm = Number(parts[1])
 		if (Number.isFinite(hh) && Number.isFinite(mm)) maxMinutes = Math.max(maxMinutes, hh * 60 + mm)
 	}
-	if (maxMinutes < 0) return fromDateAndTime(day, '07:00') ?? toLocalDateTime(now)
-	const next = Math.min(23 * 60 + 59, maxMinutes + 5)
-	const hh = String(Math.floor(next / 60)).padStart(2, '0')
-	const mm = String(next % 60).padStart(2, '0')
-	return fromDateAndTime(day, `${hh}:${mm}`) ?? toLocalDateTime(now)
+	const targetMinutes = maxMinutes < 0 ? 7 * 60 : Math.min(23 * 60 + 59, maxMinutes + 5)
+	return firstValidTimeOnDay(day, targetMinutes) ?? toLocalDateTime(now)
 }
 
 /** Shifts a `YYYY-MM-DDTHH:MM` input string's time by `deltaMinutes`, clamped to that date (`00:00`–`23:59`). */

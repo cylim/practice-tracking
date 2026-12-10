@@ -1260,6 +1260,13 @@ async function runScenarios(browser) {
 		await byTestId(phone, 'toast').waitFor({ state: 'detached' })
 		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '2 of 2', 'phone: Undo restores Yesterday to 2 of 2')
 
+		// Opening a Practice form from a past day and returning preserves the selected past day.
+		await byTestId(phone, 'practice-upa-yoga').click()
+		await byTestId(phone, 'screen-entry').waitFor()
+		await byTestId(phone, 'form-back').click()
+		await byTestId(phone, 'screen-today').waitFor()
+		await waitForText(byTestId(phone, 'past-day-banner'), (t) => t.includes('Tue 8 Dec'), 'phone: returning from EntryForm keeps Tue 8 Dec selected')
+
 		await byTestId(phone, 'today-back-to-today').click()
 		await waitForCount(byTestId(phone, 'past-day-banner'), 0, 'phone: Back to Today clears past-day banner')
 		await waitForText(byTestId(phone, 'routine-count-shambhavi'), (t) => t.trim() === '0 of 2', 'phone: Today remains 0 of 2')
@@ -1288,6 +1295,11 @@ async function runScenarios(browser) {
 		await byTestId(phone, 'single-time-panel').waitFor()
 		await byTestId(phone, 'quick-time-morning').click()
 		await byTestId(phone, 'time-min-q-30').click()
+		await byTestId(phone, 'time-min-inc').click()
+		await byTestId(phone, 'time-min-inc').click()
+		assertEqual(await byTestId(phone, 'performed-at').inputValue(), '2026-12-07T06:32', 'custom time picker supports 1-minute precision')
+		await byTestId(phone, 'time-min-dec').click()
+		await byTestId(phone, 'time-min-dec').click()
 		await shot(phone, 'form-custom-time-picker')
 		await byTestId(phone, 'when-time-toggle').click()
 		await byTestId(phone, 'past-date-badge').waitFor()

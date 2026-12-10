@@ -1,6 +1,5 @@
 import {
 	addDays,
-	buildBackfillDrafts,
 	buildMonthCalendar,
 	bumpInputTime,
 	daysInRange,
@@ -11,10 +10,12 @@ import {
 	displayStepName,
 	entryMinutes,
 	findPractice,
+	firstWarmupWarning,
 	formatDate,
 	formatDateTime,
 	formatMinutes,
 	formatMonthYear,
+	formatRecordedAt,
 	fromDateAndTime,
 	isCurrentOn,
 	isValidLocalDate,
@@ -23,6 +24,7 @@ import {
 	missedDaysInRange,
 	monthShift,
 	pickablePractices,
+	planBackfillDrafts,
 	relativeDayLabel,
 	stepBy,
 	suggestedTimeForDay,
@@ -32,6 +34,7 @@ import {
 	toLocalDateTime,
 	unitLabel,
 	warmupWarning,
+	type BackfillPlan,
 	type Entry,
 	type EntryDraft,
 	type EntryId,
@@ -112,6 +115,7 @@ Page({
 		batchCount: 0,
 		batchSummaryText: '',
 		batchOverlapText: '',
+		batchInvalidText: '',
 		batchSubmitLabel: '',
 		practiceControls: [] as ControlVM[],
 		steps: [] as StepVM[],
@@ -121,9 +125,11 @@ Page({
 		loggedMetaText: '',
 		saving: false,
 		error: '',
+		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
 		t: {} as Record<string, string>,
 	},
 
+	unsubscribe: null as (() => void) | null,
 	entryId: null as EntryId | null,
 	entryRef: null as Entry | null,
 	originalTime: '' as LocalDateTime,
@@ -134,6 +140,8 @@ Page({
 	selectedDays: new Set<LocalDate>(),
 
 	onLoad(query: Record<string, string | undefined>) {
+		this.unsubscribe = appStore.subscribe(() => this.syncToast())
+		this.syncToast()
 		void appStore.init().then(() => {
 			const state = appStore.getState()
 			const app = state.controller
@@ -177,7 +185,7 @@ Page({
 					dateStr: date,
 					timeStr: time,
 					note: entry.note,
-					loggedMetaText: m.entryForm.loggedMeta(entry.device, formatDateTime(entry.performedAt, app.locale)),
+					loggedMetaText: m.entryForm.loggedMeta(entry.device, formatRecordedAt(entry.recordedAt, app.locale)),
 				})
 				appStore.setNavTitle(m.entryForm.editEntryTitle)
 				this.rebuildView()
@@ -220,6 +228,32 @@ Page({
 			})
 			this.rebuildView()
 		})
+	},
+
+	onUnload() {
+		this.unsubscribe?.()
+		this.unsubscribe = null
+	},
+
+	syncToast() {
+		const toast = appStore.getState().toast
+		this.setData({
+			toast: toast
+				? {
+						message: toast.message,
+						...(toast.detail ? { detail: toast.detail } : {}),
+						...(toast.actionLabel ? { actionLabel: toast.actionLabel } : {}),
+					}
+				: null,
+		})
+	},
+
+	onToastAction() {
+		void appStore.runToastAction()
+	},
+
+	onDismissToast() {
+		appStore.dismissToast()
 	},
 
 	routineTargetFor(practiceId: PracticeId, day: LocalDate): 1 | 2 {
@@ -265,9 +299,9 @@ Page({
 		return fromDateAndTime(this.data.dateStr, this.data.timeStr)
 	},
 
-	currentBatchDrafts(): EntryDraft[] {
+	currentBatchPlan(): BackfillPlan {
 		const times = this.data.sessionsPerDay === 2 ? [this.data.batchTime1, this.data.batchTime2] : [this.data.batchTime1]
-		return buildBackfillDrafts({
+		return planBackfillDrafts({
 			practiceId: this.practiceId,
 			days: [...this.selectedDays],
 			times,
@@ -358,11 +392,16 @@ Page({
 		const curMonth0 = Number(todayDay.slice(5, 7)) - 1
 		const calCanNext = this.calYear < curYear || (this.calYear === curYear && this.calMonth0 < curMonth0)
 
-		const batchDrafts = this.data.mode === 'batch' ? this.currentBatchDrafts() : []
+		const batchPlan = this.data.mode === 'batch' ? this.currentBatchPlan() : { drafts: [], invalid: [] }
+		const batchDrafts = batchPlan.drafts
+		const batchInvalidText =
+			batchPlan.invalid.length > 0
+				? m.entryForm.batchInvalidTimesError(batchPlan.invalid.length, `${formatDate(batchPlan.invalid[0]!.day, app.locale)} ${batchPlan.invalid[0]!.time}`)
+				: ''
 		const sortedDays = [...this.selectedDays].sort()
 		const overlapCount = sortedDays.filter((d) => existingDays.has(d)).length
 		const batchSummaryText =
-			batchDrafts.length > 0 && sortedDays[0] && sortedDays[sortedDays.length - 1]
+			!batchInvalidText && batchDrafts.length > 0 && sortedDays[0] && sortedDays[sortedDays.length - 1]
 				? m.entryForm.batchSummary(
 						batchDrafts.length,
 						sortedDays.length,
@@ -373,9 +412,13 @@ Page({
 
 		const minutes = entryMinutes({ practiceId: this.practiceId, values: this.values }, catalog)
 		const singleDraft: EntryDraft | null = performedAt ? { practiceId: this.practiceId, performedAt, values: this.values, note: this.data.note.trim() } : null
-		const repDraft = this.data.mode === 'batch' ? (batchDrafts[0] ?? null) : singleDraft
 		const others = this.entryId ? app.currentEntries.filter((e) => e.entryId !== this.entryId) : app.currentEntries
-		const warning = repDraft ? warmupWarning(repDraft, others, app.locale) ?? '' : ''
+		const warning =
+			this.data.mode === 'batch'
+				? (firstWarmupWarning(batchDrafts, others, app.locale) ?? '')
+				: singleDraft
+					? (warmupWarning(singleDraft, others, app.locale) ?? '')
+					: ''
 
 		const navTitle = this.data.isEdit
 			? m.entryForm.editEntryTitle
@@ -402,6 +445,7 @@ Page({
 			batchCount: batchDrafts.length,
 			batchSummaryText,
 			batchOverlapText,
+			batchInvalidText,
 			batchSubmitLabel: m.entryForm.batchSubmit(batchDrafts.length),
 			practiceControls,
 			steps,
@@ -600,10 +644,17 @@ Page({
 		const practiceName = practice ? displayPracticeName(practice, app.locale) : this.practiceId
 
 		if (this.data.mode === 'batch' && !this.data.isEdit) {
-			const drafts = this.currentBatchDrafts()
+			const plan = this.currentBatchPlan()
+			if (plan.invalid.length > 0) {
+				this.setData({
+					error: m.entryForm.batchInvalidTimesError(plan.invalid.length, `${formatDate(plan.invalid[0]!.day, app.locale)} ${plan.invalid[0]!.time}`),
+				})
+				return
+			}
+			const drafts = plan.drafts
 			if (drafts.length === 0) return
 			const others = app.currentEntries
-			const warning = drafts[0] ? warmupWarning(drafts[0], others, app.locale) : null
+			const warning = firstWarmupWarning(drafts, others, app.locale)
 			this.setData({ saving: true, error: '' })
 			try {
 				const created = await app.logEntries(drafts)
@@ -692,11 +743,12 @@ Page({
 		const practiceName = practice ? displayPracticeName(practice, app.locale) : entry.practiceId
 		this.setData({ saving: true, error: '' })
 		try {
-			await app.deleteEntry(entry.entryId)
+			const deleted = await app.deleteEntry(entry.entryId)
+			const restoreId = deleted.parentRevisionId ?? entry.revisionId
 			appStore.showToast({
 				message: m.entryForm.deletedToast(practiceName),
 				actionLabel: m.common.undo,
-				actionRun: () => appStore.getState().controller?.restoreRevision(entry.entryId, entry.revisionId),
+				actionRun: () => appStore.getState().controller?.restoreRevision(entry.entryId, restoreId),
 			})
 			wx.navigateBack({ fail: () => wx.switchTab({ url: '/pages/history/history' }) })
 		} catch (err) {

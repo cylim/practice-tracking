@@ -178,8 +178,9 @@
 			</view>
 		</view>
 
-		<view class="batch-summary {{batchCount > 0 ? 'ready' : ''}}">
-			<block wx:if="{{batchSummaryText}}">
+		<view class="batch-summary {{batchCount > 0 && !batchInvalidText ? 'ready' : ''}}">
+			<view wx:if="{{batchInvalidText}}" class="form-error">{{batchInvalidText}}</view>
+			<block wx:elif="{{batchSummaryText}}">
 				<view class="batch-summary-main">{{batchSummaryText}}</view>
 				<view wx:if="{{batchOverlapText}}" class="batch-summary-warn">{{batchOverlapText}}</view>
 			</block>
@@ -275,11 +276,20 @@
 			<button class="btn btn-primary btn-save" disabled="{{saving}}" bindtap="onSave">{{t.saveChanges}}</button>
 		</block>
 		<block wx:elif="{{mode === 'batch'}}">
-			<button class="btn btn-primary btn-save {{batchCount === 0 ? 'btn-disabled' : ''}}" disabled="{{saving || batchCount === 0}}" bindtap="onSave">{{batchSubmitLabel}}</button>
+			<button class="btn btn-primary btn-save {{batchCount === 0 || batchInvalidText ? 'btn-disabled' : ''}}" disabled="{{saving || batchCount === 0 || batchInvalidText}}" bindtap="onSave">{{batchSubmitLabel}}</button>
 		</block>
 		<block wx:else>
 			<button class="btn" disabled="{{saving}}" bindtap="onSaveAnother">{{t.saveAndAddAnother}}</button>
 			<button class="btn btn-primary btn-save" disabled="{{saving}}" bindtap="onSave">{{t.saveEntry}}</button>
 		</block>
 	</view>
+</view>
+
+<view wx:if="{{toast}}" class="toast-bar toast-bar-above-actions">
+	<view class="toast-body">
+		<view class="toast-msg">{{toast.message}}</view>
+		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>
+	</view>
+	<view wx:if="{{toast.actionLabel}}" class="toast-btn" bindtap="onToastAction">{{toast.actionLabel}}</view>
+	<view class="toast-close" bindtap="onDismissToast">×</view>
 </view>

@@ -9,13 +9,35 @@ function isThemePreference(value: unknown): value is ThemePreference {
 	return value === 'system' || value === 'light' || value === 'dark'
 }
 
-export function getThemePreference(): ThemePreference {
+function readStoredPreference(): ThemePreference {
 	try {
 		const raw = globalThis.localStorage?.getItem(THEME_KEY)
 		return isThemePreference(raw) ? raw : 'system'
 	} catch {
 		return 'system'
 	}
+}
+
+let currentPreference: ThemePreference = readStoredPreference()
+let storageSyncBound = false
+
+function notify(): void {
+	for (const listener of listeners) listener()
+}
+
+function ensureStorageSync(): void {
+	if (storageSyncBound || typeof window === 'undefined') return
+	storageSyncBound = true
+	window.addEventListener('storage', (e: StorageEvent) => {
+		if (e.key !== THEME_KEY && e.key !== null) return
+		currentPreference = readStoredPreference()
+		applyTheme(currentPreference)
+		notify()
+	})
+}
+
+export function getThemePreference(): ThemePreference {
+	return currentPreference
 }
 
 export function applyTheme(pref: ThemePreference): void {
@@ -25,31 +47,27 @@ export function applyTheme(pref: ThemePreference): void {
 }
 
 export function initTheme(): void {
-	applyTheme(getThemePreference())
+	currentPreference = readStoredPreference()
+	applyTheme(currentPreference)
+	ensureStorageSync()
 }
 
 export function setThemePreference(pref: ThemePreference): void {
+	currentPreference = pref
+	applyTheme(pref)
 	try {
 		globalThis.localStorage?.setItem(THEME_KEY, pref)
 	} catch {
-		// Private browsing or blocked storage.
+		// Private browsing or blocked storage: keep in-memory selection.
 	}
-	applyTheme(pref)
-	for (const listener of listeners) listener()
+	notify()
 }
 
 function subscribe(listener: () => void): () => void {
+	ensureStorageSync()
 	listeners.add(listener)
-	const onStorage = (e: StorageEvent) => {
-		if (e.key === THEME_KEY) {
-			applyTheme(getThemePreference())
-			listener()
-		}
-	}
-	window.addEventListener('storage', onStorage)
 	return () => {
 		listeners.delete(listener)
-		window.removeEventListener('storage', onStorage)
 	}
 }
 

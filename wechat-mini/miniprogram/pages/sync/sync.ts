@@ -79,7 +79,6 @@ Page({
 		resolvedToggleLabel: '',
 		showResolved: false,
 		duplicates: [] as DuplicateVM[],
-		hasAlerts: false,
 		busyAction: false,
 		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
 		t: {} as Record<string, string>,
@@ -225,7 +224,6 @@ Page({
 					note: r.note,
 				})),
 			})),
-			hasAlerts: app.openConflicts.length > 0 || app.duplicates.length > 0,
 			toast: state.toast
 				? {
 						message: state.toast.message,

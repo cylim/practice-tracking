@@ -338,6 +338,7 @@ textarea {
 		inset: 0 auto 0 0;
 		width: 212px;
 		height: auto;
+		overflow-y: auto;
 		flex-direction: column;
 		padding: 28px 12px 20px;
 		gap: 4px;
@@ -1253,7 +1254,7 @@ textarea {
 .time-wheel-label {
 	font-size: 12px;
 	font-weight: 650;
-	color: var(--ink-3);
+	color: var(--ink-2);
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
 }
@@ -1268,11 +1269,22 @@ textarea {
 }
 .time-wheel-val {
 	flex: 1;
+	min-width: 0;
+	width: 2.6ch;
+	border: 0;
+	background: transparent;
+	color: var(--ink);
 	text-align: center;
 	font-family: var(--font-num);
 	font-size: 19px;
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
+	padding: 0;
+}
+.time-wheel-val:focus-visible {
+	outline: 2px solid var(--neem);
+	outline-offset: -2px;
+	border-radius: 6px;
 }
 .past-badge {
 	display: inline-flex;
@@ -1968,7 +1980,7 @@ textarea {
 	width: 84px;
 	border: 0;
 	background: var(--alert);
-	color: #fff;
+	color: var(--surface);
 	font-size: 13.5px;
 	font-weight: 650;
 	cursor: pointer;
@@ -2092,7 +2104,7 @@ textarea {
 	text-overflow: ellipsis;
 }
 .kpi-label {
-	color: var(--ink-3);
+	color: var(--ink-2);
 	font-size: 12px;
 	font-weight: 600;
 }
@@ -2908,6 +2920,7 @@ textarea {
 	box-shadow: var(--shadow), var(--card-highlight);
 }
 .first-launch-flame-wrap {
+	position: relative;
 	display: inline-grid;
 	place-items: center;
 	width: 64px;
@@ -2915,6 +2928,14 @@ textarea {
 	border: 1px solid var(--brass-line);
 	border-radius: 18px;
 	background: var(--brass-wash);
+}
+.first-launch-flame-wrap::after {
+	content: '';
+	position: absolute;
+	inset: -2px;
+	border-radius: 20px;
+	border: 2px solid var(--brass);
+	pointer-events: none;
 	animation: haloBreath 4.2s ease-in-out infinite;
 }
 .first-launch-flame {
@@ -2923,10 +2944,12 @@ textarea {
 @keyframes haloBreath {
 	0%,
 	100% {
-		box-shadow: 0 0 0 0 color-mix(in srgb, var(--brass) 16%, transparent);
+		opacity: 0.24;
+		transform: scale(1);
 	}
 	50% {
-		box-shadow: 0 0 0 10px transparent;
+		opacity: 0;
+		transform: scale(1.26);
 	}
 }
 @keyframes heroFloat {
