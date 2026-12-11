@@ -13,5 +13,5 @@ const BUNDLES: Readonly<Record<Locale, Messages>> = {
 }
 
 export function getMessages(locale: Locale = 'en'): Messages {
-	return BUNDLES[locale]
+	return BUNDLES[locale] ?? EN_MESSAGES
 }

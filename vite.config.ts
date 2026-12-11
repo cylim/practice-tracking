@@ -23,17 +23,19 @@ export default defineConfig({
 		react(),
 		VitePWA({
 			registerType: 'autoUpdate',
+			includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
 			manifest: {
 				name: 'Practice tracking',
 				short_name: 'Practice',
 				description: 'Daily log of Isha practices',
-				theme_color: '#edefea',
-				background_color: '#edefea',
+				theme_color: '#f2f1ec',
+				background_color: '#f2f1ec',
 				display: 'standalone',
 				icons: [
 					{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
 					{ src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
 					{ src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+					{ src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
 				],
 			},
 		}),

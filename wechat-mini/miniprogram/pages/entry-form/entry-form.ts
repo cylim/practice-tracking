@@ -22,6 +22,7 @@ import {
 	isValidLocalDate,
 	localDate,
 	measureKey,
+	measureLabel,
 	missedDaysInRange,
 	monthShift,
 	pickablePractices,
@@ -36,13 +37,16 @@ import {
 	unitLabel,
 	warmupWarning,
 	type BackfillPlan,
+	type Catalog,
 	type Entry,
 	type EntryDraft,
 	type EntryId,
 	type LocalDate,
 	type LocalDateTime,
+	type Locale,
 	type MeasureDef,
 	type MeasureKey,
+	type Messages,
 	type PracticeDef,
 	type PracticeId,
 	type StepId,
@@ -131,23 +135,34 @@ Page({
 	},
 
 	unsubscribe: null as (() => void) | null,
+	lastRevisionCount: -1,
 	entryId: null as EntryId | null,
 	entryRef: null as Entry | null,
 	originalTime: '' as LocalDateTime,
 	practiceId: '' as PracticeId,
 	values: {} as Record<MeasureKey, number>,
+	numberDrafts: new Map<MeasureKey, string>(),
 	calYear: 2026,
 	calMonth0: 0,
 	selectedDays: new Set<LocalDate>(),
 
 	onLoad(query: Record<string, string | undefined>) {
-		this.unsubscribe = appStore.subscribe(() => this.syncToast())
+		this.numberDrafts = new Map()
+		this.unsubscribe = appStore.subscribe(() => {
+			this.syncToast()
+			const revCount = appStore.getState().controller?.revisions.length ?? -1
+			if (this.practiceId && revCount !== this.lastRevisionCount) {
+				this.lastRevisionCount = revCount
+				this.rebuildView()
+			}
+		})
 		this.syncToast()
 		void appStore.init().then(() => {
 			const state = appStore.getState()
 			const app = state.controller
 			const m = state.messages
 			if (!app) return
+			this.lastRevisionCount = app.revisions.length
 
 			const entryIdParam = query.entryId ? (decodeURIComponent(query.entryId) as EntryId) : null
 			const practiceIdParam = query.practiceId ? (decodeURIComponent(query.practiceId) as PracticeId) : null
@@ -232,6 +247,7 @@ Page({
 	},
 
 	onUnload() {
+		this.numberDrafts.clear()
 		this.unsubscribe?.()
 		this.unsubscribe = null
 	},
@@ -285,11 +301,12 @@ Page({
 				...(outside ? { outsideHint: m.entryForm.outsideAllowedHint(val, def.allowed) } : {}),
 			}
 		}
+		const draftText = this.numberDrafts.get(key)
 		return {
 			key,
 			kind: 'stepper',
 			label,
-			valueText: val === undefined ? '' : String(val),
+			valueText: draftText !== undefined ? draftText : val === undefined ? '' : String(val),
 			disableMinus: (val ?? 0) <= 0,
 		}
 	},
@@ -507,6 +524,7 @@ Page({
 		if (!next) return
 		this.practiceId = next.id
 		this.values = defaultValues(next)
+		this.numberDrafts.clear()
 		this.setData({ sessionsPerDay: this.routineTargetFor(next.id, today(new Date())) })
 		this.rebuildView()
 	},
@@ -633,16 +651,20 @@ Page({
 		const key = e.currentTarget.dataset.key
 		const delta = Number(e.currentTarget.dataset.delta)
 		const cur = this.values[key] ?? 0
+		this.numberDrafts.delete(key)
 		this.values[key] = Math.max(0, stepBy(cur, delta))
 		this.rebuildView()
 	},
 
 	onNumberInput(e: WechatMiniprogram.BaseEvent<{ value: string }, { key: MeasureKey }>) {
 		const key = e.currentTarget.dataset.key
-		const text = e.detail.value.trim()
+		const raw = e.detail.value
+		const text = raw.trim()
 		if (text === '') {
+			this.numberDrafts.delete(key)
 			delete this.values[key]
 		} else {
+			this.numberDrafts.set(key, raw)
 			const n = Number(text)
 			if (Number.isFinite(n) && n >= 0) this.values[key] = n
 		}
@@ -653,11 +675,29 @@ Page({
 		this.setData({ note: e.detail.value })
 	},
 
+	invalidNumberDraftError(catalog: Catalog, locale: Locale, m: Messages): string | null {
+		for (const [key, raw] of this.numberDrafts) {
+			const text = raw.trim()
+			if (text === '') continue
+			const n = Number(text)
+			if (!Number.isFinite(n) || n < 0) {
+				return m.logImport.measureNotNumber(measureLabel(catalog, key, locale), text)
+			}
+		}
+		return null
+	},
+
 	async onSave() {
 		const state = appStore.getState()
 		const app = state.controller
 		const m = state.messages
 		if (!app || this.data.saving) return
+
+		const draftErr = this.invalidNumberDraftError(app.config.catalog, app.locale, m)
+		if (draftErr) {
+			this.setData({ error: draftErr })
+			return
+		}
 
 		const practice = findPractice(app.config.catalog, this.practiceId)
 		const practiceName = practice ? displayPracticeName(practice, app.locale) : this.practiceId
@@ -725,6 +765,11 @@ Page({
 		const app = state.controller
 		const m = state.messages
 		if (!app || this.data.saving || this.data.isEdit || this.data.mode !== 'single') return
+		const draftErr = this.invalidNumberDraftError(app.config.catalog, app.locale, m)
+		if (draftErr) {
+			this.setData({ error: draftErr })
+			return
+		}
 		const performedAt = this.currentPerformedAt()
 		if (!performedAt) {
 			this.setData({ error: m.entryForm.invalidDateError })
@@ -744,6 +789,7 @@ Page({
 				actionLabel: m.common.undo,
 				actionRun: () => appStore.getState().controller?.deleteEntry(rev.entryId),
 			})
+			this.numberDrafts.clear()
 			const bumped = bumpInputTime(`${this.data.dateStr}T${this.data.timeStr}`, 5)
 			this.setData({ saving: false, dateStr: bumped.slice(0, 10), timeStr: bumped.slice(11, 16), note: '' })
 			this.rebuildView()

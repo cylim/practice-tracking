@@ -9,7 +9,7 @@ const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'publi
 const SIZES = { 'icon-192.png': 192, 'icon-512.png': 512, 'apple-touch-icon.png': 180 }
 
 const svg = await readFile(join(PUBLIC, 'favicon.svg'), 'utf8')
-const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true })
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true })
 try {
 	for (const [name, size] of Object.entries(SIZES)) {
 		const page = await browser.newPage({ viewport: { width: size, height: size } })

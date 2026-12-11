@@ -2,6 +2,7 @@
 // Two browser contexts, "phone" and "laptop", each with its own IndexedDB, sync by exporting
 // and importing files, as docs/adr/0002-no-backend-files-are-the-sync.md describes.
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -316,7 +317,10 @@ async function main() {
 	const server = await startServer()
 	// The server runs detached, so it outlives this process unless stopped. Stop it however the run ends.
 	try {
-		const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true })
+		const executablePath =
+			process.env.CHROMIUM_PATH ||
+			['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'].find((p) => existsSync(p))
+		const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true })
 		try {
 			await runScenarios(browser)
 		} finally {

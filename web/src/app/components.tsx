@@ -39,7 +39,11 @@ export function LanguageSwitch() {
 					type="button"
 					className="segment-btn"
 					aria-pressed={locale === loc}
-					onClick={() => void setLocale(loc)}
+					onClick={() =>
+						void setLocale(loc).catch((error: unknown) => {
+							console.error(error)
+						})
+					}
 					data-testid={`lang-${loc}`}
 				>
 					{labelFor(loc)}

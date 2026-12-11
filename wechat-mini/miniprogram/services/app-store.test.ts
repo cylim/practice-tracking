@@ -192,4 +192,24 @@ describe('MiniAppStore', () => {
 			]
 		}
 	})
+
+	it('allows retrying init after a transient load failure', async () => {
+		let attempts = 0
+		const store = new MiniAppStore({
+			storeFactory: () => {
+				attempts++
+				if (attempts === 1) throw new Error('temporary storage error')
+				return createWxStore(memoryAdapter())
+			},
+			io: { saveFile: () => {} },
+			syncChrome: false,
+		})
+		await store.init()
+		expect(store.getState().ready).toBe(false)
+		expect(store.getState().error).toBe('temporary storage error')
+
+		await store.init()
+		expect(store.getState().ready).toBe(true)
+		expect(store.getState().error).toBeNull()
+	})
 })

@@ -146,7 +146,7 @@ export function totals(entries: readonly Entry[], catalog: Catalog, by: 'week' |
 		for (const [key, value] of Object.entries(e.values) as [MeasureKey, number][]) {
 			const kind = own?.get(key)
 			if (kind === 'count') g.sums[key] = (g.sums[key] ?? 0) + value
-			else if (kind === 'done') g.sums[key] = (g.sums[key] ?? 0) + (value === 1 ? 1 : 0)
+			else if (kind === 'done') g.sums[key] = (g.sums[key] ?? 0) + (value !== 0 ? 1 : 0)
 		}
 		const minutes = entryMinutes(e, catalog)
 		if (minutes !== null) g.minutes = (g.minutes ?? 0) + minutes
@@ -184,7 +184,8 @@ export function mandalaProgress(entries: readonly Entry[], routine: Routine, tod
 	const mandala = routine.mandala
 	if (!mandala) return null
 	const counts = countsByDay(entries, routine.practiceId)
-	const last = dayNumber(today)
+	const todayDay = dayNumber(today)
+	const last = routine.until !== undefined ? Math.min(todayDay, dayNumber(routine.until)) : todayDay
 	let attemptStart = dayNumber(mandala.startDate)
 	let met = 0
 	let missedInRow = 0
@@ -193,7 +194,7 @@ export function mandalaProgress(entries: readonly Entry[], routine: Routine, tod
 		if ((counts.get(fromDayNumber(n)) ?? 0) >= routine.timesPerDay) {
 			met++
 			missedInRow = 0
-		} else if (n < last) {
+		} else if (n < todayDay) {
 			missedInRow++
 			if (missedInRow === MISSES_TO_RESTART) {
 				restarts++

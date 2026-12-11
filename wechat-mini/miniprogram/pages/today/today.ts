@@ -86,21 +86,36 @@ Page({
 	},
 
 	unsubscribe: null as (() => void) | null,
+	active: false,
 	pickedDay: '' as LocalDate | '',
 	showAllDayEntries: false,
 	swipeStart: null as { x: number; y: number } | null,
 
 	onLoad() {
-		this.unsubscribe = appStore.subscribe(() => this.refresh())
-		void appStore.init().then(() => this.refresh())
+		void appStore.init().then(() => {
+			if (this.active) this.refresh()
+		})
 	},
 
 	onShow() {
+		this.active = true
+		if (!this.unsubscribe) {
+			this.unsubscribe = appStore.subscribe(() => {
+				if (this.active) this.refresh()
+			})
+		}
 		appStore.syncTabBar()
 		this.refresh()
 	},
 
+	onHide() {
+		this.active = false
+		this.unsubscribe?.()
+		this.unsubscribe = null
+	},
+
 	onUnload() {
+		this.active = false
 		this.unsubscribe?.()
 		this.unsubscribe = null
 	},
@@ -385,7 +400,9 @@ Page({
 		if (!app) return
 		try {
 			await app.exportLog()
-			appStore.showToast({ message: state.messages.sync.exportedLogToast })
+			appStore.showToast({
+				message: appStore.getLastExportOutcome() === 'copied' ? state.messages.sync.copiedToClipboardToast : state.messages.sync.exportedLogToast,
+			})
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err)
 			if (!/cancel/i.test(msg)) {

@@ -17,7 +17,7 @@ import type {
 	StepId,
 	Unit,
 } from '../domain/types'
-import { displayGroupName, displayPracticeName, displayStepName, getMessages, type Locale, type Messages } from '../i18n/index'
+import { displayGroupName, displayPracticeName, displayStepHint, displayStepName, getMessages, type Locale, type Messages } from '../i18n/index'
 
 /** Pretty-printed JSON, stable key order. */
 export function encodeConfigJson(config: Config): string {
@@ -104,7 +104,7 @@ export function parseConfigJson(text: string, current: Config, locale: Locale = 
 	uniqueIds(practices, (id) => msg.duplicatePractice(id), errors)
 	const practiceIds = new Set(practices.map((p) => p.id))
 	const importedKeys = parseList(raw.catalog.measureKeys, 'catalog.measureKeys', errors, msg, (k, i) => {
-		if (typeof k === 'string' && k !== '') return k as MeasureKey
+		if (typeof k === 'string' && k.trim() !== '' && k === k.trim()) return k as MeasureKey
 		errors.push(msg.invalidMeasureKey(i + 1, show(k)))
 		return undefined
 	})
@@ -129,6 +129,7 @@ type ConfigImportMsg = Messages['configImport']
 const isObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x)
 const showVal = (x: unknown, msg: ConfigImportMsg): string => (x === undefined ? msg.nothing : JSON.stringify(x))
 const isFiniteNumber = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const isNonNegativeNumber = (x: unknown): x is number => isFiniteNumber(x) && x >= 0
 const isPositiveInteger = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1
 const UNITS: readonly Unit[] = ['cycles', 'repetitions', 'times', 'minutes', 'seconds', 'postures']
 
@@ -167,7 +168,7 @@ function itemLabel(kind: 'Group' | 'Practice' | 'Step' | 'measure' | 'Routine', 
 /** Reads an object item's id and name. Ids may not contain `/`, which separates MeasureKey parts. */
 function readIdAndName(o: Obj, where: string, errors: string[], msg: ConfigImportMsg): { id: string; name: string } | undefined {
 	let ok = true
-	if (typeof o.id !== 'string' || o.id === '' || o.id.includes('/')) {
+	if (typeof o.id !== 'string' || o.id.trim() === '' || o.id !== o.id.trim() || o.id.includes('/')) {
 		errors.push(msg.invalidIdNoSlash(where, showVal(o.id, msg)))
 		ok = false
 	}
@@ -208,6 +209,10 @@ function parsePractice(x: unknown, i: number, groupIds: ReadonlySet<string>, err
 	const measures = parseMeasures(x.measures, where, 'Practice', errors, msg)
 	const steps = parseList(x.steps, msg.stepsListLabel(where), errors, msg, (s, j) => parseStep(s, j, where, errors, msg))
 	uniqueIds(steps, (id) => msg.duplicateStep(where, id), errors)
+	if (measures && measures.length > 0 && steps.length > 0) {
+		errors.push(msg.practiceBothMeasuresAndSteps(where))
+		return undefined
+	}
 	if (!idName || !hidden || !groupOk || !measures) return undefined
 	return { id: idName.id as PracticeId, groupId: x.groupId as GroupId, name: idName.name, ...hidden, measures, steps }
 }
@@ -237,8 +242,12 @@ function parseMeasures(x: unknown, ownerWhere: string, ownerKind: 'Practice' | '
 	uniqueIds(ok, (id) => msg.duplicateMeasureId(ownerWhere, id), errors)
 	const ids = new Set(ok.map((m) => m.id))
 	ok.forEach((m, i) => {
-		if (m.kind === 'count' && m.multiplies !== undefined && !ids.has(m.multiplies)) {
-			errors.push(msg.multipliesNotInOwner(label(m, i), m.multiplies, ownerKind))
+		if (m.kind === 'count' && m.multiplies !== undefined) {
+			if (m.multiplies === m.id) {
+				errors.push(msg.multipliesSelf(label(m, i), m.id))
+			} else if (!ids.has(m.multiplies)) {
+				errors.push(msg.multipliesNotInOwner(label(m, i), m.multiplies, ownerKind))
+			}
 		}
 	})
 	return errors.length === before ? ok : undefined
@@ -246,7 +255,7 @@ function parseMeasures(x: unknown, ownerWhere: string, ownerKind: 'Practice' | '
 
 function parseMeasure(x: unknown, where: string, errors: string[], msg: ConfigImportMsg): MeasureDef | undefined {
 	if (!isObj(x)) return void errors.push(msg.measureMustBeObject(where, showVal(x, msg)))
-	if (typeof x.id !== 'string' || x.id === '' || x.id.includes('/')) {
+	if (typeof x.id !== 'string' || x.id.trim() === '' || x.id !== x.id.trim() || x.id.includes('/')) {
 		return void errors.push(msg.invalidMeasureId(where, showVal(x.id, msg)))
 	}
 	const id = x.id as MeasureId
@@ -257,14 +266,14 @@ function parseMeasure(x: unknown, where: string, errors: string[], msg: ConfigIm
 	if (x.kind !== 'count') return void errors.push(msg.invalidMeasureKind(where, showVal(x.kind, msg)))
 	const before = errors.length
 	if (!UNITS.includes(x.unit as Unit)) errors.push(msg.invalidUnit(where, UNITS, showVal(x.unit, msg)))
-	if (!isFiniteNumber(x.default)) errors.push(msg.invalidCountDefault(where, showVal(x.default, msg)))
+	if (!isNonNegativeNumber(x.default)) errors.push(msg.invalidCountDefault(where, showVal(x.default, msg)))
 	let allowed: number[] | undefined
 	if (x.allowed !== undefined) {
-		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isFiniteNumber)) {
+		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isNonNegativeNumber)) {
 			errors.push(msg.invalidAllowed(where, showVal(x.allowed, msg)))
 		} else {
 			allowed = x.allowed
-			if (isFiniteNumber(x.default) && !allowed.includes(x.default)) errors.push(msg.defaultOutsideAllowed(where, x.default, allowed))
+			if (isNonNegativeNumber(x.default) && !allowed.includes(x.default)) errors.push(msg.defaultOutsideAllowed(where, x.default, allowed))
 		}
 	}
 	if (x.multiplies !== undefined && typeof x.multiplies !== 'string') errors.push(msg.invalidMultiplies(where, showVal(x.multiplies, msg)))
@@ -290,7 +299,7 @@ function parseRoutine(x: unknown, i: number, practiceIds: ReadonlySet<string>, e
 	const where = itemLabel('Routine', x, i, msg)
 	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)))
 	const before = errors.length
-	if (typeof x.id !== 'string' || x.id === '') errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)))
+	if (typeof x.id !== 'string' || x.id.trim() === '' || x.id !== x.id.trim()) errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)))
 	if (typeof x.practiceId !== 'string' || !practiceIds.has(x.practiceId)) errors.push(msg.unknownPractice(where, showVal(x.practiceId, msg)))
 	if (!isPositiveInteger(x.timesPerDay)) errors.push(msg.invalidTimesPerDay(where, showVal(x.timesPerDay, msg)))
 	if (!isLocalDate(x.since)) errors.push(msg.invalidSince(where, showVal(x.since, msg)))
@@ -344,6 +353,10 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
 	const newGroups = byId(after.catalog.groups)
 	for (const g of before.catalog.groups) if (!newGroups.has(g.id)) lines.push(d.removeGroup(displayGroupName(g, locale)))
 
+	const groupName = (id: GroupId) => {
+		const found = newGroups.get(id) ?? oldGroups.get(id)
+		return found ? displayGroupName(found, locale) : id
+	}
 	const oldPractices = byId(before.catalog.practices)
 	for (const p of after.catalog.practices) {
 		const old = oldPractices.get(p.id)
@@ -354,6 +367,7 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
 		}
 		const oldName = displayPracticeName(old, locale)
 		if (oldName !== pName) lines.push(d.renamePractice(p.id, oldName, pName))
+		if (old.groupId !== p.groupId) lines.push(d.movePracticeGroup(pName, groupName(old.groupId), groupName(p.groupId)))
 		visibility('Practice', pName, old.hidden, p.hidden)
 		diffMeasures(old.measures, p.measures, pName, lines, locale)
 		const oldSteps = byId(old.steps)
@@ -366,6 +380,11 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
 			}
 			const oldStepName = displayStepName(p.id, oldStep, locale)
 			if (oldStepName !== sName) lines.push(d.renameStep(p.id, s.id, oldStepName, sName))
+			const oldHint = displayStepHint(p.id, oldStep, locale)
+			const newHint = displayStepHint(p.id, s, locale)
+			if (oldHint !== newHint) {
+				lines.push(d.changeStepHint(sName, pName, oldHint ?? d.measureAbsent.none, newHint ?? d.measureAbsent.none))
+			}
 			visibility('Step', d.stepInPractice(sName, pName), oldStep.hidden, s.hidden)
 			diffMeasures(oldStep.measures, s.measures, `${pName} ${sName}`, lines, locale)
 		}
@@ -401,7 +420,10 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
  * The preview compares the field's value and shows `absent` only in the message,
  * because `absent` may also be a valid value, such as a measure id "nothing".
  */
-const MEASURE_FIELDS: readonly [name: string, value: (m: MeasureDef) => string | undefined, absent: string][] = [
+type MeasureFieldKey = keyof Messages['configDiff']['measureFields']
+type MeasureAbsentKey = keyof Messages['configDiff']['measureAbsent']
+
+const MEASURE_FIELDS: readonly [key: MeasureFieldKey, value: (m: MeasureDef) => string | undefined, absent: MeasureAbsentKey | ''][] = [
 	['kind', (m) => m.kind, ''],
 	['unit', (m) => (m.kind === 'count' ? m.unit : undefined), 'none'],
 	['default', (m) => String(m.default), ''],
@@ -418,10 +440,11 @@ function diffMeasures(before: readonly MeasureDef[], after: readonly MeasureDef[
 			lines.push(d.addMeasure(m.id, owner))
 			continue
 		}
-		for (const [name, value, absent] of MEASURE_FIELDS) {
+		for (const [key, value, absentKey] of MEASURE_FIELDS) {
 			const from = value(was)
 			const to = value(m)
-			if (from !== to) lines.push(d.changeMeasureField(owner, m.id, name, from ?? absent, to ?? absent))
+			const absent = absentKey === '' ? '' : d.measureAbsent[absentKey]
+			if (from !== to) lines.push(d.changeMeasureField(owner, m.id, d.measureFields[key], from ?? absent, to ?? absent))
 		}
 	}
 	const kept = new Set(after.map((m) => m.id))

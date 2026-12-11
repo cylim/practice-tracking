@@ -2,7 +2,7 @@
 import { findPractice } from '../domain/catalog'
 import { beats, currentEntries, instant, normalizeNote, sameContent, winningRevisions, type Content } from '../domain/entries'
 import { entryIdFromText, measureKey, newRevisionId } from '../domain/ids'
-import type { Catalog, EntryId, MeasureDef, MeasureKey, MeasureValues, PracticeId, Revision, RevisionId } from '../domain/types'
+import type { Catalog, Entry, EntryId, MeasureDef, MeasureKey, MeasureValues, PracticeId, Revision, RevisionId } from '../domain/types'
 import { getMessages, type Locale, type Messages } from '../i18n/index'
 import { decodeWindows1252, encodeUtf8 } from '../platform/encoding'
 import type { ParsedLog, RowError } from './csv'
@@ -111,9 +111,13 @@ function newRowEntryId(draft: Content): EntryId {
  */
 function* lineage(start: Revision, byId: ReadonlyMap<RevisionId, Revision>): Generator<Revision> {
 	const seen = new Set<RevisionId>()
-	for (let cur: Revision | undefined = start; cur && !seen.has(cur.revisionId); cur = cur.parentRevisionId === null ? undefined : byId.get(cur.parentRevisionId)) {
+	for (let cur: Revision | undefined = start; cur && !seen.has(cur.revisionId); ) {
 		seen.add(cur.revisionId)
 		yield cur
+		if (cur.parentRevisionId === null) break
+		const parent = byId.get(cur.parentRevisionId)
+		if (!parent || parent.entryId !== start.entryId) break
+		cur = parent
 	}
 }
 
@@ -260,6 +264,13 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 	const ancestry = new Map([...local, ...candidates.map((x) => x.revision)].map((r) => [r.revisionId, r]))
 	const errors: RowError[] = []
 	const incomingRows = candidates.filter(({ line, revision }) => {
+		if (revision.parentRevisionId !== null) {
+			const parent = ancestry.get(revision.parentRevisionId)
+			if (parent && parent.entryId !== revision.entryId) {
+				errors.push({ line, message: msg.parentWrongEntry(revision.revisionId, revision.parentRevisionId) })
+				return false
+			}
+		}
 		if (!ownAncestor(revision, ancestry)) return true
 		errors.push({ line, message: msg.revisionOwnAncestor(revision.revisionId) })
 		return false
@@ -275,11 +286,14 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 
 	const byId = new Map<RevisionId, Revision>()
 	const histories = new Map<EntryId, Revision[]>()
+	const winnersByEntry = new Map<EntryId, Revision>()
 	const add = (r: Revision) => {
 		byId.set(r.revisionId, r)
 		const h = histories.get(r.entryId)
 		if (h) h.push(r)
 		else histories.set(r.entryId, [r])
+		const cur = winnersByEntry.get(r.entryId)
+		if (!cur || beats(r, cur)) winnersByEntry.set(r.entryId, r)
 	}
 	for (const r of local) add(r)
 	for (const r of incoming) add(r)
@@ -303,7 +317,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			const found = row.found
 			const edited = contentOf(found)
 			const history = histories.get(found.entryId) ?? []
-			const winner = winningRevisions(history).get(found.entryId)
+			const winner = winnersByEntry.get(found.entryId)
 			const original = byId.get(found.revisionId)
 			if (!original || !winner) {
 				// Without the version the row was exported from, the cells the spreadsheet changed are unknown,
@@ -317,9 +331,15 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			}
 			const superseded = original.revisionId !== winner.revisionId
 			const content = superseded ? applyRowEdits(winner, original, edited) : edited
-			// A Revision on the winner's line made from this row with the row's content means an earlier import applied it,
-			// and any later Revision is a newer decision.
-			const applied = [...lineage(winner, byId)].some((r) => r.parentRevisionId === found.revisionId && sameContent(r, edited))
+			// A Revision on the winner's line made from this row with the row's content (or its merged cells
+			// when applied to a superseded row) means an earlier import applied it, and any later Revision stands.
+			const applied = [...lineage(winner, byId)].some((r) => {
+				if (r.parentRevisionId === found.revisionId && sameContent(r, edited)) return true
+				if (!superseded || r.parentRevisionId === null || !beats(r, original)) return false
+				const parent = byId.get(r.parentRevisionId)
+				if (!parent || sameContent(parent, r)) return false
+				return sameContent(r, applyRowEdits(parent, original, edited))
+			})
 			if (applied || sameContent(original, edited) || sameContent(winner, content)) {
 				unchangedEditedRows++
 				continue
@@ -352,7 +372,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			const draft = row.draft
 			const asContent: Content = { practiceId: draft.practiceId, performedAt: draft.performedAt, values: draft.values, note: draft.note, deleted: false }
 			const entryId = newRowEntryId(asContent)
-			const existing = histories.has(entryId) || [...winningRevisions(byId.values()).values()].some((w) => sameContent(w, asContent))
+			const existing = histories.has(entryId) || [...winnersByEntry.values()].some((w) => sameContent(w, asContent))
 			if (existing) {
 				alreadyPresent++
 				continue
@@ -363,7 +383,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 	}
 
 	const before = winningRevisions(local)
-	const after = winningRevisions(byId.values())
+	const after = winnersByEntry
 	const changedWinners = [...after.values()]
 		.filter((w) => before.get(w.entryId)?.revisionId !== w.revisionId)
 		.sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1))
@@ -455,8 +475,10 @@ const DUPLICATE_WINDOW_MS = 30 * 60 * 1000
  * Live Entries of the same Practice whose performedAt are within 30 minutes and whose
  * first Revisions came from different devices, minus pairs already answered through pairedWith.
  * Devices differ by deviceId, so a renamed device never pairs with itself.
+ * When `precomputedLive` is provided, it must contain the exact live Entries of `revisions`
+ * sorted ascending by `instant(performedAt)`, as returned by `currentEntries` or `entriesFromWinners`.
  */
-export function findDuplicates(revisions: readonly Revision[]): DuplicatePair[] {
+export function findDuplicates(revisions: readonly Revision[], precomputedLive?: readonly Entry[]): DuplicatePair[] {
 	const firstDevice = new Map<EntryId, Revision>()
 	const answered = new Set<string>()
 	const pairKey = (x: EntryId, y: EntryId) => (x < y ? `${x} ${y}` : `${y} ${x}`)
@@ -466,7 +488,7 @@ export function findDuplicates(revisions: readonly Revision[]): DuplicatePair[] 
 		if (r.pairedWith !== null) answered.add(pairKey(r.entryId, r.pairedWith))
 	}
 	// currentEntries sorts by performedAt, so each Entry only needs to look forward.
-	const live = currentEntries(revisions)
+	const live = precomputedLive ?? currentEntries(revisions)
 	const out: DuplicatePair[] = []
 	for (let i = 0; i < live.length; i++) {
 		const a = live[i]

@@ -258,4 +258,44 @@ describe('diffConfig', () => {
 	it('ignores a leftover active field', () => {
 		expect(diffConfig(edited(['routines.+', shambhaviTwice]), edited(['routines.+', { ...shambhaviTwice, active: false }]))).toEqual([])
 	})
+
+	it('describes moving a Practice between Groups, changing a Step hint, and localizes measure fields in zh-CN', () => {
+		const moved = edited(['catalog.practices.shoonya.groupId', 'hatha-yoga'])
+		expect(diffConfig(SEED_CONFIG, moved)).toEqual(['Move Practice Shoonya Meditation: Kriyas and meditations → Hatha Yoga'])
+
+		const hintChanged = edited(['catalog.practices.sck.steps.mahath-prana.hint', 'Custom hint'])
+		expect(diffConfig(SEED_CONFIG, hintChanged)).toEqual(['Shakti Chalana Kriya Mahath Prana Kriya hint: Always 3 Cycles → Custom hint'])
+
+		const defaultChanged = edited(['catalog.practices.shoonya.measures.0.default', 20])
+		expect(diffConfig(SEED_CONFIG, defaultChanged, 'zh-CN')).toEqual(['苏尼亚冥想 minutes：默认值 15 → 20'])
+	})
+})
+
+describe('parseConfigJson stricter validation', () => {
+	it('rejects negative defaults, negative allowed values, self-multiplying measures, and Practices with both measures and steps', () => {
+		const negDefault = parseConfigJson(seedWith(['catalog.practices.shoonya.measures.0.default', -5]), SEED_CONFIG)
+		expect(negDefault.ok).toBe(false)
+
+		const negAllowed = parseConfigJson(seedWith(['catalog.practices.sck.steps.naga.measures.0.allowed', [-4, 6, 8]]), SEED_CONFIG)
+		expect(negAllowed.ok).toBe(false)
+
+		const selfMult = parseConfigJson(
+			seedWith(['catalog.practices.yogasanas.measures.1.multiplies', 'seconds']),
+			SEED_CONFIG,
+		)
+		expect(selfMult.ok).toBe(false)
+
+		const both = parseConfigJson(
+			seedWith(['catalog.practices.shoonya.steps', [{ id: 's1', name: 'Step 1', measures: [{ kind: 'done', id: 'done', default: 1 }] }]]),
+			SEED_CONFIG,
+		)
+		expect(both.ok).toBe(false)
+
+		const paddedId = parseConfigJson(seedWith(['catalog.groups.+', { id: ' extra ', name: 'Extra' }]), SEED_CONFIG)
+		expect(paddedId.ok).toBe(false)
+		if (!paddedId.ok) expect(paddedId.errors.some((e) => /id/i.test(e))).toBe(true)
+
+		const paddedKey = parseConfigJson(seedWith(['catalog.measureKeys', [' shoonya/minutes ']]), SEED_CONFIG)
+		expect(paddedKey.ok).toBe(false)
+	})
 })

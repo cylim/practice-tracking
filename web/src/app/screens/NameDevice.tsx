@@ -59,7 +59,7 @@ export function DeviceNameForm({
 				</button>
 			</div>
 			{showSuggestions && (
-				<div className="suggestion-chips" aria-label={messages.nameDevice.deviceNameLabel}>
+				<div className="suggestion-chips" role="group" aria-label={messages.nameDevice.deviceNameLabel}>
 					{messages.nameDevice.suggestions.map((suggestion) => (
 						<button
 							key={suggestion}

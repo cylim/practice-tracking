@@ -231,6 +231,7 @@ export interface Messages {
 		readonly exportedLogToast: string
 		readonly exportedConfigToast: string
 		readonly copiedToClipboardToast: string
+		readonly fileTooLarge: (maxMb: number, actualMb: number) => string
 		readonly exportHintWeb: string
 		readonly exportHintMini: string
 		readonly importSection: string
@@ -395,13 +396,27 @@ export interface Messages {
 		readonly removeGroup: (name: string) => string
 		readonly addPractice: (name: string) => string
 		readonly renamePractice: (id: string, before: string, after: string) => string
+		readonly movePracticeGroup: (practiceName: string, beforeGroup: string, afterGroup: string) => string
 		readonly removePractice: (name: string) => string
 		readonly addStep: (stepName: string, practiceName: string) => string
 		readonly renameStep: (practiceId: string, stepId: string, before: string, after: string) => string
+		readonly changeStepHint: (stepName: string, practiceName: string, before: string, after: string) => string
 		readonly stepInPractice: (stepName: string, practiceName: string) => string
 		readonly removeStep: (stepName: string, practiceName: string) => string
 		readonly addMeasure: (measureId: string, owner: string) => string
 		readonly changeMeasureField: (owner: string, measureId: string, field: string, before: string, after: string) => string
+		readonly measureFields: {
+			readonly kind: string
+			readonly unit: string
+			readonly default: string
+			readonly allowed: string
+			readonly multiplies: string
+		}
+		readonly measureAbsent: {
+			readonly none: string
+			readonly any: string
+			readonly nothing: string
+		}
 		readonly removeMeasure: (measureId: string, owner: string) => string
 		readonly addRoutine: (desc: string) => string
 		readonly changeRoutine: (practiceName: string, changes: string) => string
@@ -422,6 +437,7 @@ export interface Messages {
 		readonly performedAtInvalid: (text: string) => string
 		readonly measureNotNumber: (column: string, raw: string) => string
 		readonly entryMissingRevisionId: (entryId: string) => string
+		readonly revisionWithoutEntryId: (revisionId: string) => string
 		readonly practiceIdBlank: string
 		readonly recordedAtInvalid: (text: string) => string
 		readonly unsupportedVersion: (version: string) => string
@@ -440,6 +456,7 @@ export interface Messages {
 		readonly revisionDiffersLocal: (revisionId: string) => string
 		readonly revisionDuplicateInFile: (revisionId: string, firstLine: number) => string
 		readonly revisionOwnAncestor: (revisionId: string) => string
+		readonly parentWrongEntry: (revisionId: string, parentRevisionId: string) => string
 		readonly practiceNotInCatalogHint: (practiceId: string) => string
 		readonly editedFromUnknownVersion: (entryId: string) => string
 		readonly editedFromOlderVersion: (entryId: string) => string
@@ -468,6 +485,8 @@ export interface Messages {
 		readonly measuresMustBeList: (where: string, got: string) => string
 		readonly duplicateMeasureId: (where: string, id: string) => string
 		readonly multipliesNotInOwner: (where: string, target: string, ownerKind: 'Practice' | 'Step') => string
+		readonly multipliesSelf: (where: string, id: string) => string
+		readonly practiceBothMeasuresAndSteps: (where: string) => string
 		readonly measureMustBeObject: (where: string, got: string) => string
 		readonly invalidMeasureId: (where: string, got: string) => string
 		readonly invalidDoneDefault: (where: string, got: string) => string

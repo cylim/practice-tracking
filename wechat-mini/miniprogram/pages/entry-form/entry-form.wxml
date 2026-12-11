@@ -263,7 +263,7 @@
 
 	<view class="field">
 		<text class="field-label">{{t.noteLabel}}</text>
-		<textarea class="textarea-input" value="{{note}}" placeholder="{{t.notePlaceholder}}" auto-height bindinput="onNoteInput" />
+		<textarea class="textarea-input" value="{{note}}" placeholder="{{t.notePlaceholder}}" maxlength="-1" auto-height bindinput="onNoteInput" />
 	</view>
 
 	<view wx:if="{{loggedMetaText}}" class="entry-meta-foot">{{loggedMetaText}}</view>

@@ -11,6 +11,8 @@ declare namespace WechatMiniprogram {
 		writeFileSync(filePath: string, data: string | ArrayBuffer, encoding?: 'utf8' | 'utf-8'): void
 		accessSync(path: string): void
 		unlinkSync(filePath: string): void
+		renameSync?(oldPath: string, newPath: string): void
+		readdirSync?(dirPath: string): string[]
 	}
 
 	interface ChooseMessageFileSuccessCallbackResult {
@@ -73,6 +75,8 @@ declare namespace WechatMiniprogram {
 		setTabBarItem(options: { index: number; text?: string; fail?: (err: GeneralCallbackResult) => void }): void
 		setTabBarBadge(options: { index: number; text: string; fail?: (err: GeneralCallbackResult) => void }): void
 		removeTabBarBadge(options: { index: number; fail?: (err: GeneralCallbackResult) => void }): void
+		hideTabBar?(options?: { animation?: boolean; fail?: (err: GeneralCallbackResult) => void }): void
+		showTabBar?(options?: { animation?: boolean; fail?: (err: GeneralCallbackResult) => void }): void
 		pageScrollTo(options: { scrollTop: number; duration?: number }): void
 	}
 
@@ -90,6 +94,7 @@ declare namespace WechatMiniprogram {
 		onLaunch?: () => void
 		onShow?: () => void
 		onHide?: () => void
+		onError?: (err: string) => void
 		globalData?: T
 	}
 
@@ -118,3 +123,8 @@ declare function getApp<T extends Record<string, unknown> = Record<string, unkno
 declare function getCurrentPages(): Array<{ route: string }>
 declare function setTimeout(callback: () => void, ms?: number): number
 declare function clearTimeout(id?: number): void
+declare const console: {
+	log(...args: unknown[]): void
+	warn(...args: unknown[]): void
+	error(...args: unknown[]): void
+}

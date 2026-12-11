@@ -139,7 +139,9 @@ export function Sync() {
 						e.preventDefault()
 						setDragging(true)
 					}}
-					onDragLeave={() => setDragging(false)}
+					onDragLeave={(e) => {
+						if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+					}}
 					onDrop={handleDrop}
 				>
 					<LogImport planRef={logPlanRef} />
@@ -544,13 +546,12 @@ function ConflictCard({ conflict, open }: { conflict: Conflict; open: boolean })
 
 	const run = (work: () => Promise<unknown>, done: string) => {
 		setBusy(true)
-		work().then(
-			() => toast({ message: done }),
-			(e: unknown) => {
-				toast({ message: messages.common.couldNotSave, detail: message(e) })
-				setBusy(false)
-			},
-		)
+		work()
+			.then(
+				() => toast({ message: done }),
+				(e: unknown) => toast({ message: messages.common.couldNotSave, detail: message(e) }),
+			)
+			.finally(() => setBusy(false))
 	}
 	// An open card shows the current version and each losing branch, which is what the
 	// Practitioner chooses between. A settled card shows the sides as they were.
@@ -608,14 +609,15 @@ function DuplicateCard({ pair }: { pair: DuplicatePair }) {
 
 	const answer = (kind: 'same-session' | 'different-sessions') => {
 		setBusy(true)
-		app.answerDuplicate(pair, kind).then(
-			() => toast({ message: kind === 'same-session' ? messages.sync.keptOneToast : messages.sync.keptBothToast }),
-			(e: unknown) => {
-				const detail = e instanceof StaleDuplicateError ? messages.sync.staleDuplicateError : message(e)
-				toast({ message: messages.common.couldNotSave, detail })
-				setBusy(false)
-			},
-		)
+		app.answerDuplicate(pair, kind)
+			.then(
+				() => toast({ message: kind === 'same-session' ? messages.sync.keptOneToast : messages.sync.keptBothToast }),
+				(e: unknown) => {
+					const detail = e instanceof StaleDuplicateError ? messages.sync.staleDuplicateError : message(e)
+					toast({ message: messages.common.couldNotSave, detail })
+				},
+			)
+			.finally(() => setBusy(false))
 	}
 
 	return (

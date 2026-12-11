@@ -332,6 +332,41 @@ function EntryFormBody({
 		})
 	}
 
+	const resolveSingleWhen = (): string => {
+		let nextHour = whenHour
+		let nextMinute = whenMinute
+		let changed = false
+		if (hourDraft !== null && hourDraft !== '') {
+			const parsed = Number(hourDraft)
+			if (parsed >= 0 && parsed <= 23) {
+				nextHour = parsed
+				changed = true
+			}
+		}
+		if (minuteDraft !== null && minuteDraft !== '') {
+			const parsed = Number(minuteDraft)
+			if (parsed >= 0 && parsed <= 59) {
+				nextMinute = parsed
+				changed = true
+			}
+		}
+		if (!changed) return when
+		const datePart = /^\d{4}-\d{2}-\d{2}$/.test(whenDate) ? whenDate : todayDay
+		const next = `${datePart}T${pad2(nextHour)}:${pad2(nextMinute)}`
+		setHourDraft(null)
+		setMinuteDraft(null)
+		setWhen(next)
+		return next
+	}
+
+	const resolveSingleSubmission = (): { readonly draft: EntryDraft; readonly warning: string | null } | null => {
+		const resolvedWhen = resolveSingleWhen()
+		const resolvedTime = resolvedWhen === toInputValue(originalTime) ? originalTime : fromInputValue(resolvedWhen)
+		if (!resolvedTime) return null
+		const draft: EntryDraft = { practiceId, performedAt: resolvedTime, values, note: note.trim() }
+		return { draft, warning: warmupWarning(draft, others, locale) }
+	}
+
 	const save = async (e: FormEvent) => {
 		e.preventDefault()
 		if (mode === 'batch' && !entry) {
@@ -354,18 +389,19 @@ function EntryFormBody({
 			}
 			return
 		}
-		if (!singleDraft) return setError(messages.entryForm.invalidDateError)
+		const resolved = resolveSingleSubmission()
+		if (!resolved) return setError(messages.entryForm.invalidDateError)
 		setSaving(true)
 		setError(null)
 		try {
 			if (entry) {
-				await app.editEntry(entry.entryId, singleDraft)
+				await app.editEntry(entry.entryId, resolved.draft)
 				toast({ message: messages.entryForm.savedToast(practiceName) })
 			} else {
-				const revision = await app.logEntry(singleDraft)
+				const revision = await app.logEntry(resolved.draft)
 				toast({
 					message: messages.entryForm.loggedToast(practiceName),
-					...(warning ? { detail: warning } : {}),
+					...(resolved.warning ? { detail: resolved.warning } : {}),
 					action: { label: messages.common.undo, run: () => app.deleteEntry(revision.entryId) },
 				})
 			}
@@ -378,17 +414,20 @@ function EntryFormBody({
 
 	const saveAndAddAnother = async () => {
 		if (entry || mode !== 'single') return
-		if (!singleDraft) return setError(messages.entryForm.invalidDateError)
+		const resolved = resolveSingleSubmission()
+		if (!resolved) return setError(messages.entryForm.invalidDateError)
 		setSaving(true)
 		setError(null)
 		try {
-			const revision = await app.logEntry(singleDraft)
+			const revision = await app.logEntry(resolved.draft)
 			toast({
 				message: messages.entryForm.loggedToast(practiceName),
-				...(warning ? { detail: warning } : {}),
+				...(resolved.warning ? { detail: resolved.warning } : {}),
 				action: { label: messages.common.undo, run: () => app.deleteEntry(revision.entryId) },
 			})
-			setWhen((w) => bumpInputTime(w, 5))
+			setWhen((current) => bumpInputTime(current, 5))
+			setHourDraft((d) => (d !== null && d.length === 1 ? d : null))
+			setMinuteDraft((d) => (d !== null && d.length === 1 ? d : null))
 			setNote('')
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err))
@@ -523,7 +562,7 @@ function EntryFormBody({
 								</span>
 							)}
 						</div>
-						<div className="chip-strip" aria-label={messages.entryForm.dateLabel}>
+						<div className="chip-strip" role="group" aria-label={messages.entryForm.dateLabel}>
 							{quickDays.map((qd) => {
 								const targetDay = addDays(todayDay, qd.offset)
 								return (
@@ -561,14 +600,13 @@ function EntryFormBody({
 								<span>{/^\d{2}:\d{2}$/.test(whenTime) ? whenTime : '--:--'}</span>
 							</button>
 							<input
-								id={ids.when}
 								className="when-native-input"
 								type="datetime-local"
 								value={when}
 								onChange={(e) => setWhen(e.currentTarget.value)}
 								required
 								tabIndex={-1}
-								aria-label={messages.entryForm.doneAtLabel}
+								aria-hidden="true"
 								data-testid="performed-at"
 							/>
 						</div>
@@ -745,7 +783,7 @@ function EntryFormBody({
 								</div>
 							</div>
 						)}
-						<div className="chip-strip" aria-label={messages.entryForm.timeLabel}>
+						<div className="chip-strip" role="group" aria-label={messages.entryForm.timeLabel}>
 							{quickTimes.map((qt) => (
 								<button
 									key={qt.time}

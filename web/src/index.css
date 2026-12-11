@@ -16,7 +16,7 @@
 	--line-strong: rgb(22 31 26 / 0.17);
 	--ink: #161f1a;
 	--ink-2: #4c5751;
-	--ink-3: #6f7a73;
+	--ink-3: #58635c;
 	--neem: #1c3b2e;
 	--neem-hover: #264d3c;
 	--on-neem: #f5f7f3;
@@ -68,7 +68,7 @@
 		--line-strong: rgb(235 240 236 / 0.18);
 		--ink: #edf0ea;
 		--ink-2: #b0b8b2;
-		--ink-3: #838d87;
+		--ink-3: #919b95;
 		--neem: #82ca9d;
 		--neem-hover: #9ad8b1;
 		--on-neem: #0b1911;
@@ -109,7 +109,7 @@
 	--line-strong: rgb(235 240 236 / 0.18);
 	--ink: #edf0ea;
 	--ink-2: #b0b8b2;
-	--ink-3: #838d87;
+	--ink-3: #919b95;
 	--neem: #82ca9d;
 	--neem-hover: #9ad8b1;
 	--on-neem: #0b1911;
@@ -1549,7 +1549,7 @@ textarea {
 	background: var(--surface);
 	border-color: var(--neem);
 	box-shadow: 0 0 0 3px var(--neem-wash);
-	outline: none;
+	outline: 2px solid transparent;
 }
 .textarea {
 	resize: vertical;
@@ -3098,6 +3098,9 @@ textarea {
 	.toast-region {
 		bottom: 24px;
 		padding-left: 212px;
+	}
+	.shell-form ~ .toast-region {
+		padding-left: var(--gutter);
 	}
 }
 

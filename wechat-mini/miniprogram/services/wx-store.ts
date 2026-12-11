@@ -4,7 +4,8 @@
 // wx storage. Writes serialize through an in-memory promise queue to keep Store semantics atomic.
 import { isLocale, SEED_CONFIG, type Config, type DeviceSettings, type EntryId, type Locale, type Revision, type Store } from '../core/index'
 
-const REVISIONS_FILENAME = 'practice-revisions.json'
+export const REVISIONS_FILENAME = 'practice-revisions.json'
+export const REVISIONS_TMP_FILENAME = `${REVISIONS_FILENAME}.tmp`
 const KEY_REVISIONS_FALLBACK = 'pt:revisions'
 const KEY_CONFIG = 'pt:config'
 const KEY_DEVICE = 'pt:device'
@@ -15,6 +16,16 @@ export interface WxStorageAdapter {
 	setStorageSync(key: string, value: unknown): void
 	readFileText?(fileName: string): string | null
 	writeFileText?(fileName: string, content: string): void
+}
+
+function isMissingFileError(err: unknown): boolean {
+	const msg =
+		err instanceof Error
+			? err.message
+			: typeof err === 'object' && err !== null && 'errMsg' in err
+				? String((err as { errMsg: unknown }).errMsg)
+				: String(err)
+	return /no such file|ENOENT|not exist/i.test(msg)
 }
 
 export function createDefaultWxAdapter(): WxStorageAdapter {
@@ -30,12 +41,19 @@ export function createDefaultWxAdapter(): WxStorageAdapter {
 						const path = `${userDataPath}/${fileName}`
 						try {
 							return fs.readFileSync(path, 'utf8')
-						} catch {
-							return null
+						} catch (err) {
+							if (isMissingFileError(err)) return null
+							throw err
 						}
 					},
 					writeFileText(fileName: string, content: string): void {
 						const path = `${userDataPath}/${fileName}`
+						if (typeof fs.renameSync === 'function') {
+							const tmpPath = fileName === REVISIONS_FILENAME ? `${userDataPath}/${REVISIONS_TMP_FILENAME}` : `${path}.tmp`
+							fs.writeFileSync(tmpPath, content, 'utf8')
+							fs.renameSync(tmpPath, path)
+							return
+						}
 						fs.writeFileSync(path, content, 'utf8')
 					},
 				}
@@ -52,6 +70,7 @@ function clone<T>(value: T): T {
 
 export function createWxStore(adapter: WxStorageAdapter = createDefaultWxAdapter()): Store {
 	let writeQueue: Promise<unknown> = Promise.resolve()
+	let cachedRevisions: Revision[] | null = null
 
 	const serialized = <T>(work: () => T | Promise<T>): Promise<T> => {
 		const next = writeQueue.then(work, work)
@@ -63,22 +82,37 @@ export function createWxStore(adapter: WxStorageAdapter = createDefaultWxAdapter
 	}
 
 	const readRevisions = (): Revision[] => {
+		if (cachedRevisions !== null) return clone(cachedRevisions)
+		let loaded: Revision[]
 		if (adapter.readFileText) {
 			const raw = adapter.readFileText(REVISIONS_FILENAME)
-			if (raw === null || raw.trim() === '') return []
-			const parsed: unknown = JSON.parse(raw)
-			return Array.isArray(parsed) ? (parsed as Revision[]) : []
+			if (raw === null || raw.trim() === '') {
+				loaded = []
+			} else {
+				let parsed: unknown
+				try {
+					parsed = JSON.parse(raw)
+				} catch (err) {
+					throw new Error(`Stored revision file is corrupted: ${err instanceof Error ? err.message : String(err)}`)
+				}
+				loaded = Array.isArray(parsed) ? (parsed as Revision[]) : []
+			}
+		} else {
+			const stored = adapter.getStorageSync(KEY_REVISIONS_FALLBACK)
+			loaded = Array.isArray(stored) ? clone(stored as Revision[]) : []
 		}
-		const stored = adapter.getStorageSync(KEY_REVISIONS_FALLBACK)
-		return Array.isArray(stored) ? clone(stored as Revision[]) : []
+		cachedRevisions = clone(loaded)
+		return loaded
 	}
 
 	const writeRevisions = (revisions: readonly Revision[]): void => {
+		const snapshot = clone([...revisions])
 		if (adapter.writeFileText) {
-			adapter.writeFileText(REVISIONS_FILENAME, JSON.stringify(revisions))
-			return
+			adapter.writeFileText(REVISIONS_FILENAME, JSON.stringify(snapshot))
+		} else {
+			adapter.setStorageSync(KEY_REVISIONS_FALLBACK, snapshot)
 		}
-		adapter.setStorageSync(KEY_REVISIONS_FALLBACK, clone(revisions))
+		cachedRevisions = snapshot
 	}
 
 	return {

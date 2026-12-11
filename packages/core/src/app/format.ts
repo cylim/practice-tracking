@@ -191,9 +191,12 @@ export function formatPeriod(period: string, locale: Locale = 'en'): string {
 
 /** Formats total minutes for the EntryForm summary, such as "16 min 15 s" or "16 分 15 秒". */
 export function formatMinutes(minutes: number, locale: Locale = 'en'): string {
-	const whole = Math.floor(minutes)
-	const seconds = Math.round((minutes - whole) * 60)
-	return getMessages(locale).format.formatMinutes(whole, seconds)
+	const totalSeconds = Math.round(minutes * 60)
+	const sign = totalSeconds < 0 ? '-' : ''
+	const abs = Math.abs(totalSeconds)
+	const whole = Math.floor(abs / 60)
+	const seconds = abs % 60
+	return `${sign}${getMessages(locale).format.formatMinutes(whole, seconds)}`
 }
 
 // ---- datetime-local inputs ----

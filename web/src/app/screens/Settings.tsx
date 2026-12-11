@@ -1,4 +1,4 @@
-import { useId, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
+import { useEffect, useId, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import {
 	addPractice,
 	addStep,
@@ -136,7 +136,23 @@ function TextField({
 	)
 }
 
-function NumberField({ label, value, onChange, min = 0, testId }: { label: string; value: number; onChange: (v: number) => void; min?: number; testId?: string }) {
+function NumberField({
+	label,
+	value,
+	onChange,
+	onValidityChange,
+	min = 0,
+	integerOnly = true,
+	testId,
+}: {
+	label: string
+	value: number
+	onChange: (v: number) => void
+	onValidityChange?: (valid: boolean) => void
+	min?: number
+	integerOnly?: boolean
+	testId?: string
+}) {
 	const id = useId()
 	const [text, setText] = useState(String(value))
 	// Follow the value when it changes from outside, such as Discard or a Config import.
@@ -145,6 +161,18 @@ function NumberField({ label, value, onChange, min = 0, testId }: { label: strin
 		setSeen(value)
 		setText(String(value))
 	}
+	const parsed = Number(text)
+	const valid = text !== '' && Number.isFinite(parsed) && parsed >= min && (!integerOnly || Number.isInteger(parsed))
+	const validityCb = useRef(onValidityChange)
+	useEffect(() => {
+		validityCb.current = onValidityChange
+	})
+	useEffect(() => {
+		validityCb.current?.(valid)
+	}, [valid])
+	useEffect(() => {
+		return () => validityCb.current?.(true)
+	}, [])
 	return (
 		<div className="field field-number">
 			<label htmlFor={id} className="field-label">
@@ -154,15 +182,18 @@ function NumberField({ label, value, onChange, min = 0, testId }: { label: strin
 				id={id}
 				className="text-input"
 				type="number"
-				inputMode="numeric"
+				inputMode={integerOnly ? 'numeric' : 'decimal'}
+				step={integerOnly ? 1 : 'any'}
 				min={min}
 				value={text}
+				aria-invalid={!valid || undefined}
 				data-testid={testId}
 				onChange={(e) => {
 					const t = e.currentTarget.value
 					setText(t)
 					const n = Number(t)
-					if (t !== '' && Number.isInteger(n) && n >= min) onChange(n)
+					const ok = t !== '' && Number.isFinite(n) && n >= min && (!integerOnly || Number.isInteger(n))
+					if (ok) onChange(n)
 				}}
 			/>
 		</div>
@@ -215,8 +246,7 @@ interface RoutineDraft {
 	mandalaDays: number
 }
 
-function toDraft(r: Routine | null): RoutineDraft {
-	const now = today()
+function toDraft(r: Routine | null, now: LocalDate): RoutineDraft {
 	return {
 		practiceId: r?.practiceId ?? '',
 		timesPerDay: r?.timesPerDay ?? 1,
@@ -233,15 +263,24 @@ function Routines() {
 	const toast = useToast()
 	const { routines, catalog } = app.config
 	const [editing, setEditing] = useState<string | 'new' | null>(null)
+	const [saving, setSaving] = useState(false)
 	const day = today(useNow())
 	// Running Routines first, then ended ones, which stay listed so they can be turned back on.
 	const running = routines.filter((r) => r.until === undefined)
 	const ended = routines.filter((r) => r.until !== undefined)
 
 	const save = async (next: readonly Routine[], done: string, detail?: string) => {
-		await app.saveConfig({ ...app.config, routines: next })
-		toast({ message: done, ...(detail ? { detail } : {}) })
-		setEditing(null)
+		if (saving) return
+		setSaving(true)
+		try {
+			await app.saveConfig({ ...app.config, routines: next })
+			toast({ message: done, ...(detail ? { detail } : {}) })
+			setEditing(null)
+		} catch (error: unknown) {
+			toast({ message: messages.common.couldNotSave, detail: error instanceof Error ? error.message : String(error) })
+		} finally {
+			setSaving(false)
+		}
 	}
 	const upsert = (draft: RoutineDraft, existing: Routine | null) => {
 		if (!draft.practiceId) return
@@ -265,20 +304,20 @@ function Routines() {
 			title={messages.settings.routinesSection}
 			aside={
 				editing !== 'new' && (
-					<button type="button" className="btn btn-small" onClick={() => setEditing('new')} data-testid="routine-add">
+					<button type="button" className="btn btn-small" disabled={saving} onClick={() => setEditing('new')} data-testid="routine-add">
 						{messages.settings.addRoutine}
 					</button>
 				)
 			}
 		>
-			{editing === 'new' && <RoutineForm routine={null} catalog={catalog} onSave={(d) => upsert(d, null)} onCancel={() => setEditing(null)} />}
+			{editing === 'new' && <RoutineForm routine={null} catalog={catalog} day={day} saving={saving} onSave={(d) => upsert(d, null)} onCancel={() => setEditing(null)} />}
 			{routines.length === 0 && editing !== 'new' && <p className="empty">{messages.settings.routinesEmpty}</p>}
 			<ul className="settings-list">
 				{[...running, ...ended].map((r) => {
 					if (editing === r.id)
 						return (
 							<li key={r.id}>
-								<RoutineForm routine={r} catalog={catalog} onSave={(d) => upsert(d, r)} onCancel={() => setEditing(null)} />
+								<RoutineForm routine={r} catalog={catalog} day={day} saving={saving} onSave={(d) => upsert(d, r)} onCancel={() => setEditing(null)} />
 							</li>
 						)
 					const notStarted = r.since > day
@@ -301,13 +340,14 @@ function Routines() {
 								</span>
 							</div>
 							<div className="settings-row-actions">
-								<button type="button" className="btn btn-small" onClick={() => setEditing(r.id)} data-testid={`routine-edit-${r.practiceId}`}>
+								<button type="button" className="btn btn-small" disabled={saving} onClick={() => setEditing(r.id)} data-testid={`routine-edit-${r.practiceId}`}>
 									{messages.common.edit}
 								</button>
 								{r.until === undefined ? (
 									<button
 										type="button"
 										className="btn btn-small"
+										disabled={saving}
 										onClick={() =>
 											void save(
 												endRoutine(routines, r.id, day),
@@ -323,6 +363,7 @@ function Routines() {
 									<button
 										type="button"
 										className="btn btn-small"
+										disabled={saving}
 										onClick={() => void save(turnRoutineBackOn(routines, r.id, day), messages.settings.routineBackOnToast)}
 										data-testid={`routine-turn-on-${r.practiceId}`}
 									>
@@ -338,12 +379,30 @@ function Routines() {
 	)
 }
 
-function RoutineForm({ routine, catalog, onSave, onCancel }: { routine: Routine | null; catalog: Catalog; onSave: (d: RoutineDraft) => void; onCancel: () => void }) {
+function RoutineForm({
+	routine,
+	catalog,
+	day,
+	saving,
+	onSave,
+	onCancel,
+}: {
+	routine: Routine | null
+	catalog: Catalog
+	day: LocalDate
+	saving: boolean
+	onSave: (d: RoutineDraft) => void
+	onCancel: () => void
+}) {
 	const { locale, messages } = useApp()
-	const [d, setD] = useState<RoutineDraft>(() => toDraft(routine))
+	const [d, setD] = useState<RoutineDraft>(() => toDraft(routine, day))
+	const [timesValid, setTimesValid] = useState(true)
+	const [daysValid, setDaysValid] = useState(true)
 	const set = (patch: Partial<RoutineDraft>) => setD((x) => ({ ...x, ...patch }))
+	const canSubmit = Boolean(d.practiceId) && timesValid && (!d.mandala || daysValid) && !saving
 	const submit = (e: FormEvent) => {
 		e.preventDefault()
+		if (!canSubmit) return
 		onSave(d)
 	}
 	return (
@@ -359,21 +418,29 @@ function RoutineForm({ routine, catalog, onSave, onCancel }: { routine: Routine 
 				))}
 			</SelectField>
 			<div className="field-pair">
-				<NumberField label={messages.settings.timesPerDayLabel} value={d.timesPerDay} min={1} onChange={(v) => set({ timesPerDay: v })} testId="routine-times" />
+				<NumberField label={messages.settings.timesPerDayLabel} value={d.timesPerDay} min={1} onChange={(v) => set({ timesPerDay: v })} onValidityChange={setTimesValid} testId="routine-times" />
 				<DateField label={messages.settings.sinceLabel} value={d.since} max={routine?.until} onChange={(v) => set({ since: v })} testId="routine-since" />
 			</div>
-			<CheckField label={messages.settings.keepMandalaLabel} checked={d.mandala} onChange={(v) => set({ mandala: v })} testId="routine-mandala" />
+			<CheckField
+				label={messages.settings.keepMandalaLabel}
+				checked={d.mandala}
+				onChange={(v) => {
+					set({ mandala: v })
+					if (!v) setDaysValid(true)
+				}}
+				testId="routine-mandala"
+			/>
 			{d.mandala && (
 				<div className="field-pair">
 					<DateField label={messages.settings.mandalaStartsLabel} value={d.mandalaStart} onChange={(v) => set({ mandalaStart: v })} testId="routine-mandala-start" />
-					<NumberField label={messages.settings.daysLabel} value={d.mandalaDays} min={1} onChange={(v) => set({ mandalaDays: v })} testId="routine-mandala-days" />
+					<NumberField label={messages.settings.daysLabel} value={d.mandalaDays} min={1} onChange={(v) => set({ mandalaDays: v })} onValidityChange={setDaysValid} testId="routine-mandala-days" />
 				</div>
 			)}
 			<div className="preview-actions">
-				<button type="button" className="btn" onClick={onCancel}>
+				<button type="button" className="btn" disabled={saving} onClick={onCancel}>
 					{messages.common.cancel}
 				</button>
-				<button type="submit" className="btn btn-primary" disabled={!d.practiceId} data-testid="routine-save">
+				<button type="submit" className="btn btn-primary" disabled={!canSubmit} data-testid="routine-save">
 					{routine ? messages.settings.saveRoutine : messages.settings.addRoutine}
 				</button>
 			</div>
@@ -387,6 +454,8 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 	const app = useApp()
 	const { locale, messages } = app
 	const toast = useToast()
+	const [invalidFields, setInvalidFields] = useState<ReadonlySet<string>>(() => new Set())
+	const [discardSeq, setDiscardSeq] = useState(0)
 	const dirty = draft !== null && draft.edited !== draft.base
 	const catalog = dirty ? draft.edited : app.config.catalog
 	// The Catalog changed under the draft, such as by a Config import on the Sync screen.
@@ -394,17 +463,32 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 	const problems = dirty ? catalogProblems(catalog, locale) : []
 	const saving = draft?.saving === true
 	const edit = (fn: (c: Catalog) => Catalog) => setDraft((d) => ({ ...d, base: d?.base ?? app.config.catalog, edited: fn(d?.edited ?? app.config.catalog) }))
+	const markFieldValid = (fieldKey: string, valid: boolean) => {
+		setInvalidFields((prev) => {
+			if (valid) {
+				if (!prev.has(fieldKey)) return prev
+				const next = new Set(prev)
+				next.delete(fieldKey)
+				return next
+			}
+			if (prev.has(fieldKey)) return prev
+			const next = new Set(prev)
+			next.add(fieldKey)
+			return next
+		})
+	}
 
 	const save = async () => {
-		if (draft === null) return
+		if (draft === null || invalidFields.size > 0) return
 		const submitted = { ...draft, saving: true }
 		setDraft(submitted)
 		try {
 			await app.saveConfig({ ...app.config, catalog })
-		} catch (error) {
+		} catch (error: unknown) {
 			// Nothing was saved. Keep the draft, so Save Catalog can try again.
 			setDraft((d) => d && { base: d.base, edited: d.edited })
-			throw error
+			toast({ message: messages.common.couldNotSave, detail: error instanceof Error ? error.message : String(error) })
+			return
 		}
 		setDraft((d) => {
 			if (d === submitted) return null
@@ -418,7 +502,7 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 		<Section title={messages.settings.catalogSection}>
 			<p className="fine">{messages.settings.catalogHint}</p>
 			{catalog.groups.map((g) => (
-				<GroupEditor key={g.id} group={g} catalog={catalog} edit={edit} />
+				<GroupEditor key={`${g.id}:${discardSeq}`} group={g} catalog={catalog} edit={edit} markFieldValid={markFieldValid} />
 			))}
 			<AddPracticeForm catalog={catalog} edit={edit} />
 			{dirty && (
@@ -437,10 +521,20 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 					)}
 					<div className="save-bar-row">
 						<span className="save-bar-text">{messages.settings.unsavedChanges}</span>
-						<button type="button" className="btn" disabled={saving} onClick={() => setDraft(null)} data-testid="catalog-discard">
+						<button
+							type="button"
+							className="btn"
+							disabled={saving}
+							onClick={() => {
+								setInvalidFields(new Set())
+								setDiscardSeq((n) => n + 1)
+								setDraft(null)
+							}}
+							data-testid="catalog-discard"
+						>
 							{messages.settings.discard}
 						</button>
-						<button type="button" className="btn btn-primary" disabled={saving || problems.length > 0} onClick={() => void save()} data-testid="catalog-save">
+						<button type="button" className="btn btn-primary" disabled={saving || problems.length > 0 || invalidFields.size > 0} onClick={() => void save()} data-testid="catalog-save">
 							{messages.settings.saveCatalog}
 						</button>
 					</div>
@@ -451,8 +545,9 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 }
 
 type Edit = (fn: (c: Catalog) => Catalog) => void
+type MarkFieldValid = (fieldKey: string, valid: boolean) => void
 
-function GroupEditor({ group, catalog, edit }: { group: GroupDef; catalog: Catalog; edit: Edit }) {
+function GroupEditor({ group, catalog, edit, markFieldValid }: { group: GroupDef; catalog: Catalog; edit: Edit; markFieldValid: MarkFieldValid }) {
 	const { locale, messages } = useApp()
 	const practices = catalog.practices.filter((p) => p.groupId === group.id)
 	const defaultName = seedGroupDefaultName(group.id, 'en')
@@ -481,7 +576,7 @@ function GroupEditor({ group, catalog, edit }: { group: GroupDef; catalog: Catal
 			<ul className="cat-practices">
 				{practices.map((p) => (
 					<li key={p.id}>
-						<PracticeEditor practice={p} edit={edit} />
+						<PracticeEditor practice={p} edit={edit} markFieldValid={markFieldValid} />
 					</li>
 				))}
 			</ul>
@@ -489,7 +584,7 @@ function GroupEditor({ group, catalog, edit }: { group: GroupDef; catalog: Catal
 	)
 }
 
-function PracticeEditor({ practice, edit }: { practice: PracticeDef; edit: Edit }) {
+function PracticeEditor({ practice, edit, markFieldValid }: { practice: PracticeDef; edit: Edit; markFieldValid: MarkFieldValid }) {
 	const { locale, messages } = useApp()
 	const shownName = displayPracticeName(practice, locale)
 	const defaultName = seedPracticeDefaultName(practice.id, 'en')
@@ -523,13 +618,13 @@ function PracticeEditor({ practice, edit }: { practice: PracticeDef; edit: Edit 
 					<CheckField label={messages.settings.hideLabel} checked={Boolean(practice.hidden)} onChange={(hidden) => edit((c) => updatePractice(c, practice.id, { hidden }))} />
 				</div>
 				{practice.measures.map((m) => (
-					<MeasureEditor key={m.id} measure={m} practiceId={practice.id} stepId={undefined} edit={edit} />
+					<MeasureEditor key={m.id} measure={m} practiceId={practice.id} stepId={undefined} edit={edit} markFieldValid={markFieldValid} />
 				))}
 				{practice.steps.length > 0 && (
 					<ol className="cat-steps">
 						{practice.steps.map((s) => (
 							<li key={s.id}>
-								<StepEditor step={s} practiceId={practice.id} edit={edit} />
+								<StepEditor step={s} practiceId={practice.id} edit={edit} markFieldValid={markFieldValid} />
 							</li>
 						))}
 					</ol>
@@ -540,7 +635,7 @@ function PracticeEditor({ practice, edit }: { practice: PracticeDef; edit: Edit 
 	)
 }
 
-function StepEditor({ step, practiceId, edit }: { step: StepDef; practiceId: PracticeId; edit: Edit }) {
+function StepEditor({ step, practiceId, edit, markFieldValid }: { step: StepDef; practiceId: PracticeId; edit: Edit; markFieldValid: MarkFieldValid }) {
 	const { locale, messages } = useApp()
 	const defaultName = seedStepDefaultName(practiceId, step.id, 'en')
 	return (
@@ -566,14 +661,27 @@ function StepEditor({ step, practiceId, edit }: { step: StepDef; practiceId: Pra
 				<CheckField label={messages.settings.hideLabel} checked={Boolean(step.hidden)} onChange={(hidden) => edit((c) => updateStep(c, practiceId, step.id, { hidden }))} />
 			</div>
 			{step.measures.map((m) => (
-				<MeasureEditor key={m.id} measure={m} practiceId={practiceId} stepId={step.id} edit={edit} />
+				<MeasureEditor key={m.id} measure={m} practiceId={practiceId} stepId={step.id} edit={edit} markFieldValid={markFieldValid} />
 			))}
 		</div>
 	)
 }
 
-function MeasureEditor({ measure, practiceId, stepId, edit }: { measure: MeasureDef; practiceId: PracticeId; stepId: StepId | undefined; edit: Edit }) {
+function MeasureEditor({
+	measure,
+	practiceId,
+	stepId,
+	edit,
+	markFieldValid,
+}: {
+	measure: MeasureDef
+	practiceId: PracticeId
+	stepId: StepId | undefined
+	edit: Edit
+	markFieldValid: MarkFieldValid
+}) {
 	const { locale, messages } = useApp()
+	const fieldPrefix = `${practiceId}/${stepId ?? ''}/${measure.id}`
 	const allowed = measure.kind === 'count' ? (measure.allowed ?? []).join(', ') : ''
 	const [allowedText, setAllowedText] = useState(allowed)
 	const [allowedError, setAllowedError] = useState<string | null>(null)
@@ -581,8 +689,23 @@ function MeasureEditor({ measure, practiceId, stepId, edit }: { measure: Measure
 	const [seenAllowed, setSeenAllowed] = useState(allowed)
 	if (seenAllowed !== allowed) {
 		setSeenAllowed(allowed)
-		if (normalizeAllowed(allowedText) !== allowed) setAllowedText(allowed)
+		if (normalizeAllowed(allowedText) !== allowed) {
+			setAllowedText(allowed)
+			setAllowedError(null)
+		}
 	}
+	const allowedFieldKey = `${fieldPrefix}:allowed`
+	const allowedValid = allowedError === null
+	const markCb = useRef(markFieldValid)
+	useEffect(() => {
+		markCb.current = markFieldValid
+	})
+	useEffect(() => {
+		markCb.current(allowedFieldKey, allowedValid)
+	}, [allowedFieldKey, allowedValid])
+	useEffect(() => {
+		return () => markCb.current(allowedFieldKey, true)
+	}, [allowedFieldKey])
 	if (measure.kind === 'done')
 		return (
 			<div className="cat-measure">
@@ -597,14 +720,24 @@ function MeasureEditor({ measure, practiceId, stepId, edit }: { measure: Measure
 		<div className="cat-measure">
 			<p className="cat-measure-unit">{unitLabel(measure.unit, locale)}</p>
 			<div className="field-pair">
-				<NumberField label={messages.settings.defaultLabel} value={measure.default} onChange={(v) => edit((c) => updateMeasure(c, practiceId, stepId, measure.id, { default: v }))} />
+				<NumberField
+					label={messages.settings.defaultLabel}
+					value={measure.default}
+					integerOnly={false}
+					onChange={(v) => edit((c) => updateMeasure(c, practiceId, stepId, measure.id, { default: v }))}
+					onValidityChange={(valid) => markFieldValid(`${fieldPrefix}:default`, valid)}
+				/>
 				<div className="field">
 					<AllowedInput
 						text={allowedText}
+						invalid={allowedError !== null}
 						onChange={(text) => {
 							setAllowedText(text)
 							const parsed = parseAllowed(text, locale)
-							if (!parsed.ok) return setAllowedError(parsed.message)
+							if (!parsed.ok) {
+								setAllowedError(parsed.message)
+								return
+							}
 							setAllowedError(null)
 							edit((c) => updateMeasure(c, practiceId, stepId, measure.id, { allowed: parsed.allowed }))
 						}}
@@ -622,7 +755,7 @@ function normalizeAllowed(text: string): string | null {
 	return parsed.ok ? (parsed.allowed ?? []).join(', ') : null
 }
 
-function AllowedInput({ text, onChange }: { text: string; onChange: (t: string) => void }) {
+function AllowedInput({ text, invalid, onChange }: { text: string; invalid?: boolean; onChange: (t: string) => void }) {
 	const id = useId()
 	const { messages } = useApp()
 	return (
@@ -630,7 +763,15 @@ function AllowedInput({ text, onChange }: { text: string; onChange: (t: string) 
 			<label htmlFor={id} className="field-label">
 				{messages.settings.allowedValuesLabel}
 			</label>
-			<input id={id} className="text-input" value={text} placeholder={messages.common.anyPlaceholder} inputMode="numeric" onChange={(e) => onChange(e.currentTarget.value)} />
+			<input
+				id={id}
+				className="text-input"
+				value={text}
+				placeholder={messages.common.anyPlaceholder}
+				inputMode="text"
+				aria-invalid={invalid || undefined}
+				onChange={(e) => onChange(e.currentTarget.value)}
+			/>
 		</>
 	)
 }
@@ -658,6 +799,7 @@ function AddStepForm({ practiceId, edit }: { practiceId: PracticeId; edit: Edit 
 	const [name, setName] = useState('')
 	const [kind, setKind] = useState<string>('cycles')
 	const [def, setDef] = useState(1)
+	const [defValid, setDefValid] = useState(true)
 	const [open, setOpen] = useState(false)
 	if (!open)
 		return (
@@ -670,7 +812,7 @@ function AddStepForm({ practiceId, edit }: { practiceId: PracticeId; edit: Edit 
 			<TextField label={messages.settings.stepNameLabel} value={name} onChange={setName} testId="new-step-name" />
 			<div className="field-pair">
 				<MeasurePicker kind={kind} setKind={setKind} allowSteps={false} />
-				{kind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={def} onChange={setDef} />}
+				{kind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={def} integerOnly={false} onChange={setDef} onValidityChange={setDefValid} />}
 			</div>
 			<div className="preview-actions">
 				<button type="button" className="btn" onClick={() => setOpen(false)}>
@@ -679,10 +821,11 @@ function AddStepForm({ practiceId, edit }: { practiceId: PracticeId; edit: Edit 
 				<button
 					type="button"
 					className="btn btn-primary"
-					disabled={!name.trim()}
+					disabled={!name.trim() || (kind !== 'done' && !defValid)}
 					onClick={() => {
 						edit((c) => addStep(c, practiceId, name, toMeasure(kind, def)))
 						setName('')
+						setDefValid(true)
 						setOpen(false)
 					}}
 					data-testid="new-step-add"
@@ -701,10 +844,16 @@ function AddPracticeForm({ catalog, edit }: { catalog: Catalog; edit: Edit }) {
 	const [name, setName] = useState('')
 	const [kind, setKind] = useState<string>('minutes')
 	const [def, setDef] = useState(1)
+	const [defValid, setDefValid] = useState(true)
 	const [stepName, setStepName] = useState('')
 	const [stepKind, setStepKind] = useState<string>('cycles')
 	const [stepDef, setStepDef] = useState(1)
-	const ready = groupId !== '' && name.trim() !== '' && (kind !== 'steps' || stepName.trim() !== '')
+	const [stepDefValid, setStepDefValid] = useState(true)
+	const ready =
+		groupId !== '' &&
+		name.trim() !== '' &&
+		(kind === 'done' || kind === 'steps' || defValid) &&
+		(kind !== 'steps' || (stepName.trim() !== '' && (stepKind === 'done' || stepDefValid)))
 
 	if (!open)
 		return (
@@ -739,14 +888,14 @@ function AddPracticeForm({ catalog, edit }: { catalog: Catalog; edit: Edit }) {
 			<TextField label={messages.settings.practiceNameLabel} value={name} onChange={setName} testId="new-practice-name" />
 			<div className="field-pair">
 				<MeasurePicker kind={kind} setKind={setKind} allowSteps />
-				{kind !== 'done' && kind !== 'steps' && <NumberField label={messages.settings.defaultLabel} value={def} onChange={setDef} />}
+				{kind !== 'done' && kind !== 'steps' && <NumberField label={messages.settings.defaultLabel} value={def} integerOnly={false} onChange={setDef} onValidityChange={setDefValid} />}
 			</div>
 			{kind === 'steps' && (
 				<>
 					<TextField label={messages.settings.firstStepNameLabel} value={stepName} onChange={setStepName} />
 					<div className="field-pair">
 						<MeasurePicker kind={stepKind} setKind={setStepKind} allowSteps={false} />
-						{stepKind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={stepDef} onChange={setStepDef} />}
+						{stepKind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={stepDef} integerOnly={false} onChange={setStepDef} onValidityChange={setStepDefValid} />}
 					</div>
 				</>
 			)}

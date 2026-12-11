@@ -58,6 +58,7 @@ export class MiniAppStore {
 	private catalogDraft: CatalogDraft | null = null
 	private listeners = new Set<Listener>()
 	private initPromise: Promise<void> | null = null
+	private lastExportOutcome: 'shared' | 'copied' | null = null
 	private readonly storeFactory: () => Store
 	private readonly io: ControllerIO
 	private readonly syncChrome: boolean
@@ -66,15 +67,24 @@ export class MiniAppStore {
 		this.storeFactory = options?.storeFactory ?? (() => createWxStore())
 		this.io = options?.io ?? {
 			saveFile: async (file) => {
-				await exportFileInWeChat(file)
+				this.lastExportOutcome = await exportFileInWeChat(file)
 			},
 		}
 		this.syncChrome = options?.syncChrome ?? true
 	}
 
+	getLastExportOutcome(): 'shared' | 'copied' | null {
+		return this.lastExportOutcome
+	}
+
 	init(): Promise<void> {
 		if (!this.initPromise) {
-			this.initPromise = this.load()
+			const pending = this.load().finally(() => {
+				if (this.controller === null && this.initPromise === pending) {
+					this.initPromise = null
+				}
+			})
+			this.initPromise = pending
 		}
 		return this.initPromise
 	}
@@ -189,11 +199,26 @@ export class MiniAppStore {
 		}
 	}
 
-	/** Keeps WeChat native tabBar labels localized and shows the Sync alert badge when needed. */
+	/** Keeps WeChat native tabBar labels localized, hides tabBar during first-launch naming, and updates the Sync badge. */
 	syncTabBar(): void {
 		if (!this.syncChrome || typeof wx === 'undefined') return
 		const state = this.getState()
 		const m = state.messages
+		if (state.ready && state.controller?.device === null) {
+			try {
+				wx.hideTabBar?.({ animation: false, fail: () => {} })
+			} catch {
+				// Ignore when current page is not a tabBar page.
+			}
+			return
+		}
+		if (state.ready && state.controller?.device !== null) {
+			try {
+				wx.showTabBar?.({ animation: false, fail: () => {} })
+			} catch {
+				// Ignore when current page is not a tabBar page.
+			}
+		}
 		TAB_KEYS.forEach((key, index) => {
 			try {
 				wx.setTabBarItem({ index, text: m.tabs[key], fail: () => {} })
@@ -201,12 +226,13 @@ export class MiniAppStore {
 				// Ignore when current page is not a tabBar page.
 			}
 		})
+		const syncIndex = TAB_KEYS.indexOf('sync')
 		const alerts = state.controller ? state.controller.openConflicts.length + state.controller.duplicates.length : 0
 		try {
 			if (alerts > 0) {
-				wx.setTabBarBadge({ index: 3, text: String(alerts), fail: () => {} })
+				wx.setTabBarBadge({ index: syncIndex, text: alerts > 99 ? '99+' : String(alerts), fail: () => {} })
 			} else {
-				wx.removeTabBarBadge({ index: 3, fail: () => {} })
+				wx.removeTabBarBadge({ index: syncIndex, fail: () => {} })
 			}
 		} catch {
 			// Ignore when current page is not a tabBar page.

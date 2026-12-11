@@ -674,4 +674,35 @@ describe('Revisions whose parentRevisionId leads back to themselves', () => {
 		expect(plan.incoming).toEqual([restored])
 		expect(plan.changes).toContainEqual({ entryId: first.entryId, practiceId: 'sck', field: 'deleted', before: true, after: false })
 	})
+
+	it('reject an incoming Revision whose parentRevisionId belongs to another Entry', async () => {
+		const other = createEntry(shoonya('06:30'), laptop('2026-12-07T22:31:00.000Z'))
+		const cross = { ...other, revisionId: rid('r0000000000000099'), parentRevisionId: first.revisionId, recordedAt: utc('2026-12-07T22:40:00.000Z') }
+		const file = await roundTrip([cross])
+		const plan = planImport([first, other], file, SEED_CATALOG, phone('2026-12-08T01:00:00.000Z'))
+		expect(plan.incoming).toEqual([])
+		expect(plan.errors).toHaveLength(1)
+		expect(plan.errors[0]?.message).toContain(first.revisionId)
+	})
+})
+
+describe('re-importing a superseded spreadsheet edit after a later in-app edit', () => {
+	it('keeps the later in-app edit instead of re-applying the older spreadsheet edit', async () => {
+		const r1 = createEntry(sck(8, 'first'), phone('2026-12-07T22:00:00.000Z'))
+		const r2 = editEntry([r1], sck(8, 'updated note'), phone('2026-12-07T22:10:00.000Z'))
+		// Spreadsheet edits R1's Naga count from 8 to 6 while R2 is already current.
+		const csv = (await encodeLogCsv([r1], SEED_CATALOG)).replace(',8,', ',6,')
+		const parsed = await parseLogCsv(csv, SEED_CATALOG)
+		const firstImport = planImport([r1, r2], parsed, SEED_CATALOG, phone('2026-12-07T22:20:00.000Z'))
+		expect(firstImport.spreadsheetEdits).toHaveLength(1)
+		const r3 = firstImport.spreadsheetEdits[0]!
+		expect(r3.values[NAGA]).toBe(6)
+		expect(r3.note).toBe('updated note')
+
+		// Practitioner later edits R3 in-app to 4 repetitions, then re-imports the old CSV.
+		const r4 = editEntry([r1, r2, r3], sck(4, 'updated note'), phone('2026-12-07T22:30:00.000Z'))
+		const reimport = planImport([r1, r2, r3, r4], parsed, SEED_CATALOG, phone('2026-12-07T22:40:00.000Z'))
+		expect(reimport.spreadsheetEdits).toEqual([])
+		expect(reimport.unchangedEditedRows).toBe(1)
+	})
 })

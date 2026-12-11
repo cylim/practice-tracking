@@ -23,32 +23,32 @@
       {
         "pagePath": "pages/today/today",
         "text": "今日",
-        "iconPath": "assets/icons/today.png",
-        "selectedIconPath": "assets/icons/today-active.png"
+        "iconPath": "@tabTodayIcon",
+        "selectedIconPath": "@tabTodaySelectedIcon"
       },
       {
         "pagePath": "pages/history/history",
         "text": "历史",
-        "iconPath": "assets/icons/history.png",
-        "selectedIconPath": "assets/icons/history-active.png"
+        "iconPath": "@tabHistoryIcon",
+        "selectedIconPath": "@tabHistorySelectedIcon"
       },
       {
         "pagePath": "pages/stats/stats",
         "text": "统计",
-        "iconPath": "assets/icons/stats.png",
-        "selectedIconPath": "assets/icons/stats-active.png"
+        "iconPath": "@tabStatsIcon",
+        "selectedIconPath": "@tabStatsSelectedIcon"
       },
       {
         "pagePath": "pages/sync/sync",
         "text": "同步",
-        "iconPath": "assets/icons/sync.png",
-        "selectedIconPath": "assets/icons/sync-active.png"
+        "iconPath": "@tabSyncIcon",
+        "selectedIconPath": "@tabSyncSelectedIcon"
       },
       {
         "pagePath": "pages/settings/settings",
         "text": "设置",
-        "iconPath": "assets/icons/settings.png",
-        "selectedIconPath": "assets/icons/settings-active.png"
+        "iconPath": "@tabSettingsIcon",
+        "selectedIconPath": "@tabSettingsSelectedIcon"
       }
     ]
   },
