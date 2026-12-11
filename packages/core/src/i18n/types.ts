@@ -231,6 +231,7 @@ export interface Messages {
 		readonly exportedLogToast: string
 		readonly exportedConfigToast: string
 		readonly copiedToClipboardToast: string
+		readonly fileTooLarge: (maxMb: number, actualMb: number) => string
 		readonly exportHintWeb: string
 		readonly exportHintMini: string
 		readonly importSection: string

@@ -475,6 +475,8 @@ const DUPLICATE_WINDOW_MS = 30 * 60 * 1000
  * Live Entries of the same Practice whose performedAt are within 30 minutes and whose
  * first Revisions came from different devices, minus pairs already answered through pairedWith.
  * Devices differ by deviceId, so a renamed device never pairs with itself.
+ * When `precomputedLive` is provided, it must contain the exact live Entries of `revisions`
+ * sorted ascending by `instant(performedAt)`, as returned by `currentEntries` or `entriesFromWinners`.
  */
 export function findDuplicates(revisions: readonly Revision[], precomputedLive?: readonly Entry[]): DuplicatePair[] {
 	const firstDevice = new Map<EntryId, Revision>()

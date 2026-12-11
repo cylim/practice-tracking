@@ -359,6 +359,14 @@ function EntryFormBody({
 		return next
 	}
 
+	const resolveSingleSubmission = (): { readonly draft: EntryDraft; readonly warning: string | null } | null => {
+		const resolvedWhen = resolveSingleWhen()
+		const resolvedTime = resolvedWhen === toInputValue(originalTime) ? originalTime : fromInputValue(resolvedWhen)
+		if (!resolvedTime) return null
+		const draft: EntryDraft = { practiceId, performedAt: resolvedTime, values, note: note.trim() }
+		return { draft, warning: warmupWarning(draft, others, locale) }
+	}
+
 	const save = async (e: FormEvent) => {
 		e.preventDefault()
 		if (mode === 'batch' && !entry) {
@@ -381,22 +389,19 @@ function EntryFormBody({
 			}
 			return
 		}
-		const resolvedWhen = resolveSingleWhen()
-		const resolvedTime = resolvedWhen === toInputValue(originalTime) ? originalTime : fromInputValue(resolvedWhen)
-		const resolvedDraft: EntryDraft | null = resolvedTime ? { practiceId, performedAt: resolvedTime, values, note: note.trim() } : null
-		if (!resolvedDraft) return setError(messages.entryForm.invalidDateError)
-		const resolvedWarning = warmupWarning(resolvedDraft, others, locale)
+		const resolved = resolveSingleSubmission()
+		if (!resolved) return setError(messages.entryForm.invalidDateError)
 		setSaving(true)
 		setError(null)
 		try {
 			if (entry) {
-				await app.editEntry(entry.entryId, resolvedDraft)
+				await app.editEntry(entry.entryId, resolved.draft)
 				toast({ message: messages.entryForm.savedToast(practiceName) })
 			} else {
-				const revision = await app.logEntry(resolvedDraft)
+				const revision = await app.logEntry(resolved.draft)
 				toast({
 					message: messages.entryForm.loggedToast(practiceName),
-					...(resolvedWarning ? { detail: resolvedWarning } : {}),
+					...(resolved.warning ? { detail: resolved.warning } : {}),
 					action: { label: messages.common.undo, run: () => app.deleteEntry(revision.entryId) },
 				})
 			}
@@ -409,21 +414,20 @@ function EntryFormBody({
 
 	const saveAndAddAnother = async () => {
 		if (entry || mode !== 'single') return
-		const resolvedWhen = resolveSingleWhen()
-		const resolvedTime = resolvedWhen === toInputValue(originalTime) ? originalTime : fromInputValue(resolvedWhen)
-		const resolvedDraft: EntryDraft | null = resolvedTime ? { practiceId, performedAt: resolvedTime, values, note: note.trim() } : null
-		if (!resolvedDraft) return setError(messages.entryForm.invalidDateError)
-		const resolvedWarning = warmupWarning(resolvedDraft, others, locale)
+		const resolved = resolveSingleSubmission()
+		if (!resolved) return setError(messages.entryForm.invalidDateError)
 		setSaving(true)
 		setError(null)
 		try {
-			const revision = await app.logEntry(resolvedDraft)
+			const revision = await app.logEntry(resolved.draft)
 			toast({
 				message: messages.entryForm.loggedToast(practiceName),
-				...(resolvedWarning ? { detail: resolvedWarning } : {}),
+				...(resolved.warning ? { detail: resolved.warning } : {}),
 				action: { label: messages.common.undo, run: () => app.deleteEntry(revision.entryId) },
 			})
 			setWhen((current) => bumpInputTime(current, 5))
+			setHourDraft((d) => (d !== null && d.length === 1 ? d : null))
+			setMinuteDraft((d) => (d !== null && d.length === 1 ? d : null))
 			setNote('')
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err))

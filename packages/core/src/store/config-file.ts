@@ -104,7 +104,7 @@ export function parseConfigJson(text: string, current: Config, locale: Locale = 
 	uniqueIds(practices, (id) => msg.duplicatePractice(id), errors)
 	const practiceIds = new Set(practices.map((p) => p.id))
 	const importedKeys = parseList(raw.catalog.measureKeys, 'catalog.measureKeys', errors, msg, (k, i) => {
-		if (typeof k === 'string' && k !== '') return k as MeasureKey
+		if (typeof k === 'string' && k.trim() !== '' && k === k.trim()) return k as MeasureKey
 		errors.push(msg.invalidMeasureKey(i + 1, show(k)))
 		return undefined
 	})

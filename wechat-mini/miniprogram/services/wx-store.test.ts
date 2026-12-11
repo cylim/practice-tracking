@@ -131,7 +131,7 @@ describe('createWxStore', () => {
 		await expect(corrupted.allRevisions()).rejects.toThrow(/corrupted/i)
 	})
 
-	it('does not cache transient filesystem read failures as empty history', async () => {
+	it('does not cache transient filesystem read failures as an empty Log', async () => {
 		const existing = rev('r0000000000000001')
 		let shouldFail = true
 		const files = new Map<string, string>([['practice-revisions.json', JSON.stringify([existing])]])

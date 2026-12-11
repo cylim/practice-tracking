@@ -239,4 +239,21 @@ describe('createPracticeController', () => {
 		expect(snap.revisions).toHaveLength(1)
 		expect(snap.device?.lastExportedAt).not.toBeNull()
 	})
+
+	it('uses the latest stored device name when logging after another tab renames the device', async () => {
+		const device: DeviceSettings = { deviceName: 'phone', deviceId: 'd0000000001' as DeviceId, lastExportedAt: null }
+		const store = createMemoryStore({ device })
+		let snap = await loadSnapshot(store, 'en')
+		const ctrl = createPracticeController(
+			snap,
+			(patch) => {
+				snap = { ...snap, ...patch }
+			},
+			{ saveFile: () => {} },
+		)
+		await store.setDevice({ ...device, deviceName: 'pixel' })
+		const created = await ctrl.logEntry(shoonyaDraft())
+		expect(created.device).toBe('pixel')
+		expect(snap.device?.deviceName).toBe('pixel')
+	})
 })

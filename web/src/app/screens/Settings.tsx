@@ -142,6 +142,7 @@ function NumberField({
 	onChange,
 	onValidityChange,
 	min = 0,
+	integerOnly = true,
 	testId,
 }: {
 	label: string
@@ -149,6 +150,7 @@ function NumberField({
 	onChange: (v: number) => void
 	onValidityChange?: (valid: boolean) => void
 	min?: number
+	integerOnly?: boolean
 	testId?: string
 }) {
 	const id = useId()
@@ -160,7 +162,7 @@ function NumberField({
 		setText(String(value))
 	}
 	const parsed = Number(text)
-	const valid = text !== '' && Number.isInteger(parsed) && parsed >= min
+	const valid = text !== '' && Number.isFinite(parsed) && parsed >= min && (!integerOnly || Number.isInteger(parsed))
 	const validityCb = useRef(onValidityChange)
 	useEffect(() => {
 		validityCb.current = onValidityChange
@@ -180,7 +182,8 @@ function NumberField({
 				id={id}
 				className="text-input"
 				type="number"
-				inputMode="numeric"
+				inputMode={integerOnly ? 'numeric' : 'decimal'}
+				step={integerOnly ? 1 : 'any'}
 				min={min}
 				value={text}
 				aria-invalid={!valid || undefined}
@@ -189,7 +192,7 @@ function NumberField({
 					const t = e.currentTarget.value
 					setText(t)
 					const n = Number(t)
-					const ok = t !== '' && Number.isInteger(n) && n >= min
+					const ok = t !== '' && Number.isFinite(n) && n >= min && (!integerOnly || Number.isInteger(n))
 					if (ok) onChange(n)
 				}}
 			/>
@@ -691,6 +694,18 @@ function MeasureEditor({
 			setAllowedError(null)
 		}
 	}
+	const allowedFieldKey = `${fieldPrefix}:allowed`
+	const allowedValid = allowedError === null
+	const markCb = useRef(markFieldValid)
+	useEffect(() => {
+		markCb.current = markFieldValid
+	})
+	useEffect(() => {
+		markCb.current(allowedFieldKey, allowedValid)
+	}, [allowedFieldKey, allowedValid])
+	useEffect(() => {
+		return () => markCb.current(allowedFieldKey, true)
+	}, [allowedFieldKey])
 	if (measure.kind === 'done')
 		return (
 			<div className="cat-measure">
@@ -708,6 +723,7 @@ function MeasureEditor({
 				<NumberField
 					label={messages.settings.defaultLabel}
 					value={measure.default}
+					integerOnly={false}
 					onChange={(v) => edit((c) => updateMeasure(c, practiceId, stepId, measure.id, { default: v }))}
 					onValidityChange={(valid) => markFieldValid(`${fieldPrefix}:default`, valid)}
 				/>
@@ -720,11 +736,9 @@ function MeasureEditor({
 							const parsed = parseAllowed(text, locale)
 							if (!parsed.ok) {
 								setAllowedError(parsed.message)
-								markFieldValid(`${fieldPrefix}:allowed`, false)
 								return
 							}
 							setAllowedError(null)
-							markFieldValid(`${fieldPrefix}:allowed`, true)
 							edit((c) => updateMeasure(c, practiceId, stepId, measure.id, { allowed: parsed.allowed }))
 						}}
 					/>
@@ -798,7 +812,7 @@ function AddStepForm({ practiceId, edit }: { practiceId: PracticeId; edit: Edit 
 			<TextField label={messages.settings.stepNameLabel} value={name} onChange={setName} testId="new-step-name" />
 			<div className="field-pair">
 				<MeasurePicker kind={kind} setKind={setKind} allowSteps={false} />
-				{kind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={def} onChange={setDef} onValidityChange={setDefValid} />}
+				{kind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={def} integerOnly={false} onChange={setDef} onValidityChange={setDefValid} />}
 			</div>
 			<div className="preview-actions">
 				<button type="button" className="btn" onClick={() => setOpen(false)}>
@@ -874,14 +888,14 @@ function AddPracticeForm({ catalog, edit }: { catalog: Catalog; edit: Edit }) {
 			<TextField label={messages.settings.practiceNameLabel} value={name} onChange={setName} testId="new-practice-name" />
 			<div className="field-pair">
 				<MeasurePicker kind={kind} setKind={setKind} allowSteps />
-				{kind !== 'done' && kind !== 'steps' && <NumberField label={messages.settings.defaultLabel} value={def} onChange={setDef} onValidityChange={setDefValid} />}
+				{kind !== 'done' && kind !== 'steps' && <NumberField label={messages.settings.defaultLabel} value={def} integerOnly={false} onChange={setDef} onValidityChange={setDefValid} />}
 			</div>
 			{kind === 'steps' && (
 				<>
 					<TextField label={messages.settings.firstStepNameLabel} value={stepName} onChange={setStepName} />
 					<div className="field-pair">
 						<MeasurePicker kind={stepKind} setKind={setStepKind} allowSteps={false} />
-						{stepKind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={stepDef} onChange={setStepDef} onValidityChange={setStepDefValid} />}
+						{stepKind !== 'done' && <NumberField label={messages.settings.defaultLabel} value={stepDef} integerOnly={false} onChange={setStepDef} onValidityChange={setStepDefValid} />}
 					</div>
 				</>
 			)}

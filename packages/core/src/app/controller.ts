@@ -107,16 +107,20 @@ export function createPracticeController(
 		if (!d) throw new Error('Name this device before logging.')
 		return { now: new Date(), device: d.deviceName, deviceId: d.deviceId }
 	}
-	const ctx = (): WriteContext => ctxFor(device)
 	const history = (entryId: EntryId) => revisions.filter((r) => r.entryId === entryId)
 	const winners = winningRevisions(revisions)
 	const liveEntries = entriesFromWinners(winners)
 	const conflicts = findConflicts(revisions)
 
-	const reviseEntries = async <T extends readonly Revision[]>(entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => T): Promise<T> => {
+	const reviseEntries = async <T extends readonly Revision[]>(
+		entryIds: readonly EntryId[],
+		build: (historyOf: (entryId: EntryId) => Revision[], writeCtx: WriteContext) => T,
+	): Promise<T> => {
+		const latestDevice = (await store.getDevice()) ?? device
+		const writeCtx = ctxFor(latestDevice)
 		let result: T
 		try {
-			result = await store.reviseEntries(entryIds, build)
+			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, writeCtx))
 		} catch (err) {
 			try {
 				set({ revisions: await store.allRevisions() })
@@ -125,11 +129,13 @@ export function createPracticeController(
 			}
 			throw err
 		}
-		set({ revisions: await store.allRevisions() })
+		set({ revisions: await store.allRevisions(), ...(latestDevice && latestDevice !== device ? { device: latestDevice } : {}) })
 		return result
 	}
-	const reviseEntry = async (entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => Revision): Promise<Revision> =>
-		(await reviseEntries(entryIds, (historyOf) => [build(historyOf)] as const))[0]
+	const reviseEntry = async (
+		entryIds: readonly EntryId[],
+		build: (historyOf: (entryId: EntryId) => Revision[], writeCtx: WriteContext) => Revision,
+	): Promise<Revision> => (await reviseEntries(entryIds, (historyOf, writeCtx) => [build(historyOf, writeCtx)] as const))[0]
 	const saveConfig = async (next: Config) => {
 		await store.setConfig(next)
 		set({ config: next })
@@ -154,21 +160,19 @@ export function createPracticeController(
 		openConflicts: conflicts.filter((c) => c.losing.length > 0),
 		duplicates: findDuplicates(revisions, liveEntries),
 		history,
-		logEntry: (draft) => reviseEntry([], () => revise.createEntry(draft, ctx())),
+		logEntry: (draft) => reviseEntry([], (_historyOf, writeCtx) => revise.createEntry(draft, writeCtx)),
 		logEntries: async (drafts) => {
 			if (drafts.length === 0) return []
-			return reviseEntries([], () => {
-				const base = ctx()
-				return drafts.map((draft, i) => revise.createEntry(draft, { ...base, now: new Date(base.now.getTime() + i) }))
-			})
+			return reviseEntries([], (_historyOf, base) =>
+				drafts.map((draft, i) => revise.createEntry(draft, { ...base, now: new Date(base.now.getTime() + i) })),
+			)
 		},
-		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf) => revise.editEntry(historyOf(entryId), draft, ctx())),
-		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf) => revise.deleteEntry(historyOf(entryId), ctx())),
+		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf, writeCtx) => revise.editEntry(historyOf(entryId), draft, writeCtx)),
+		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf, writeCtx) => revise.deleteEntry(historyOf(entryId), writeCtx)),
 		deleteEntries: async (entryIds) => {
 			const uniqueIds = [...new Set(entryIds)]
 			if (uniqueIds.length === 0) return []
-			return reviseEntries(uniqueIds, (historyOf) => {
-				const base = ctx()
+			return reviseEntries(uniqueIds, (historyOf, base) => {
 				const out: Revision[] = []
 				for (const id of uniqueIds) {
 					const hist = historyOf(id)
@@ -179,9 +183,9 @@ export function createPracticeController(
 				return out
 			})
 		},
-		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf) => revise.restoreRevision(historyOf(entryId), revisionId, ctx())),
+		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf, writeCtx) => revise.restoreRevision(historyOf(entryId), revisionId, writeCtx)),
 		answerDuplicate: (pair, answer) =>
-			reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => revise.answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),
+			reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf, writeCtx) => revise.answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, writeCtx)),
 		saveConfig,
 		setDeviceName: async (name) => {
 			const trimmed = name.trim()

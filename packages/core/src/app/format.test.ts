@@ -279,10 +279,12 @@ describe('date validation, month shifting, and backfilling helpers', () => {
 		expect(practiceDefaultSummary(practice('sck'), 'zh-CN')).toBe('8 个步骤')
 	})
 
-	it('carries 60 rounded seconds into the next whole minute and keeps negative remainder non-negative', () => {
+	it('carries 60 rounded seconds into the next whole minute and formats signed negative durations cleanly', () => {
 		expect(formatMinutes(15.995, 'en')).toBe('16 min')
 		expect(formatMinutes(15.995, 'zh-CN')).toBe('16 分钟')
 		expect(formatMinutes(0.995, 'en')).toBe('1 min')
-		expect(formatMinutes(-0.25, 'en')).toBe('-1 min 45 s')
+		expect(formatMinutes(-0.25, 'en')).toBe('-0 min 15 s')
+		expect(formatMinutes(-1.25, 'en')).toBe('-1 min 15 s')
+		expect(formatMinutes(-0.001, 'en')).toBe('0 min')
 	})
 })

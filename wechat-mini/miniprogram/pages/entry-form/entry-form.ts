@@ -147,6 +147,7 @@ Page({
 	selectedDays: new Set<LocalDate>(),
 
 	onLoad(query: Record<string, string | undefined>) {
+		this.numberDrafts = new Map()
 		this.unsubscribe = appStore.subscribe(() => {
 			this.syncToast()
 			const revCount = appStore.getState().controller?.revisions.length ?? -1
@@ -246,6 +247,7 @@ Page({
 	},
 
 	onUnload() {
+		this.numberDrafts.clear()
 		this.unsubscribe?.()
 		this.unsubscribe = null
 	},
@@ -787,6 +789,7 @@ Page({
 				actionLabel: m.common.undo,
 				actionRun: () => appStore.getState().controller?.deleteEntry(rev.entryId),
 			})
+			this.numberDrafts.clear()
 			const bumped = bumpInputTime(`${this.data.dateStr}T${this.data.timeStr}`, 5)
 			this.setData({ saving: false, dateStr: bumped.slice(0, 10), timeStr: bumped.slice(11, 16), note: '' })
 			this.rebuildView()

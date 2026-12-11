@@ -252,6 +252,7 @@ export const ZH_CN_MESSAGES: Messages = {
 		exportedLogToast: '已导出日志 CSV',
 		exportedConfigToast: '已导出配置 JSON',
 		copiedToClipboardToast: '已复制到剪贴板',
+		fileTooLarge: (maxMb, actualMb) => `文件过大（${actualMb} MB），最大支持 ${maxMb} MB。`,
 		exportHintWeb: '在另一台设备上打开并导入这些文件。配置包含目录、默认值和每日计划，设备名称仅保留在当前设备。',
 		exportHintMini: '可将导出的文件发送到「文件传输助手」或微信聊天，以便在电脑或其他设备导入。配置包含目录、默认值和每日计划。',
 		importSection: '导入',

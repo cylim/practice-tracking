@@ -330,7 +330,7 @@ Page({
 		if (!state.controller) return
 		this.setData({ logError: '', logReplanned: false })
 		try {
-			const picked = await pickFileFromWeChatChat(['csv', 'txt'])
+			const picked = await pickFileFromWeChatChat(['csv', 'txt'], state.locale)
 			if (!picked) return
 			this.rawLogPreview = await state.controller.planLogImportBytes(picked.name, picked.bytes)
 			this.setData({ showPasteCsv: false })
@@ -400,7 +400,7 @@ Page({
 		if (!state.controller) return
 		this.setData({ configError: '' })
 		try {
-			const picked = await pickFileFromWeChatChat(['json'])
+			const picked = await pickFileFromWeChatChat(['json'], state.locale)
 			if (!picked) return
 			const text = decodeFileBytes(picked.bytes).text
 			this.rawConfigPreview = state.controller.planConfigImportText(picked.name, text)

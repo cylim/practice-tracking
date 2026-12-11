@@ -4,7 +4,8 @@
 // wx storage. Writes serialize through an in-memory promise queue to keep Store semantics atomic.
 import { isLocale, SEED_CONFIG, type Config, type DeviceSettings, type EntryId, type Locale, type Revision, type Store } from '../core/index'
 
-const REVISIONS_FILENAME = 'practice-revisions.json'
+export const REVISIONS_FILENAME = 'practice-revisions.json'
+export const REVISIONS_TMP_FILENAME = `${REVISIONS_FILENAME}.tmp`
 const KEY_REVISIONS_FALLBACK = 'pt:revisions'
 const KEY_CONFIG = 'pt:config'
 const KEY_DEVICE = 'pt:device'
@@ -48,7 +49,7 @@ export function createDefaultWxAdapter(): WxStorageAdapter {
 					writeFileText(fileName: string, content: string): void {
 						const path = `${userDataPath}/${fileName}`
 						if (typeof fs.renameSync === 'function') {
-							const tmpPath = `${path}.tmp`
+							const tmpPath = fileName === REVISIONS_FILENAME ? `${userDataPath}/${REVISIONS_TMP_FILENAME}` : `${path}.tmp`
 							fs.writeFileSync(tmpPath, content, 'utf8')
 							fs.renameSync(tmpPath, path)
 							return

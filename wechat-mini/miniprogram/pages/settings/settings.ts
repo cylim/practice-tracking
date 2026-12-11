@@ -458,6 +458,22 @@ Page({
 		if (Number.isInteger(n) && n >= 1) this.setData({ 'routineDraft.mandalaDays': n })
 	},
 
+	async saveRoutines(next: readonly Routine[], toastMessage: string, toastDetail?: string, onSaved?: () => void) {
+		const state = appStore.getState()
+		const app = state.controller
+		if (!app || this.routineSaving) return
+		this.routineSaving = true
+		try {
+			await app.saveConfig({ ...app.config, routines: next })
+			appStore.showToast({ message: toastMessage, ...(toastDetail ? { detail: toastDetail } : {}) })
+			onSaved?.()
+		} catch (err) {
+			appStore.showToast({ message: state.messages.common.couldNotSave, detail: err instanceof Error ? err.message : String(err) })
+		} finally {
+			this.routineSaving = false
+		}
+	},
+
 	async onSaveRoutine() {
 		const state = appStore.getState()
 		const app = state.controller
@@ -477,55 +493,35 @@ Page({
 			...(d.mandala ? { mandala: { startDate: d.mandalaStart, days: d.mandalaDays } } : {}),
 		}
 		const next = existing ? app.config.routines.map((r) => (r.id === existing.id ? routine : r)) : [...app.config.routines, routine]
-		if (this.routineSaving) return
-		this.routineSaving = true
-		try {
-			await app.saveConfig({ ...app.config, routines: next })
-			appStore.showToast({ message: existing ? state.messages.settings.routineSavedToast : state.messages.settings.routineAddedToast })
-			this.setData({ editingRoutineId: '', routineSinceEnd: '', routineError: '' })
-		} catch (err) {
-			appStore.showToast({ message: state.messages.common.couldNotSave, detail: err instanceof Error ? err.message : String(err) })
-		} finally {
-			this.routineSaving = false
-		}
+		await this.saveRoutines(
+			next,
+			existing ? state.messages.settings.routineSavedToast : state.messages.settings.routineAddedToast,
+			undefined,
+			() => this.setData({ editingRoutineId: '', routineSinceEnd: '', routineError: '' }),
+		)
 	},
 
 	async onDeactivateRoutine(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { id: string }>) {
 		const state = appStore.getState()
 		const app = state.controller
-		if (!app || this.routineSaving) return
+		if (!app) return
 		const id = e.currentTarget.dataset.id
 		const day = today(new Date())
 		const target = app.config.routines.find((r) => r.id === id)
 		const notStarted = target ? target.since > day : false
-		this.routineSaving = true
-		try {
-			await app.saveConfig({ ...app.config, routines: endRoutine(app.config.routines, id, day) })
-			appStore.showToast({
-				message: notStarted ? state.messages.settings.routineRemovedToast : state.messages.settings.routineDeactivatedToast,
-				...(notStarted ? {} : { detail: state.messages.settings.routineDeactivatedDetail }),
-			})
-		} catch (err) {
-			appStore.showToast({ message: state.messages.common.couldNotSave, detail: err instanceof Error ? err.message : String(err) })
-		} finally {
-			this.routineSaving = false
-		}
+		await this.saveRoutines(
+			endRoutine(app.config.routines, id, day),
+			notStarted ? state.messages.settings.routineRemovedToast : state.messages.settings.routineDeactivatedToast,
+			notStarted ? undefined : state.messages.settings.routineDeactivatedDetail,
+		)
 	},
 
 	async onTurnOnRoutine(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { id: string }>) {
 		const state = appStore.getState()
 		const app = state.controller
-		if (!app || this.routineSaving) return
+		if (!app) return
 		const day = today(new Date())
-		this.routineSaving = true
-		try {
-			await app.saveConfig({ ...app.config, routines: turnRoutineBackOn(app.config.routines, e.currentTarget.dataset.id, day) })
-			appStore.showToast({ message: state.messages.settings.routineBackOnToast })
-		} catch (err) {
-			appStore.showToast({ message: state.messages.common.couldNotSave, detail: err instanceof Error ? err.message : String(err) })
-		} finally {
-			this.routineSaving = false
-		}
+		await this.saveRoutines(turnRoutineBackOn(app.config.routines, e.currentTarget.dataset.id, day), state.messages.settings.routineBackOnToast)
 	},
 
 	// ---- Catalog Editor ----

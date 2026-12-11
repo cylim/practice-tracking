@@ -294,5 +294,8 @@ describe('parseConfigJson stricter validation', () => {
 		const paddedId = parseConfigJson(seedWith(['catalog.groups.+', { id: ' extra ', name: 'Extra' }]), SEED_CONFIG)
 		expect(paddedId.ok).toBe(false)
 		if (!paddedId.ok) expect(paddedId.errors.some((e) => /id/i.test(e))).toBe(true)
+
+		const paddedKey = parseConfigJson(seedWith(['catalog.measureKeys', [' shoonya/minutes ']]), SEED_CONFIG)
+		expect(paddedKey.ok).toBe(false)
 	})
 })

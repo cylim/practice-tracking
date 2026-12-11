@@ -911,6 +911,7 @@ var EN_MESSAGES = {
 		exportedLogToast: "Exported Log CSV",
 		exportedConfigToast: "Exported Config JSON",
 		copiedToClipboardToast: "Copied to clipboard",
+		fileTooLarge: (maxMb, actualMb) => `File is too large (${actualMb} MB). The limit is ${maxMb} MB.`,
 		exportHintWeb: "Open the files on your other device and import them there. Config holds your Catalog, Defaults, and Routines. The device name stays here.",
 		exportHintMini: "Send the exported file to File Transfer Assistant or another chat to sync with your other devices. Config holds your Catalog, Defaults, and Routines.",
 		importSection: "Import",
@@ -1185,7 +1186,7 @@ var EN_MESSAGES = {
 		duplicateMeasureId: (where, id) => `${where}: measure id "${id}" appears more than once`,
 		multipliesNotInOwner: (where, target, ownerKind) => `${where}: multiplies "${target}", which is not a measure of the same ${ownerKind}`,
 		multipliesSelf: (where, id) => `${where}: measure "${id}" cannot multiply itself`,
-		practiceBothMeasuresAndSteps: (where) => `${where}: a Practice cannot have both measures and steps`,
+		practiceBothMeasuresAndSteps: (where) => `${where}: a Practice cannot have both measures and Steps`,
 		measureMustBeObject: (where, got) => `${where}: measure must be an object, got ${got}`,
 		invalidMeasureId: (where, got) => `${where}: measure id must be a non-empty text without "/", got ${got}`,
 		invalidDoneDefault: (where, got) => `${where}: a done measure's default must be 0 or 1, got ${got}`,
@@ -1514,6 +1515,7 @@ var ZH_CN_MESSAGES = {
 		exportedLogToast: "已导出日志 CSV",
 		exportedConfigToast: "已导出配置 JSON",
 		copiedToClipboardToast: "已复制到剪贴板",
+		fileTooLarge: (maxMb, actualMb) => `文件过大（${actualMb} MB），最大支持 ${maxMb} MB。`,
 		exportHintWeb: "在另一台设备上打开并导入这些文件。配置包含目录、默认值和每日计划，设备名称仅保留在当前设备。",
 		exportHintMini: "可将导出的文件发送到「文件传输助手」或微信聊天，以便在电脑或其他设备导入。配置包含目录、默认值和每日计划。",
 		importSection: "导入",
@@ -3186,6 +3188,8 @@ var DUPLICATE_WINDOW_MS = 18e5;
 * Live Entries of the same Practice whose performedAt are within 30 minutes and whose
 * first Revisions came from different devices, minus pairs already answered through pairedWith.
 * Devices differ by deviceId, so a renamed device never pairs with itself.
+* When `precomputedLive` is provided, it must contain the exact live Entries of `revisions`
+* sorted ascending by `instant(performedAt)`, as returned by `currentEntries` or `entriesFromWinners`.
 */
 function findDuplicates(revisions, precomputedLive) {
 	const firstDevice = /* @__PURE__ */ new Map();
@@ -3312,7 +3316,7 @@ function parseConfigJson(text, current, locale = "en") {
 	uniqueIds(practices, (id) => msg.duplicatePractice(id), errors);
 	const practiceIds = new Set(practices.map((p) => p.id));
 	const importedKeys = parseList(raw.catalog.measureKeys, "catalog.measureKeys", errors, msg, (k, i) => {
-		if (typeof k === "string" && k !== "") return k;
+		if (typeof k === "string" && k.trim() !== "" && k === k.trim()) return k;
 		errors.push(msg.invalidMeasureKey(i + 1, show(k)));
 	});
 	const routines = parseList(raw.routines, "routines", errors, msg, (r, i) => parseRoutine(r, i, practiceIds, errors, msg));
@@ -4084,9 +4088,11 @@ function formatPeriod(period, locale = "en") {
 /** Formats total minutes for the EntryForm summary, such as "16 min 15 s" or "16 分 15 秒". */
 function formatMinutes(minutes, locale = "en") {
 	const totalSeconds = Math.round(minutes * 60);
-	const whole = Math.floor(totalSeconds / 60);
-	const seconds = totalSeconds - whole * 60;
-	return getMessages(locale).format.formatMinutes(whole, seconds);
+	const sign = totalSeconds < 0 ? "-" : "";
+	const abs = Math.abs(totalSeconds);
+	const whole = Math.floor(abs / 60);
+	const seconds = abs % 60;
+	return `${sign}${getMessages(locale).format.formatMinutes(whole, seconds)}`;
 }
 /** The value for an `<input type="datetime-local">`: the Entry's own wall-clock time. */
 function toInputValue(t) {
@@ -4441,25 +4447,30 @@ function createPracticeController(data, set, io) {
 			deviceId: d.deviceId
 		};
 	};
-	const ctx = () => ctxFor(device);
 	const history = (entryId) => revisions.filter((r) => r.entryId === entryId);
 	const winners = winningRevisions(revisions);
 	const liveEntries = entriesFromWinners(winners);
 	const conflicts = findConflicts(revisions);
 	const reviseEntries = async (entryIds, build) => {
+		var _await$store$getDevic;
+		const latestDevice = (_await$store$getDevic = await store.getDevice()) !== null && _await$store$getDevic !== void 0 ? _await$store$getDevic : device;
+		const writeCtx = ctxFor(latestDevice);
 		let result;
 		try {
-			result = await store.reviseEntries(entryIds, build);
+			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, writeCtx));
 		} catch (err) {
 			try {
 				set({ revisions: await store.allRevisions() });
 			} catch {}
 			throw err;
 		}
-		set({ revisions: await store.allRevisions() });
+		set({
+			revisions: await store.allRevisions(),
+			...latestDevice && latestDevice !== device ? { device: latestDevice } : {}
+		});
 		return result;
 	};
-	const reviseEntry = async (entryIds, build) => (await reviseEntries(entryIds, (historyOf) => [build(historyOf)]))[0];
+	const reviseEntry = async (entryIds, build) => (await reviseEntries(entryIds, (historyOf, writeCtx) => [build(historyOf, writeCtx)]))[0];
 	const saveConfig = async (next) => {
 		await store.setConfig(next);
 		set({ config: next });
@@ -4483,24 +4494,20 @@ function createPracticeController(data, set, io) {
 		openConflicts: conflicts.filter((c) => c.losing.length > 0),
 		duplicates: findDuplicates(revisions, liveEntries),
 		history,
-		logEntry: (draft) => reviseEntry([], () => createEntry(draft, ctx())),
+		logEntry: (draft) => reviseEntry([], (_historyOf, writeCtx) => createEntry(draft, writeCtx)),
 		logEntries: async (drafts) => {
 			if (drafts.length === 0) return [];
-			return reviseEntries([], () => {
-				const base = ctx();
-				return drafts.map((draft, i) => createEntry(draft, {
-					...base,
-					now: new Date(base.now.getTime() + i)
-				}));
-			});
+			return reviseEntries([], (_historyOf, base) => drafts.map((draft, i) => createEntry(draft, {
+				...base,
+				now: new Date(base.now.getTime() + i)
+			})));
 		},
-		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf) => editEntry(historyOf(entryId), draft, ctx())),
-		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf) => deleteEntry(historyOf(entryId), ctx())),
+		editEntry: (entryId, draft) => reviseEntry([entryId], (historyOf, writeCtx) => editEntry(historyOf(entryId), draft, writeCtx)),
+		deleteEntry: (entryId) => reviseEntry([entryId], (historyOf, writeCtx) => deleteEntry(historyOf(entryId), writeCtx)),
 		deleteEntries: async (entryIds) => {
 			const uniqueIds = [...new Set(entryIds)];
 			if (uniqueIds.length === 0) return [];
-			return reviseEntries(uniqueIds, (historyOf) => {
-				const base = ctx();
+			return reviseEntries(uniqueIds, (historyOf, base) => {
 				const out = [];
 				for (const id of uniqueIds) {
 					const hist = historyOf(id);
@@ -4514,14 +4521,14 @@ function createPracticeController(data, set, io) {
 				return out;
 			});
 		},
-		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf) => restoreRevision(historyOf(entryId), revisionId, ctx())),
-		answerDuplicate: (pair, answer) => reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),
+		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf, writeCtx) => restoreRevision(historyOf(entryId), revisionId, writeCtx)),
+		answerDuplicate: (pair, answer) => reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf, writeCtx) => answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, writeCtx)),
 		saveConfig,
 		setDeviceName: async (name) => {
-			var _await$store$getDevic, _latest$deviceId, _latest$lastExportedA;
+			var _await$store$getDevic2, _latest$deviceId, _latest$lastExportedA;
 			const trimmed = name.trim();
 			if (trimmed === "") throw new Error("Device name cannot be blank.");
-			const latest = (_await$store$getDevic = await store.getDevice()) !== null && _await$store$getDevic !== void 0 ? _await$store$getDevic : device;
+			const latest = (_await$store$getDevic2 = await store.getDevice()) !== null && _await$store$getDevic2 !== void 0 ? _await$store$getDevic2 : device;
 			await setDevice({
 				deviceName: trimmed,
 				deviceId: (_latest$deviceId = latest === null || latest === void 0 ? void 0 : latest.deviceId) !== null && _latest$deviceId !== void 0 ? _latest$deviceId : newDeviceId(),

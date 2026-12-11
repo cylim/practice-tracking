@@ -30,7 +30,6 @@ import {
 	type LocalDate,
 	type MeasureKey,
 	type PeriodTotal,
-	type PracticeId,
 } from '@practice-tracking/core'
 import { ChevronLeftIcon, ChevronRightIcon, Empty, FlameIcon, LotusIcon, PlusIcon, ScreenHeader, Section } from '../components'
 import { navigate } from '../route'
@@ -308,13 +307,7 @@ function Totals({
 		const next = periods[index + delta]
 		if (next) setPicked((p) => ({ ...p, [by]: next }))
 	}
-	const rank = (id: PracticeId) => {
-		const idx = catalog.practices.findIndex((p) => p.id === id)
-		return idx === -1 ? Number.MAX_SAFE_INTEGER : idx
-	}
-	const inPeriod = rows
-		.filter((r) => r.period === period)
-		.sort((a, b) => rank(a.practiceId) - rank(b.practiceId) || (a.practiceId < b.practiceId ? -1 : a.practiceId > b.practiceId ? 1 : 0))
+	const inPeriod = rows.filter((r) => r.period === period)
 	const maxEntries = Math.max(1, ...inPeriod.map((r) => r.entries))
 
 	return (
