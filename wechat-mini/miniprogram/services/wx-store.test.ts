@@ -101,4 +101,33 @@ describe('createWxStore', () => {
 		expect(await second.getConfig()).toEqual(config)
 		expect(await second.getLocale()).toBe('en')
 	})
+
+	it('caches revisions in memory and surfaces a clear error on corrupted JSON', async () => {
+		let reads = 0
+		const files = new Map<string, string>()
+		const store = createWxStore({
+			getStorageSync: () => undefined,
+			setStorageSync: () => {},
+			readFileText: (name) => {
+				reads++
+				return files.get(name) ?? null
+			},
+			writeFileText: (name, content) => {
+				files.set(name, content)
+			},
+		})
+		const a = rev('r0000000000000001')
+		await store.addRevisionsIfUnchanged(0, [a])
+		await store.allRevisions()
+		await store.allRevisions()
+		expect(reads).toBe(1)
+
+		const corrupted = createWxStore({
+			getStorageSync: () => undefined,
+			setStorageSync: () => {},
+			readFileText: () => '{broken',
+			writeFileText: () => {},
+		})
+		await expect(corrupted.allRevisions()).rejects.toThrow(/corrupted/i)
+	})
 })

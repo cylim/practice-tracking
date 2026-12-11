@@ -24,6 +24,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run build:wechat
+      - run: git diff --exit-code wechat-mini/miniprogram/core/index.js
       - run: npx tsc -b
       - run: npx vitest run
       - run: npx vite build

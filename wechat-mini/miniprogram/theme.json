@@ -6,8 +6,18 @@
     "bgTxtStyle": "dark",
     "tabBgColor": "#fcfcf9",
     "tabBorderStyle": "black",
-    "tabTxtColor": "#6f7a73",
-    "tabSelectedTxtColor": "#1c3b2e"
+    "tabTxtColor": "#58635c",
+    "tabSelectedTxtColor": "#1c3b2e",
+    "tabTodayIcon": "assets/icons/today.png",
+    "tabTodaySelectedIcon": "assets/icons/today-active.png",
+    "tabHistoryIcon": "assets/icons/history.png",
+    "tabHistorySelectedIcon": "assets/icons/history-active.png",
+    "tabStatsIcon": "assets/icons/stats.png",
+    "tabStatsSelectedIcon": "assets/icons/stats-active.png",
+    "tabSyncIcon": "assets/icons/sync.png",
+    "tabSyncSelectedIcon": "assets/icons/sync-active.png",
+    "tabSettingsIcon": "assets/icons/settings.png",
+    "tabSettingsSelectedIcon": "assets/icons/settings-active.png"
   },
   "dark": {
     "navBgColor": "#0c1015",
@@ -16,7 +26,17 @@
     "bgTxtStyle": "light",
     "tabBgColor": "#151b23",
     "tabBorderStyle": "white",
-    "tabTxtColor": "#838d87",
-    "tabSelectedTxtColor": "#82ca9d"
+    "tabTxtColor": "#919b95",
+    "tabSelectedTxtColor": "#82ca9d",
+    "tabTodayIcon": "assets/icons/today-dark.png",
+    "tabTodaySelectedIcon": "assets/icons/today-dark-active.png",
+    "tabHistoryIcon": "assets/icons/history-dark.png",
+    "tabHistorySelectedIcon": "assets/icons/history-dark-active.png",
+    "tabStatsIcon": "assets/icons/stats-dark.png",
+    "tabStatsSelectedIcon": "assets/icons/stats-dark-active.png",
+    "tabSyncIcon": "assets/icons/sync-dark.png",
+    "tabSyncSelectedIcon": "assets/icons/sync-dark-active.png",
+    "tabSettingsIcon": "assets/icons/settings-dark.png",
+    "tabSettingsSelectedIcon": "assets/icons/settings-dark-active.png"
   }
 }

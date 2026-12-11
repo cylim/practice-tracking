@@ -131,23 +131,33 @@ Page({
 	},
 
 	unsubscribe: null as (() => void) | null,
+	lastRevisionCount: -1,
 	entryId: null as EntryId | null,
 	entryRef: null as Entry | null,
 	originalTime: '' as LocalDateTime,
 	practiceId: '' as PracticeId,
 	values: {} as Record<MeasureKey, number>,
+	numberDrafts: new Map<MeasureKey, string>(),
 	calYear: 2026,
 	calMonth0: 0,
 	selectedDays: new Set<LocalDate>(),
 
 	onLoad(query: Record<string, string | undefined>) {
-		this.unsubscribe = appStore.subscribe(() => this.syncToast())
+		this.unsubscribe = appStore.subscribe(() => {
+			this.syncToast()
+			const revCount = appStore.getState().controller?.revisions.length ?? -1
+			if (this.practiceId && revCount !== this.lastRevisionCount) {
+				this.lastRevisionCount = revCount
+				this.rebuildView()
+			}
+		})
 		this.syncToast()
 		void appStore.init().then(() => {
 			const state = appStore.getState()
 			const app = state.controller
 			const m = state.messages
 			if (!app) return
+			this.lastRevisionCount = app.revisions.length
 
 			const entryIdParam = query.entryId ? (decodeURIComponent(query.entryId) as EntryId) : null
 			const practiceIdParam = query.practiceId ? (decodeURIComponent(query.practiceId) as PracticeId) : null
@@ -285,11 +295,12 @@ Page({
 				...(outside ? { outsideHint: m.entryForm.outsideAllowedHint(val, def.allowed) } : {}),
 			}
 		}
+		const draftText = this.numberDrafts.get(key)
 		return {
 			key,
 			kind: 'stepper',
 			label,
-			valueText: val === undefined ? '' : String(val),
+			valueText: draftText !== undefined ? draftText : val === undefined ? '' : String(val),
 			disableMinus: (val ?? 0) <= 0,
 		}
 	},
@@ -507,6 +518,7 @@ Page({
 		if (!next) return
 		this.practiceId = next.id
 		this.values = defaultValues(next)
+		this.numberDrafts.clear()
 		this.setData({ sessionsPerDay: this.routineTargetFor(next.id, today(new Date())) })
 		this.rebuildView()
 	},
@@ -633,16 +645,20 @@ Page({
 		const key = e.currentTarget.dataset.key
 		const delta = Number(e.currentTarget.dataset.delta)
 		const cur = this.values[key] ?? 0
+		this.numberDrafts.delete(key)
 		this.values[key] = Math.max(0, stepBy(cur, delta))
 		this.rebuildView()
 	},
 
 	onNumberInput(e: WechatMiniprogram.BaseEvent<{ value: string }, { key: MeasureKey }>) {
 		const key = e.currentTarget.dataset.key
-		const text = e.detail.value.trim()
+		const raw = e.detail.value
+		const text = raw.trim()
 		if (text === '') {
+			this.numberDrafts.delete(key)
 			delete this.values[key]
 		} else {
+			this.numberDrafts.set(key, raw)
 			const n = Number(text)
 			if (Number.isFinite(n) && n >= 0) this.values[key] = n
 		}

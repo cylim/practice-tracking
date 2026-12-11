@@ -84,21 +84,36 @@ Page({
 	},
 
 	unsubscribe: null as (() => void) | null,
+	active: false,
 	heatmapCells: [] as HeatmapCell[],
 	pickedPeriod: { week: '', month: '' },
 	periods: [] as string[],
 
 	onLoad() {
-		this.unsubscribe = appStore.subscribe(() => this.refresh())
-		void appStore.init().then(() => this.refresh())
+		void appStore.init().then(() => {
+			if (this.active) this.refresh()
+		})
 	},
 
 	onShow() {
+		this.active = true
+		if (!this.unsubscribe) {
+			this.unsubscribe = appStore.subscribe(() => {
+				if (this.active) this.refresh()
+			})
+		}
 		appStore.syncTabBar()
 		this.refresh()
 	},
 
+	onHide() {
+		this.active = false
+		this.unsubscribe?.()
+		this.unsubscribe = null
+	},
+
 	onUnload() {
+		this.active = false
 		this.unsubscribe?.()
 		this.unsubscribe = null
 	},
@@ -279,7 +294,8 @@ Page({
 	onStepPeriod(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { delta: string }>) {
 		const delta = Number(e.currentTarget.dataset.delta)
 		const by = this.data.totalsBy
-		const idx = this.periods.indexOf(this.pickedPeriod[by])
+		const found = this.periods.indexOf(this.pickedPeriod[by])
+		const idx = found >= 0 ? found : this.periods.length - 1
 		const next = this.periods[idx + delta]
 		if (!next) return
 		this.pickedPeriod[by] = next

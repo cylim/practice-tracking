@@ -503,11 +503,15 @@ function beats(a, b) {
 	if (a.recordedAt !== b.recordedAt) return a.recordedAt > b.recordedAt;
 	return a.revisionId > b.revisionId;
 }
+/** Extracts and sorts live Entries from an already-computed map of winning Revisions. */
+function entriesFromWinners(winners) {
+	const out = [];
+	for (const r of winners.values()) if (!r.deleted) out.push(r);
+	return out.sort((a, b) => instant(a.performedAt) - instant(b.performedAt));
+}
 /** The live Entries: winning Revisions that are not deletes, sorted by `performedAt`. */
 function currentEntries(revisions) {
-	const out = [];
-	for (const r of winningRevisions(revisions).values()) if (!r.deleted) out.push(r);
-	return out.sort((a, b) => instant(a.performedAt) - instant(b.performedAt));
+	return entriesFromWinners(winningRevisions(revisions));
 }
 /**
 * Entries grouped by the local date each counts toward, newest date first, and newest
@@ -563,10 +567,14 @@ var isCurrentOn = (routine, day) => routine.since <= day && (routine.until === v
 * has counted nothing and cannot end before it starts, so it is removed.
 */
 function endRoutine(routines, id, today) {
-	return routines.flatMap((r) => r.id !== id ? [r] : r.since > today ? [] : [{
-		...r,
-		until: today
-	}]);
+	return routines.flatMap((r) => {
+		if (r.id !== id) return [r];
+		if (r.until !== void 0 && r.until <= today) return [r];
+		return r.since > today ? [] : [{
+			...r,
+			until: today
+		}];
+	});
 }
 /**
 * False while another Routine of the same Practice runs today or later, so turning an ended
@@ -574,7 +582,7 @@ function endRoutine(routines, id, today) {
 */
 function canTurnBackOn(routines, id, today) {
 	const ended = routines.find((r) => r.id === id);
-	if (!ended) return false;
+	if (!ended || ended.until === void 0) return false;
 	return !routines.some((r) => r.id !== id && r.practiceId === ended.practiceId && (r.until === void 0 || r.until >= today));
 }
 /**
@@ -1087,13 +1095,27 @@ var EN_MESSAGES = {
 		removeGroup: (name) => `Remove Group ${name}`,
 		addPractice: (name) => `Add Practice ${name}`,
 		renamePractice: (id, before, after) => `Rename Practice ${id}: ${before} → ${after}`,
+		movePracticeGroup: (practiceName, beforeGroup, afterGroup) => `Move Practice ${practiceName}: ${beforeGroup} → ${afterGroup}`,
 		removePractice: (name) => `Remove Practice ${name}`,
 		addStep: (stepName, practiceName) => `Add Step ${stepName} to ${practiceName}`,
 		renameStep: (practiceId, stepId, before, after) => `Rename Step ${practiceId}/${stepId}: ${before} → ${after}`,
+		changeStepHint: (stepName, practiceName, before, after) => `${practiceName} ${stepName} hint: ${before} → ${after}`,
 		stepInPractice: (stepName, practiceName) => `${stepName} in ${practiceName}`,
 		removeStep: (stepName, practiceName) => `Remove Step ${stepName} from ${practiceName}`,
 		addMeasure: (measureId, owner) => `Add measure ${measureId} to ${owner}`,
 		changeMeasureField: (owner, measureId, field, before, after) => `${owner} ${measureId}: ${field} ${before} → ${after}`,
+		measureFields: {
+			kind: "kind",
+			unit: "unit",
+			default: "default",
+			allowed: "allowed",
+			multiplies: "multiplies"
+		},
+		measureAbsent: {
+			none: "none",
+			any: "any",
+			nothing: "nothing"
+		},
 		removeMeasure: (measureId, owner) => `Remove measure ${measureId} from ${owner}`,
 		addRoutine: (desc) => `Add Routine ${desc}`,
 		changeRoutine: (practiceName, changes) => `Change Routine ${practiceName}: ${changes}`,
@@ -1114,6 +1136,7 @@ var EN_MESSAGES = {
 		performedAtInvalid: (text) => `performedAt "${text}" is not a time like 2026-12-08T06:10:00+08:00.`,
 		measureNotNumber: (column, raw) => `${column} is "${raw}", which is not a number.`,
 		entryMissingRevisionId: (entryId) => `The row has entryId ${entryId} but no revisionId.`,
+		revisionWithoutEntryId: (revisionId) => `The row has revisionId ${revisionId} but no entryId.`,
 		practiceIdBlank: "practiceId is blank.",
 		recordedAtInvalid: (text) => `recordedAt "${text}" is not a time like 2026-12-07T22:10:04.120Z.`,
 		unsupportedVersion: (version) => `Row format version v=${version} is not supported.`,
@@ -1132,6 +1155,7 @@ var EN_MESSAGES = {
 		revisionDiffersLocal: (revisionId) => `Revision ${revisionId} differs from the copy on this device. Kept this device's copy.`,
 		revisionDuplicateInFile: (revisionId, firstLine) => `Revision ${revisionId} appears on line ${firstLine} with different content. Skipped both.`,
 		revisionOwnAncestor: (revisionId) => `Revision ${revisionId} is its own ancestor: following parentRevisionId from it leads back to it.`,
+		parentWrongEntry: (revisionId, parentRevisionId) => `Revision ${revisionId} names parentRevisionId ${parentRevisionId}, which belongs to another Entry.`,
 		practiceNotInCatalogHint: (practiceId) => `Practice "${practiceId}" is not in this device's Catalog. Import the Config from the device that added it, or its Entries show only their id.`,
 		editedFromUnknownVersion: (entryId) => `Row was edited from a version of Entry ${entryId} that this device does not have, so the changed cells are unknown. Skipped it. Import the file on the device that exported it, or import that device's Log here first.`,
 		editedFromOlderVersion: (entryId) => `Row was edited from an older version of Entry ${entryId}. The cells you changed were applied to the current version.`,
@@ -1160,6 +1184,8 @@ var EN_MESSAGES = {
 		measuresMustBeList: (where, got) => `${where}: measures must be a list, got ${got}`,
 		duplicateMeasureId: (where, id) => `${where}: measure id "${id}" appears more than once`,
 		multipliesNotInOwner: (where, target, ownerKind) => `${where}: multiplies "${target}", which is not a measure of the same ${ownerKind}`,
+		multipliesSelf: (where, id) => `${where}: measure "${id}" cannot multiply itself`,
+		practiceBothMeasuresAndSteps: (where) => `${where}: a Practice cannot have both measures and steps`,
 		measureMustBeObject: (where, got) => `${where}: measure must be an object, got ${got}`,
 		invalidMeasureId: (where, got) => `${where}: measure id must be a non-empty text without "/", got ${got}`,
 		invalidDoneDefault: (where, got) => `${where}: a done measure's default must be 0 or 1, got ${got}`,
@@ -1666,13 +1692,27 @@ var ZH_CN_MESSAGES = {
 		removeGroup: (name) => `移除分组 ${name}`,
 		addPractice: (name) => `新增练习 ${name}`,
 		renamePractice: (id, before, after) => `重命名练习 ${id}：${before} → ${after}`,
+		movePracticeGroup: (practiceName, beforeGroup, afterGroup) => `移动练习 ${practiceName} 所属分组：${beforeGroup} → ${afterGroup}`,
 		removePractice: (name) => `移除练习 ${name}`,
 		addStep: (stepName, practiceName) => `为 ${practiceName} 新增步骤 ${stepName}`,
 		renameStep: (practiceId, stepId, before, after) => `重命名步骤 ${practiceId}/${stepId}：${before} → ${after}`,
+		changeStepHint: (stepName, practiceName, before, after) => `${practiceName} ${stepName} 提示：${before} → ${after}`,
 		stepInPractice: (stepName, practiceName) => `${practiceName} 的 ${stepName}`,
 		removeStep: (stepName, practiceName) => `从 ${practiceName} 移除步骤 ${stepName}`,
 		addMeasure: (measureId, owner) => `为 ${owner} 新增计量项 ${measureId}`,
 		changeMeasureField: (owner, measureId, field, before, after) => `${owner} ${measureId}：${field} ${before} → ${after}`,
+		measureFields: {
+			kind: "类型",
+			unit: "单位",
+			default: "默认值",
+			allowed: "允许值",
+			multiplies: "乘以"
+		},
+		measureAbsent: {
+			none: "无",
+			any: "不限",
+			nothing: "无"
+		},
 		removeMeasure: (measureId, owner) => `从 ${owner} 移除计量项 ${measureId}`,
 		addRoutine: (desc) => `新增每日计划 ${desc}`,
 		changeRoutine: (practiceName, changes) => `修改每日计划 ${practiceName}：${changes}`,
@@ -1693,6 +1733,7 @@ var ZH_CN_MESSAGES = {
 		performedAtInvalid: (text) => `performedAt “${text}” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。`,
 		measureNotNumber: (column, raw) => `${column} 的值 “${raw}” 不是有效数字。`,
 		entryMissingRevisionId: (entryId) => `该行包含 entryId ${entryId}，但缺少 revisionId。`,
+		revisionWithoutEntryId: (revisionId) => `该行包含 revisionId ${revisionId}，但缺少 entryId。`,
 		practiceIdBlank: "practiceId 为空。",
 		recordedAtInvalid: (text) => `recordedAt “${text}” 不是有效的时间格式（例如 2026-12-07T22:10:04.120Z）。`,
 		unsupportedVersion: (version) => `不支持行格式版本 v=${version}。`,
@@ -1711,6 +1752,7 @@ var ZH_CN_MESSAGES = {
 		revisionDiffersLocal: (revisionId) => `版本 ${revisionId} 与本设备已有副本内容不同，已保留本设备副本。`,
 		revisionDuplicateInFile: (revisionId, firstLine) => `版本 ${revisionId} 与第 ${firstLine} 行重复且内容不同，两条均已跳过。`,
 		revisionOwnAncestor: (revisionId) => `版本 ${revisionId} 形成了循环引用：沿 parentRevisionId 追溯会回到自身。`,
+		parentWrongEntry: (revisionId, parentRevisionId) => `版本 ${revisionId} 的 parentRevisionId ${parentRevisionId} 属于另一条记录。`,
 		practiceNotInCatalogHint: (practiceId) => `本设备练习目录中没有 “${practiceId}”。请先从添加该练习的设备导入配置，否则对应记录仅显示 ID。`,
 		editedFromUnknownVersion: (entryId) => `该行基于本设备尚未拥有的记录 ${entryId} 版本编辑，无法判断修改了哪些单元格，已跳过。请先在导出该文件的设备上导入，或先导入该设备的日志。`,
 		editedFromOlderVersion: (entryId) => `该行基于记录 ${entryId} 的旧版本编辑，已将您修改的单元格应用到当前版本。`,
@@ -1745,6 +1787,8 @@ var ZH_CN_MESSAGES = {
 		measuresMustBeList: (where, got) => `${where}：measures 必须是数组，实际为 ${got}`,
 		duplicateMeasureId: (where, id) => `${where}：计量项 id “${id}” 重复出现`,
 		multipliesNotInOwner: (where, target, ownerKind) => `${where}：multiplies 指向 “${target}”，它不是同一${ownerKind === "Practice" ? "练习" : "步骤"}的计量项`,
+		multipliesSelf: (where, id) => `${where}：计量项 “${id}” 不能乘以自身`,
+		practiceBothMeasuresAndSteps: (where) => `${where}：练习不能同时包含计量项和步骤`,
 		measureMustBeObject: (where, got) => `${where}：计量项必须是对象，实际为 ${got}`,
 		invalidMeasureId: (where, got) => `${where}：计量项 id 必须是不含 "/" 的非空文本，实际为 ${got}`,
 		invalidDoneDefault: (where, got) => `${where}：完成类计量项的默认值必须是 0 或 1，实际为 ${got}`,
@@ -1939,7 +1983,8 @@ var BUNDLES = {
 	"zh-CN": ZH_CN_MESSAGES
 };
 function getMessages(locale = "en") {
-	return BUNDLES[locale];
+	var _BUNDLES$locale;
+	return (_BUNDLES$locale = BUNDLES[locale]) !== null && _BUNDLES$locale !== void 0 ? _BUNDLES$locale : EN_MESSAGES;
 }
 // packages/core/src/domain/stats.ts
 var DAY_MS$1 = 864e5;
@@ -2050,7 +2095,7 @@ function totals(entries, catalog, by) {
 			var _g$sums$key, _g$sums$key2;
 			const kind = own === null || own === void 0 ? void 0 : own.get(key);
 			if (kind === "count") g.sums[key] = ((_g$sums$key = g.sums[key]) !== null && _g$sums$key !== void 0 ? _g$sums$key : 0) + value;
-			else if (kind === "done") g.sums[key] = ((_g$sums$key2 = g.sums[key]) !== null && _g$sums$key2 !== void 0 ? _g$sums$key2 : 0) + (value === 1 ? 1 : 0);
+			else if (kind === "done") g.sums[key] = ((_g$sums$key2 = g.sums[key]) !== null && _g$sums$key2 !== void 0 ? _g$sums$key2 : 0) + (value !== 0 ? 1 : 0);
 		}
 		const minutes = entryMinutes(e, catalog);
 		if (minutes !== null) g.minutes = ((_g$minutes = g.minutes) !== null && _g$minutes !== void 0 ? _g$minutes : 0) + minutes;
@@ -2076,7 +2121,8 @@ function mandalaProgress(entries, routine, today) {
 	const mandala = routine.mandala;
 	if (!mandala) return null;
 	const counts = countsByDay(entries, routine.practiceId);
-	const last = dayNumber(today);
+	const todayDay = dayNumber(today);
+	const last = routine.until !== void 0 ? Math.min(todayDay, dayNumber(routine.until)) : todayDay;
 	let attemptStart = dayNumber(mandala.startDate);
 	let met = 0;
 	let missedInRow = 0;
@@ -2086,7 +2132,7 @@ function mandalaProgress(entries, routine, today) {
 		if (((_counts$get4 = counts.get(fromDayNumber(n))) !== null && _counts$get4 !== void 0 ? _counts$get4 : 0) >= routine.timesPerDay) {
 			met++;
 			missedInRow = 0;
-		} else if (n < last) {
+		} else if (n < todayDay) {
 			missedInRow++;
 			if (missedInRow === MISSES_TO_RESTART) {
 				restarts++;
@@ -2292,7 +2338,11 @@ var pad2 = (n) => String(n).padStart(2, "0");
 function parsePerformedAt(text) {
 	const p = parseTimestamp(text);
 	if (!p) return null;
-	if (p.offsetMinutes === null) return toLocalDateTime(new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second));
+	if (p.offsetMinutes === null) {
+		const d = new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+		if (d.getFullYear() !== p.year || d.getMonth() !== p.month - 1 || d.getDate() !== p.day || d.getHours() !== p.hour || d.getMinutes() !== p.minute || d.getSeconds() !== p.second) return null;
+		return toLocalDateTime(d);
+	}
 	const abs = Math.abs(p.offsetMinutes);
 	const sign = p.offsetMinutes < 0 ? "-" : "+";
 	return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}${sign}${pad2(Math.trunc(abs / 60))}:${pad2(abs % 60)}`;
@@ -2374,18 +2424,21 @@ async function parseRow(line, cell, measureColumns, delimiter, catalog, msg) {
 	const deleted = parseFlag(cell("deleted"), "deleted", msg);
 	const practiceIdText = unguardText(cell("practiceId").trim());
 	const entryIdText = cell("entryId").trim();
-	if (entryIdText === "") return {
-		kind: "new",
-		line,
-		draft: {
-			practiceId: resolvePractice(practiceIdText, unguardText(cell("practice").trim()), catalog, msg),
-			performedAt,
-			values,
-			note
-		},
-		deleted
-	};
 	const revisionIdText = cell("revisionId").trim();
+	if (entryIdText === "") {
+		if (revisionIdText !== "") throw new RowProblem(msg.revisionWithoutEntryId(revisionIdText));
+		return {
+			kind: "new",
+			line,
+			draft: {
+				practiceId: resolvePractice(practiceIdText, unguardText(cell("practice").trim()), catalog, msg),
+				performedAt,
+				values,
+				note
+			},
+			deleted
+		};
+	}
 	if (revisionIdText === "") throw new RowProblem(msg.entryMissingRevisionId(entryIdText));
 	if (practiceIdText === "") throw new RowProblem(msg.practiceIdBlank);
 	const recordedAtText = cell("recordedAt").trim();
@@ -2543,8 +2596,18 @@ function decodeFileBytes(bytes) {
 	const parts = [];
 	const windows1252Lines = [];
 	for (let start = 0, line = 1; start < body.length; line++) {
-		const lf = body.indexOf(10, start);
-		const stop = lf === -1 ? body.length : lf + 1;
+		let stop = body.length;
+		for (let i = start; i < body.length; i++) {
+			const b = body[i];
+			if (b === 10) {
+				stop = i + 1;
+				break;
+			}
+			if (b === 13) {
+				stop = body[i + 1] === 10 ? i + 2 : i + 1;
+				break;
+			}
+		}
 		const chunk = body.subarray(start, stop);
 		try {
 			parts.push(decodeUtf8Fatal(chunk));
@@ -2758,9 +2821,13 @@ function newRowEntryId(draft) {
 */
 function* lineage(start, byId) {
 	const seen = /* @__PURE__ */ new Set();
-	for (let cur = start; cur && !seen.has(cur.revisionId); cur = cur.parentRevisionId === null ? void 0 : byId.get(cur.parentRevisionId)) {
+	for (let cur = start; cur && !seen.has(cur.revisionId);) {
 		seen.add(cur.revisionId);
 		yield cur;
+		if (cur.parentRevisionId === null) break;
+		const parent = byId.get(cur.parentRevisionId);
+		if (!parent || parent.entryId !== start.entryId) break;
+		cur = parent;
 	}
 }
 /** True when following parentRevisionId from `r` leads back to `r`. */
@@ -2913,6 +2980,16 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 	const ancestry = new Map([...local, ...candidates.map((x) => x.revision)].map((r) => [r.revisionId, r]));
 	const errors = [];
 	const incomingRows = candidates.filter(({ line, revision }) => {
+		if (revision.parentRevisionId !== null) {
+			const parent = ancestry.get(revision.parentRevisionId);
+			if (parent && parent.entryId !== revision.entryId) {
+				errors.push({
+					line,
+					message: msg.parentWrongEntry(revision.revisionId, revision.parentRevisionId)
+				});
+				return false;
+			}
+		}
 		if (!ownAncestor(revision, ancestry)) return true;
 		errors.push({
 			line,
@@ -2929,11 +3006,14 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 	});
 	const byId = /* @__PURE__ */ new Map();
 	const histories = /* @__PURE__ */ new Map();
+	const winnersByEntry = /* @__PURE__ */ new Map();
 	const add = (r) => {
 		byId.set(r.revisionId, r);
 		const h = histories.get(r.entryId);
 		if (h) h.push(r);
 		else histories.set(r.entryId, [r]);
+		const cur = winnersByEntry.get(r.entryId);
+		if (!cur || beats(r, cur)) winnersByEntry.set(r.entryId, r);
 	};
 	for (const r of local) add(r);
 	for (const r of incoming) add(r);
@@ -2953,7 +3033,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 		const found = row.found;
 		const edited = contentOf(found);
 		const history = (_histories$get = histories.get(found.entryId)) !== null && _histories$get !== void 0 ? _histories$get : [];
-		const winner = winningRevisions(history).get(found.entryId);
+		const winner = winnersByEntry.get(found.entryId);
 		const original = byId.get(found.revisionId);
 		if (!original || !winner) {
 			warnings.push({
@@ -2965,7 +3045,13 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 		}
 		const superseded = original.revisionId !== winner.revisionId;
 		const content = superseded ? applyRowEdits(winner, original, edited) : edited;
-		if ([...lineage(winner, byId)].some((r) => r.parentRevisionId === found.revisionId && sameContent(r, edited)) || sameContent(original, edited) || sameContent(winner, content)) {
+		if ([...lineage(winner, byId)].some((r) => {
+			if (r.parentRevisionId === found.revisionId && sameContent(r, edited)) return true;
+			if (!superseded || r.parentRevisionId === null || !beats(r, original)) return false;
+			const parent = byId.get(r.parentRevisionId);
+			if (!parent || sameContent(parent, r)) return false;
+			return sameContent(r, applyRowEdits(parent, original, edited));
+		}) || sameContent(original, edited) || sameContent(winner, content)) {
 			unchangedEditedRows++;
 			continue;
 		}
@@ -3007,7 +3093,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 			deleted: false
 		};
 		const entryId = newRowEntryId(asContent);
-		if (histories.has(entryId) || [...winningRevisions(byId.values()).values()].some((w) => sameContent(w, asContent))) {
+		if (histories.has(entryId) || [...winnersByEntry.values()].some((w) => sameContent(w, asContent))) {
 			alreadyPresent++;
 			continue;
 		}
@@ -3018,7 +3104,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 		});
 	}
 	const before = winningRevisions(local);
-	const changedWinners = [...winningRevisions(byId.values()).values()].filter((w) => {
+	const changedWinners = [...winnersByEntry.values()].filter((w) => {
 		var _before$get;
 		return ((_before$get = before.get(w.entryId)) === null || _before$get === void 0 ? void 0 : _before$get.revisionId) !== w.revisionId;
 	}).sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1));
@@ -3101,7 +3187,7 @@ var DUPLICATE_WINDOW_MS = 18e5;
 * first Revisions came from different devices, minus pairs already answered through pairedWith.
 * Devices differ by deviceId, so a renamed device never pairs with itself.
 */
-function findDuplicates(revisions) {
+function findDuplicates(revisions, precomputedLive) {
 	const firstDevice = /* @__PURE__ */ new Map();
 	const answered = /* @__PURE__ */ new Set();
 	const pairKey = (x, y) => x < y ? `${x} ${y}` : `${y} ${x}`;
@@ -3110,7 +3196,7 @@ function findDuplicates(revisions) {
 		if (!earliest || beats(earliest, r)) firstDevice.set(r.entryId, r);
 		if (r.pairedWith !== null) answered.add(pairKey(r.entryId, r.pairedWith));
 	}
-	const live = currentEntries(revisions);
+	const live = precomputedLive !== null && precomputedLive !== void 0 ? precomputedLive : currentEntries(revisions);
 	const out = [];
 	for (let i = 0; i < live.length; i++) {
 		const a = live[i];
@@ -3255,6 +3341,7 @@ function parseConfigJson(text, current, locale = "en") {
 var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 var showVal = (x, msg) => x === void 0 ? msg.nothing : JSON.stringify(x);
 var isFiniteNumber = (x) => typeof x === "number" && Number.isFinite(x);
+var isNonNegativeNumber = (x) => isFiniteNumber(x) && x >= 0;
 var isPositiveInteger = (x) => Number.isInteger(x) && x >= 1;
 var UNITS = [
 	"cycles",
@@ -3296,7 +3383,7 @@ function itemLabel(kind, x, i, msg) {
 /** Reads an object item's id and name. Ids may not contain `/`, which separates MeasureKey parts. */
 function readIdAndName(o, where, errors, msg) {
 	let ok = true;
-	if (typeof o.id !== "string" || o.id === "" || o.id.includes("/")) {
+	if (typeof o.id !== "string" || o.id.trim() === "" || o.id !== o.id.trim() || o.id.includes("/")) {
 		errors.push(msg.invalidIdNoSlash(where, showVal(o.id, msg)));
 		ok = false;
 	}
@@ -3340,6 +3427,10 @@ function parsePractice(x, i, groupIds, errors, msg) {
 	const measures = parseMeasures(x.measures, where, "Practice", errors, msg);
 	const steps = parseList(x.steps, msg.stepsListLabel(where), errors, msg, (s, j) => parseStep(s, j, where, errors, msg));
 	uniqueIds(steps, (id) => msg.duplicateStep(where, id), errors);
+	if (measures && measures.length > 0 && steps.length > 0) {
+		errors.push(msg.practiceBothMeasuresAndSteps(where));
+		return;
+	}
 	if (!idName || !hidden || !groupOk || !measures) return void 0;
 	return {
 		id: idName.id,
@@ -3379,13 +3470,16 @@ function parseMeasures(x, ownerWhere, ownerKind, errors, msg) {
 	uniqueIds(ok, (id) => msg.duplicateMeasureId(ownerWhere, id), errors);
 	const ids = new Set(ok.map((m) => m.id));
 	ok.forEach((m, i) => {
-		if (m.kind === "count" && m.multiplies !== void 0 && !ids.has(m.multiplies)) errors.push(msg.multipliesNotInOwner(label(m, i), m.multiplies, ownerKind));
+		if (m.kind === "count" && m.multiplies !== void 0) {
+			if (m.multiplies === m.id) errors.push(msg.multipliesSelf(label(m, i), m.id));
+			else if (!ids.has(m.multiplies)) errors.push(msg.multipliesNotInOwner(label(m, i), m.multiplies, ownerKind));
+		}
 	});
 	return errors.length === before ? ok : void 0;
 }
 function parseMeasure(x, where, errors, msg) {
 	if (!isObj(x)) return void errors.push(msg.measureMustBeObject(where, showVal(x, msg)));
-	if (typeof x.id !== "string" || x.id === "" || x.id.includes("/")) {
+	if (typeof x.id !== "string" || x.id.trim() === "" || x.id !== x.id.trim() || x.id.includes("/")) {
 		errors.push(msg.invalidMeasureId(where, showVal(x.id, msg)));
 		return;
 	}
@@ -3401,13 +3495,13 @@ function parseMeasure(x, where, errors, msg) {
 	if (x.kind !== "count") return void errors.push(msg.invalidMeasureKind(where, showVal(x.kind, msg)));
 	const before = errors.length;
 	if (!UNITS.includes(x.unit)) errors.push(msg.invalidUnit(where, UNITS, showVal(x.unit, msg)));
-	if (!isFiniteNumber(x.default)) errors.push(msg.invalidCountDefault(where, showVal(x.default, msg)));
+	if (!isNonNegativeNumber(x.default)) errors.push(msg.invalidCountDefault(where, showVal(x.default, msg)));
 	let allowed;
 	if (x.allowed !== void 0) {
-		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isFiniteNumber)) errors.push(msg.invalidAllowed(where, showVal(x.allowed, msg)));
+		if (!Array.isArray(x.allowed) || x.allowed.length === 0 || !x.allowed.every(isNonNegativeNumber)) errors.push(msg.invalidAllowed(where, showVal(x.allowed, msg)));
 		else {
 			allowed = x.allowed;
-			if (isFiniteNumber(x.default) && !allowed.includes(x.default)) errors.push(msg.defaultOutsideAllowed(where, x.default, allowed));
+			if (isNonNegativeNumber(x.default) && !allowed.includes(x.default)) errors.push(msg.defaultOutsideAllowed(where, x.default, allowed));
 		}
 	}
 	if (x.multiplies !== void 0 && typeof x.multiplies !== "string") errors.push(msg.invalidMultiplies(where, showVal(x.multiplies, msg)));
@@ -3431,7 +3525,7 @@ function parseRoutine(x, i, practiceIds, errors, msg) {
 	const where = itemLabel("Routine", x, i, msg);
 	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
 	const before = errors.length;
-	if (typeof x.id !== "string" || x.id === "") errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)));
+	if (typeof x.id !== "string" || x.id.trim() === "" || x.id !== x.id.trim()) errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)));
 	if (typeof x.practiceId !== "string" || !practiceIds.has(x.practiceId)) errors.push(msg.unknownPractice(where, showVal(x.practiceId, msg)));
 	if (!isPositiveInteger(x.timesPerDay)) errors.push(msg.invalidTimesPerDay(where, showVal(x.timesPerDay, msg)));
 	if (!isLocalDate(x.since)) errors.push(msg.invalidSince(where, showVal(x.since, msg)));
@@ -3485,6 +3579,11 @@ function diffConfig(before, after, locale = "en") {
 	}
 	const newGroups = byId(after.catalog.groups);
 	for (const g of before.catalog.groups) if (!newGroups.has(g.id)) lines.push(d.removeGroup(displayGroupName(g, locale)));
+	const groupName = (id) => {
+		var _newGroups$get;
+		const found = (_newGroups$get = newGroups.get(id)) !== null && _newGroups$get !== void 0 ? _newGroups$get : oldGroups.get(id);
+		return found ? displayGroupName(found, locale) : id;
+	};
 	const oldPractices = byId(before.catalog.practices);
 	for (const p of after.catalog.practices) {
 		const old = oldPractices.get(p.id);
@@ -3495,6 +3594,7 @@ function diffConfig(before, after, locale = "en") {
 		}
 		const oldName = displayPracticeName(old, locale);
 		if (oldName !== pName) lines.push(d.renamePractice(p.id, oldName, pName));
+		if (old.groupId !== p.groupId) lines.push(d.movePracticeGroup(pName, groupName(old.groupId), groupName(p.groupId)));
 		visibility("Practice", pName, old.hidden, p.hidden);
 		diffMeasures(old.measures, p.measures, pName, lines, locale);
 		const oldSteps = byId(old.steps);
@@ -3507,6 +3607,9 @@ function diffConfig(before, after, locale = "en") {
 			}
 			const oldStepName = displayStepName(p.id, oldStep, locale);
 			if (oldStepName !== sName) lines.push(d.renameStep(p.id, s.id, oldStepName, sName));
+			const oldHint = displayStepHint(p.id, oldStep, locale);
+			const newHint = displayStepHint(p.id, s, locale);
+			if (oldHint !== newHint) lines.push(d.changeStepHint(sName, pName, oldHint !== null && oldHint !== void 0 ? oldHint : d.measureAbsent.none, newHint !== null && newHint !== void 0 ? newHint : d.measureAbsent.none));
 			visibility("Step", d.stepInPractice(sName, pName), oldStep.hidden, s.hidden);
 			diffMeasures(oldStep.measures, s.measures, `${pName} ${sName}`, lines, locale);
 		}
@@ -3536,11 +3639,6 @@ function diffConfig(before, after, locale = "en") {
 	for (const r of before.routines) if (!newRoutines.has(r.id)) lines.push(d.removeRoutine(describeRoutine(r, practiceName(r.practiceId), locale)));
 	return lines;
 }
-/**
-* Each field of a measure that the preview compares, in the order it reports changes.
-* The preview compares the field's value and shows `absent` only in the message,
-* because `absent` may also be a valid value, such as a measure id "nothing".
-*/
 var MEASURE_FIELDS = [
 	[
 		"kind",
@@ -3580,10 +3678,11 @@ function diffMeasures(before, after, owner, lines, locale) {
 			lines.push(d.addMeasure(m.id, owner));
 			continue;
 		}
-		for (const [name, value, absent] of MEASURE_FIELDS) {
+		for (const [key, value, absentKey] of MEASURE_FIELDS) {
 			const from = value(was);
 			const to = value(m);
-			if (from !== to) lines.push(d.changeMeasureField(owner, m.id, name, from !== null && from !== void 0 ? from : absent, to !== null && to !== void 0 ? to : absent));
+			const absent = absentKey === "" ? "" : d.measureAbsent[absentKey];
+			if (from !== to) lines.push(d.changeMeasureField(owner, m.id, d.measureFields[key], from !== null && from !== void 0 ? from : absent, to !== null && to !== void 0 ? to : absent));
 		}
 	}
 	const kept = new Set(after.map((m) => m.id));
@@ -3984,8 +4083,9 @@ function formatPeriod(period, locale = "en") {
 }
 /** Formats total minutes for the EntryForm summary, such as "16 min 15 s" or "16 分 15 秒". */
 function formatMinutes(minutes, locale = "en") {
-	const whole = Math.floor(minutes);
-	const seconds = Math.round((minutes - whole) * 60);
+	const totalSeconds = Math.round(minutes * 60);
+	const whole = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
 	return getMessages(locale).format.formatMinutes(whole, seconds);
 }
 /** The value for an `<input type="datetime-local">`: the Entry's own wall-clock time. */
@@ -4332,26 +4432,32 @@ async function loadSnapshot(store, defaultLocale) {
 	};
 }
 function createPracticeController(data, set, io) {
-	var _device$deviceName;
 	const { store, revisions, config, device, locale } = data;
-	const deviceName = (_device$deviceName = device === null || device === void 0 ? void 0 : device.deviceName) !== null && _device$deviceName !== void 0 ? _device$deviceName : "";
-	const ctx = () => {
-		if (!device) throw new Error("Name this device before logging.");
+	const ctxFor = (d) => {
+		if (!d) throw new Error("Name this device before logging.");
 		return {
 			now: /* @__PURE__ */ new Date(),
-			device: device.deviceName,
-			deviceId: device.deviceId
+			device: d.deviceName,
+			deviceId: d.deviceId
 		};
 	};
+	const ctx = () => ctxFor(device);
 	const history = (entryId) => revisions.filter((r) => r.entryId === entryId);
 	const winners = winningRevisions(revisions);
+	const liveEntries = entriesFromWinners(winners);
 	const conflicts = findConflicts(revisions);
 	const reviseEntries = async (entryIds, build) => {
+		let result;
 		try {
-			return await store.reviseEntries(entryIds, build);
-		} finally {
-			set({ revisions: await store.allRevisions() });
+			result = await store.reviseEntries(entryIds, build);
+		} catch (err) {
+			try {
+				set({ revisions: await store.allRevisions() });
+			} catch {}
+			throw err;
 		}
+		set({ revisions: await store.allRevisions() });
+		return result;
 	};
 	const reviseEntry = async (entryIds, build) => (await reviseEntries(entryIds, (historyOf) => [build(historyOf)]))[0];
 	const saveConfig = async (next) => {
@@ -4371,11 +4477,11 @@ function createPracticeController(data, set, io) {
 		config,
 		device,
 		locale,
-		currentEntries: currentEntries(revisions),
+		currentEntries: liveEntries,
 		winners,
 		conflicts,
 		openConflicts: conflicts.filter((c) => c.losing.length > 0),
-		duplicates: findDuplicates(revisions),
+		duplicates: findDuplicates(revisions, liveEntries),
 		history,
 		logEntry: (draft) => reviseEntry([], () => createEntry(draft, ctx())),
 		logEntries: async (drafts) => {
@@ -4411,34 +4517,56 @@ function createPracticeController(data, set, io) {
 		restoreRevision: (entryId, revisionId) => reviseEntries([entryId], (historyOf) => restoreRevision(historyOf(entryId), revisionId, ctx())),
 		answerDuplicate: (pair, answer) => reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),
 		saveConfig,
-		setDeviceName: (name) => {
-			var _device$deviceId, _device$lastExportedA;
-			return setDevice({
-				deviceName: name.trim(),
-				deviceId: (_device$deviceId = device === null || device === void 0 ? void 0 : device.deviceId) !== null && _device$deviceId !== void 0 ? _device$deviceId : newDeviceId(),
-				lastExportedAt: (_device$lastExportedA = device === null || device === void 0 ? void 0 : device.lastExportedAt) !== null && _device$lastExportedA !== void 0 ? _device$lastExportedA : null
+		setDeviceName: async (name) => {
+			var _await$store$getDevic, _latest$deviceId, _latest$lastExportedA;
+			const trimmed = name.trim();
+			if (trimmed === "") throw new Error("Device name cannot be blank.");
+			const latest = (_await$store$getDevic = await store.getDevice()) !== null && _await$store$getDevic !== void 0 ? _await$store$getDevic : device;
+			await setDevice({
+				deviceName: trimmed,
+				deviceId: (_latest$deviceId = latest === null || latest === void 0 ? void 0 : latest.deviceId) !== null && _latest$deviceId !== void 0 ? _latest$deviceId : newDeviceId(),
+				lastExportedAt: (_latest$lastExportedA = latest === null || latest === void 0 ? void 0 : latest.lastExportedAt) !== null && _latest$lastExportedA !== void 0 ? _latest$lastExportedA : null
 			});
 		},
 		setLocale,
 		exportLog: async () => {
+			var _activeDevice$deviceN;
 			const now = /* @__PURE__ */ new Date();
-			const csv = await encodeLogCsv(await store.allRevisions(), config.catalog, locale);
+			const [latestRevisions, latestConfig, latestDevice] = await Promise.all([
+				store.allRevisions(),
+				store.getConfig(),
+				store.getDevice()
+			]);
+			const activeDevice = latestDevice !== null && latestDevice !== void 0 ? latestDevice : device;
+			const csv = await encodeLogCsv(latestRevisions, latestConfig.catalog, locale);
 			const payload = {
-				fileName: logFileName(deviceName, today(now)),
+				fileName: logFileName((_activeDevice$deviceN = activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.deviceName) !== null && _activeDevice$deviceN !== void 0 ? _activeDevice$deviceN : "", today(now)),
 				content: csv,
 				mimeType: "text/csv;charset=utf-8"
 			};
 			await io.saveFile(payload);
-			if (device) await setDevice({
-				...device,
-				lastExportedAt: now.toISOString()
+			if (activeDevice) {
+				const updated = {
+					...activeDevice,
+					lastExportedAt: now.toISOString()
+				};
+				await store.setDevice(updated);
+				set({
+					revisions: latestRevisions,
+					config: latestConfig,
+					device: updated
+				});
+			} else set({
+				revisions: latestRevisions,
+				config: latestConfig
 			});
 			return payload;
 		},
 		exportConfig: async () => {
+			const latestConfig = await store.getConfig();
 			const payload = {
 				fileName: configFileName(today()),
-				content: encodeConfigJson(config),
+				content: encodeConfigJson(latestConfig),
 				mimeType: "application/json"
 			};
 			await io.saveFile(payload);
@@ -4446,25 +4574,39 @@ function createPracticeController(data, set, io) {
 		},
 		planLogImportBytes: async (fileName, bytes) => {
 			const { text, windows1252Lines } = decodeFileBytes(bytes);
-			const parsed = await parseLogCsv(text, config.catalog, locale);
-			const local = await store.allRevisions();
+			const [local, latestConfig, latestDevice] = await Promise.all([
+				store.allRevisions(),
+				store.getConfig(),
+				store.getDevice()
+			]);
+			const parsed = await parseLogCsv(text, latestConfig.catalog, locale);
+			const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
 			return {
 				fileName,
 				windows1252Lines,
 				parsed,
-				plan: planImport(local, parsed, config.catalog, ctx(), locale),
+				plan: planImport(local, parsed, latestConfig.catalog, writeCtx, locale),
 				errors: parsed.errors,
 				basis: local.length
 			};
 		},
 		applyLogImport: async (preview) => {
 			const saved = await store.addRevisionsIfUnchanged(preview.basis, [...preview.plan.incoming, ...preview.plan.spreadsheetEdits]);
-			const local = await store.allRevisions();
-			set({ revisions: local });
+			const [local, latestConfig, latestDevice] = await Promise.all([
+				store.allRevisions(),
+				store.getConfig(),
+				store.getDevice()
+			]);
+			set({
+				revisions: local,
+				config: latestConfig,
+				...latestDevice ? { device: latestDevice } : {}
+			});
 			if (saved !== null) return { saved };
+			const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
 			return { replanned: {
 				...preview,
-				plan: planImport(local, preview.parsed, config.catalog, ctx(), locale),
+				plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
 				basis: local.length
 			} };
 		},
@@ -4534,6 +4676,7 @@ exports.encodeLogCsv = encodeLogCsv;
 exports.encodeUtf8 = encodeUtf8;
 exports.endRoutine = endRoutine;
 exports.entriesByDay = entriesByDay;
+exports.entriesFromWinners = entriesFromWinners;
 exports.entryIdFromText = entryIdFromText;
 exports.entryMinutes = entryMinutes;
 exports.exportStatus = exportStatus;

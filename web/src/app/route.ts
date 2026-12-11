@@ -91,8 +91,10 @@ function depth(): number {
 }
 
 export function navigate(route: Route): void {
+	const nextHash = routeHash(route)
+	if (window.location.hash === nextHash) return
 	const next = depth() + 1
-	window.location.hash = routeHash(route)
+	window.location.hash = nextHash
 	window.history.replaceState({ depth: next }, '')
 }
 

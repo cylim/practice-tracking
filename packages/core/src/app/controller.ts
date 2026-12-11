@@ -1,7 +1,7 @@
 // Platform-agnostic application state controller shared by Web and WeChat Mini Program.
 // Holds the Log, Config, DeviceSettings, and Locale; derives Entries, Conflicts, and
 // likely duplicates; and performs every transactional write, export preparation, and import plan.
-import { currentEntries, today, winningRevisions } from '../domain/entries'
+import { entriesFromWinners, today, winningRevisions } from '../domain/entries'
 import { newDeviceId } from '../domain/ids'
 import type { Config, DeviceSettings, Entry, EntryDraft, EntryId, Revision, RevisionId, UtcDateTime } from '../domain/types'
 import type { Locale } from '../i18n/types'
@@ -102,22 +102,31 @@ export function createPracticeController(
 	io: ControllerIO,
 ): PracticeController {
 	const { store, revisions, config, device, locale } = data
-	const deviceName = device?.deviceName ?? ''
 	// The App shows only the naming form until the device has a name, so no write runs before then.
-	const ctx = (): WriteContext => {
-		if (!device) throw new Error('Name this device before logging.')
-		return { now: new Date(), device: device.deviceName, deviceId: device.deviceId }
+	const ctxFor = (d: DeviceSettings | null): WriteContext => {
+		if (!d) throw new Error('Name this device before logging.')
+		return { now: new Date(), device: d.deviceName, deviceId: d.deviceId }
 	}
+	const ctx = (): WriteContext => ctxFor(device)
 	const history = (entryId: EntryId) => revisions.filter((r) => r.entryId === entryId)
 	const winners = winningRevisions(revisions)
+	const liveEntries = entriesFromWinners(winners)
 	const conflicts = findConflicts(revisions)
 
 	const reviseEntries = async <T extends readonly Revision[]>(entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => T): Promise<T> => {
+		let result: T
 		try {
-			return await store.reviseEntries(entryIds, build)
-		} finally {
-			set({ revisions: await store.allRevisions() })
+			result = await store.reviseEntries(entryIds, build)
+		} catch (err) {
+			try {
+				set({ revisions: await store.allRevisions() })
+			} catch {
+				// Keep the original write error if reading back also fails.
+			}
+			throw err
 		}
+		set({ revisions: await store.allRevisions() })
+		return result
 	}
 	const reviseEntry = async (entryIds: readonly EntryId[], build: (historyOf: (entryId: EntryId) => Revision[]) => Revision): Promise<Revision> =>
 		(await reviseEntries(entryIds, (historyOf) => [build(historyOf)] as const))[0]
@@ -139,11 +148,11 @@ export function createPracticeController(
 		config,
 		device,
 		locale,
-		currentEntries: currentEntries(revisions),
+		currentEntries: liveEntries,
 		winners,
 		conflicts,
 		openConflicts: conflicts.filter((c) => c.losing.length > 0),
-		duplicates: findDuplicates(revisions),
+		duplicates: findDuplicates(revisions, liveEntries),
 		history,
 		logEntry: (draft) => reviseEntry([], () => revise.createEntry(draft, ctx())),
 		logEntries: async (drafts) => {
@@ -174,34 +183,49 @@ export function createPracticeController(
 		answerDuplicate: (pair, answer) =>
 			reviseEntry([pair.a.entryId, pair.b.entryId], (historyOf) => revise.answerDuplicate(historyOf(pair.a.entryId), historyOf(pair.b.entryId), answer, ctx())),
 		saveConfig,
-		setDeviceName: (name) =>
-			setDevice({ deviceName: name.trim(), deviceId: device?.deviceId ?? newDeviceId(), lastExportedAt: device?.lastExportedAt ?? null }),
+		setDeviceName: async (name) => {
+			const trimmed = name.trim()
+			if (trimmed === '') throw new Error('Device name cannot be blank.')
+			const latest = (await store.getDevice()) ?? device
+			await setDevice({ deviceName: trimmed, deviceId: latest?.deviceId ?? newDeviceId(), lastExportedAt: latest?.lastExportedAt ?? null })
+		},
 		setLocale,
 		exportLog: async () => {
 			const now = new Date()
-			const csv = await encodeLogCsv(await store.allRevisions(), config.catalog, locale)
-			const payload: ExportFilePayload = { fileName: logFileName(deviceName, today(now)), content: csv, mimeType: 'text/csv;charset=utf-8' }
+			const [latestRevisions, latestConfig, latestDevice] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
+			const activeDevice = latestDevice ?? device
+			const csv = await encodeLogCsv(latestRevisions, latestConfig.catalog, locale)
+			const payload: ExportFilePayload = { fileName: logFileName(activeDevice?.deviceName ?? '', today(now)), content: csv, mimeType: 'text/csv;charset=utf-8' }
 			await io.saveFile(payload)
-			if (device) await setDevice({ ...device, lastExportedAt: now.toISOString() as UtcDateTime })
+			if (activeDevice) {
+				const updated: DeviceSettings = { ...activeDevice, lastExportedAt: now.toISOString() as UtcDateTime }
+				await store.setDevice(updated)
+				set({ revisions: latestRevisions, config: latestConfig, device: updated })
+			} else {
+				set({ revisions: latestRevisions, config: latestConfig })
+			}
 			return payload
 		},
 		exportConfig: async () => {
-			const payload: ExportFilePayload = { fileName: configFileName(today()), content: encodeConfigJson(config), mimeType: 'application/json' }
+			const latestConfig = await store.getConfig()
+			const payload: ExportFilePayload = { fileName: configFileName(today()), content: encodeConfigJson(latestConfig), mimeType: 'application/json' }
 			await io.saveFile(payload)
 			return payload
 		},
 		planLogImportBytes: async (fileName, bytes) => {
 			const { text, windows1252Lines } = decodeFileBytes(bytes)
-			const parsed = await parseLogCsv(text, config.catalog, locale)
-			const local = await store.allRevisions()
-			return { fileName, windows1252Lines, parsed, plan: planImport(local, parsed, config.catalog, ctx(), locale), errors: parsed.errors, basis: local.length }
+			const [local, latestConfig, latestDevice] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
+			const parsed = await parseLogCsv(text, latestConfig.catalog, locale)
+			const writeCtx = ctxFor(latestDevice ?? device)
+			return { fileName, windows1252Lines, parsed, plan: planImport(local, parsed, latestConfig.catalog, writeCtx, locale), errors: parsed.errors, basis: local.length }
 		},
 		applyLogImport: async (preview) => {
 			const saved = await store.addRevisionsIfUnchanged(preview.basis, [...preview.plan.incoming, ...preview.plan.spreadsheetEdits])
-			const local = await store.allRevisions()
-			set({ revisions: local })
+			const [local, latestConfig, latestDevice] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
+			set({ revisions: local, config: latestConfig, ...(latestDevice ? { device: latestDevice } : {}) })
 			if (saved !== null) return { saved }
-			return { replanned: { ...preview, plan: planImport(local, preview.parsed, config.catalog, ctx(), locale), basis: local.length } }
+			const writeCtx = ctxFor(latestDevice ?? device)
+			return { replanned: { ...preview, plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale), basis: local.length } }
 		},
 		planConfigImportText: (fileName, text) => {
 			const result = parseConfigJson(text, config, locale)

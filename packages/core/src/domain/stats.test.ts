@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { SEED_CATALOG } from './catalog'
 import { endRoutine, turnRoutineBackOn } from './routines'
 import { heatmap, mandalaProgress, routinesOnDay, streak, totals, warmupWarning } from './stats'
-import type { DeviceId, Entry, EntryDraft, EntryId, LocalDate, LocalDateTime, MeasureValues, PracticeId, RevisionId, Routine } from './types'
+import type { DeviceId, Entry, EntryDraft, EntryId, LocalDate, LocalDateTime, MeasureKey, MeasureValues, PracticeId, RevisionId, Routine } from './types'
 
 let seq = 0
 const entry = (practiceId: string, performedAt: string, values: Record<string, number> = {}): Entry => {
@@ -347,5 +347,36 @@ describe('totals of a per-Posture hold time', () => {
 		const [t] = totals([yogasanas(), yogasanas()], SEED_CATALOG, 'week')
 		expect(t?.sums).toEqual({ 'yogasanas/postures': 130 })
 		expect(t?.minutes).toBe(32.5)
+	})
+})
+
+describe('mandalaProgress after routine.until', () => {
+	it('stops counting at routine.until instead of restarting on later missed days', () => {
+		const routine = {
+			id: 'r-ended',
+			practiceId: pid('shambhavi'),
+			timesPerDay: 1,
+			since: '2026-11-01' as LocalDate,
+			until: '2026-11-05' as LocalDate,
+			mandala: { startDate: '2026-11-01' as LocalDate, days: 40 },
+		}
+		const entries = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'].map((d) =>
+			entry('shambhavi', `${d}T06:00:00+08:00`, { 'shambhavi/done': 1 }),
+		)
+		const progress = mandalaProgress(entries, routine, '2026-12-08' as LocalDate)
+		expect(progress).toEqual({
+			day: 5,
+			days: 40,
+			met: 5,
+			attemptStart: '2026-11-01',
+			restarts: 0,
+			complete: false,
+		})
+	})
+
+	it('counts any non-zero done measure consistently in totals', () => {
+		const e = entry('sck', '2026-12-08T06:00:00+08:00', { 'sck/nadha/done': 2 })
+		const [t] = totals([e], SEED_CATALOG, 'week')
+		expect(t?.sums['sck/nadha/done' as MeasureKey]).toBe(1)
 	})
 })

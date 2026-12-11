@@ -40,6 +40,7 @@ export function Today({ route }: { route: TodayRoute }) {
 	const toast = useToast()
 	const [busy, setBusy] = useState<PracticeId | null>(null)
 	const [showAllDayEntries, setShowAllDayEntries] = useState(false)
+	const dateInputRef = useRef<HTMLInputElement>(null)
 
 	const now = useNow()
 	const todayDay = today(now)
@@ -130,9 +131,19 @@ export function Today({ route }: { route: TodayRoute }) {
 						>
 							<ChevronLeftIcon size={18} />
 						</button>
-						<label className="icon-btn day-picker-btn" aria-label={messages.today.pickDateAria}>
+						<label
+							className="icon-btn day-picker-btn"
+							onClick={() => {
+								try {
+									dateInputRef.current?.showPicker?.()
+								} catch {
+									// Browsers without showPicker fall back to native label focus.
+								}
+							}}
+						>
 							<CalendarIcon size={18} />
 							<input
+								ref={dateInputRef}
 								type="date"
 								className="day-picker-input"
 								value={selectedDay}
@@ -265,7 +276,7 @@ export function Today({ route }: { route: TodayRoute }) {
 										>
 											<span className="routine-name">{name}</span>
 											<span className="routine-progress">
-												<Flames done={done} target={target} />
+												<Flames key={selectedDay} done={done} target={target} />
 												<span className="routine-count" data-testid={`routine-count-${practice.id}`}>
 													{messages.today.routineProgress(done, target)}
 												</span>

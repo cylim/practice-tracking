@@ -49,11 +49,16 @@ export function beats(a: Revision, b: Revision): boolean {
 	return a.revisionId > b.revisionId
 }
 
+/** Extracts and sorts live Entries from an already-computed map of winning Revisions. */
+export function entriesFromWinners(winners: ReadonlyMap<EntryId, Revision>): Entry[] {
+	const out: Entry[] = []
+	for (const r of winners.values()) if (!r.deleted) out.push(r as Entry)
+	return out.sort((a, b) => instant(a.performedAt) - instant(b.performedAt))
+}
+
 /** The live Entries: winning Revisions that are not deletes, sorted by `performedAt`. */
 export function currentEntries(revisions: Iterable<Revision>): Entry[] {
-	const out: Entry[] = []
-	for (const r of winningRevisions(revisions).values()) if (!r.deleted) out.push(r as Entry)
-	return out.sort((a, b) => instant(a.performedAt) - instant(b.performedAt))
+	return entriesFromWinners(winningRevisions(revisions))
 }
 
 /**

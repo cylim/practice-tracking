@@ -19,6 +19,9 @@ export async function openStore(name = 'practice-tracking'): Promise<Store> {
 			db.createObjectStore('revisions', { keyPath: 'revisionId' }).createIndex('entryId', 'entryId')
 			db.createObjectStore('settings')
 		},
+		blocking(_currentVersion, _blockedVersion, event) {
+			;(event.target as IDBDatabase | null)?.close()
+		},
 	})
 
 	/** Runs `work` in one readwrite transaction on the Log and resolves once the transaction commits. */

@@ -212,7 +212,20 @@ const pad2 = (n: number) => String(n).padStart(2, '0')
 function parsePerformedAt(text: string): LocalDateTime | null {
 	const p = parseTimestamp(text)
 	if (!p) return null
-	if (p.offsetMinutes === null) return toLocalDateTime(new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second))
+	if (p.offsetMinutes === null) {
+		const d = new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+		if (
+			d.getFullYear() !== p.year ||
+			d.getMonth() !== p.month - 1 ||
+			d.getDate() !== p.day ||
+			d.getHours() !== p.hour ||
+			d.getMinutes() !== p.minute ||
+			d.getSeconds() !== p.second
+		) {
+			return null
+		}
+		return toLocalDateTime(d)
+	}
 	const abs = Math.abs(p.offsetMinutes)
 	const sign = p.offsetMinutes < 0 ? '-' : '+'
 	return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}${sign}${pad2(Math.trunc(abs / 60))}:${pad2(abs % 60)}` as LocalDateTime
@@ -306,12 +319,13 @@ async function parseRow(
 	const practiceIdText = unguardText(cell('practiceId').trim())
 
 	const entryIdText = cell('entryId').trim()
+	const revisionIdText = cell('revisionId').trim()
 	if (entryIdText === '') {
+		if (revisionIdText !== '') throw new RowProblem(msg.revisionWithoutEntryId(revisionIdText))
 		const practiceId = resolvePractice(practiceIdText, unguardText(cell('practice').trim()), catalog, msg)
 		return { kind: 'new', line, draft: { practiceId, performedAt, values, note }, deleted }
 	}
 
-	const revisionIdText = cell('revisionId').trim()
 	if (revisionIdText === '') throw new RowProblem(msg.entryMissingRevisionId(entryIdText))
 	if (practiceIdText === '') throw new RowProblem(msg.practiceIdBlank)
 	const recordedAtText = cell('recordedAt').trim()
@@ -480,8 +494,18 @@ export function decodeFileBytes(bytes: Uint8Array): {
 	const parts: string[] = []
 	const windows1252Lines: number[] = []
 	for (let start = 0, line = 1; start < body.length; line++) {
-		const lf = body.indexOf(0x0a, start)
-		const stop = lf === -1 ? body.length : lf + 1
+		let stop = body.length
+		for (let i = start; i < body.length; i++) {
+			const b = body[i]
+			if (b === 0x0a) {
+				stop = i + 1
+				break
+			}
+			if (b === 0x0d) {
+				stop = body[i + 1] === 0x0a ? i + 2 : i + 1
+				break
+			}
+		}
 		const chunk = body.subarray(start, stop)
 		try {
 			parts.push(decodeUtf8Fatal(chunk))

@@ -11,7 +11,11 @@ export const isCurrentOn = (routine: Routine, day: LocalDate): boolean => routin
  * has counted nothing and cannot end before it starts, so it is removed.
  */
 export function endRoutine(routines: readonly Routine[], id: string, today: LocalDate): Routine[] {
-	return routines.flatMap((r) => (r.id !== id ? [r] : r.since > today ? [] : [{ ...r, until: today }]))
+	return routines.flatMap((r) => {
+		if (r.id !== id) return [r]
+		if (r.until !== undefined && r.until <= today) return [r]
+		return r.since > today ? [] : [{ ...r, until: today }]
+	})
 }
 
 /**
@@ -20,7 +24,7 @@ export function endRoutine(routines: readonly Routine[], id: string, today: Loca
  */
 export function canTurnBackOn(routines: readonly Routine[], id: string, today: LocalDate): boolean {
 	const ended = routines.find((r) => r.id === id)
-	if (!ended) return false
+	if (!ended || ended.until === undefined) return false
 	return !routines.some((r) => r.id !== id && r.practiceId === ended.practiceId && (r.until === undefined || r.until >= today))
 }
 

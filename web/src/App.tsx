@@ -58,10 +58,15 @@ function Shell() {
 	const [catalogDraft, setCatalogDraft] = useState<CatalogDraft | null>(null)
 	const onForm = route.screen === 'new-entry' || route.screen === 'edit-entry'
 
+	const routeKey = route.screen === 'edit-entry' ? `${route.screen}:${route.entryId}` : route.screen
+
 	useEffect(() => {
 		document.title = onForm ? messages.nav.logAPracticeTitle : messages.nav.pageTitle(route.screen as Tab)
-		window.scrollTo(0, 0)
 	}, [route.screen, onForm, messages])
+
+	useEffect(() => {
+		window.scrollTo(0, 0)
+	}, [routeKey])
 
 	if (!device) return <NameDevice />
 

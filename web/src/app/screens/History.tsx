@@ -136,6 +136,7 @@ export function History() {
 							className="search-input"
 							value={query}
 							placeholder={messages.history.searchPlaceholder}
+							aria-label={messages.history.searchPlaceholder}
 							onChange={(e) => setQuery(e.currentTarget.value)}
 							data-testid="history-search"
 						/>

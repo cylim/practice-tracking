@@ -8,11 +8,32 @@ export interface PickedFile {
 	readonly bytes: Uint8Array
 }
 
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024
+const PROTECTED_FILES = new Set(['practice-revisions.json', 'practice-revisions.json.tmp'])
+
+function cleanupOldExports(fs: WechatMiniprogram.FileSystemManager, userDataPath: string, keepFileName: string): void {
+	if (typeof fs.readdirSync !== 'function') return
+	try {
+		for (const name of fs.readdirSync(userDataPath)) {
+			if (name === keepFileName || PROTECTED_FILES.has(name)) continue
+			if (!name.endsWith('.csv') && !name.endsWith('.json')) continue
+			try {
+				fs.unlinkSync(`${userDataPath}/${name}`)
+			} catch {
+				// Best-effort cleanup of prior export files.
+			}
+		}
+	} catch {
+		// Ignore when directory listing is unavailable.
+	}
+}
+
 export async function exportFileInWeChat(file: ExportFilePayload): Promise<'shared' | 'copied'> {
 	const userDataPath = wx.env?.USER_DATA_PATH
 	if (userDataPath && typeof wx.getFileSystemManager === 'function' && typeof wx.shareFileMessage === 'function') {
 		const filePath = `${userDataPath}/${file.fileName}`
 		const fs = wx.getFileSystemManager()
+		cleanupOldExports(fs, userDataPath, file.fileName)
 		fs.writeFileSync(filePath, file.content, 'utf8')
 		try {
 			await new Promise<void>((resolve, reject) => {
@@ -57,6 +78,9 @@ export function pickFileFromWeChatChat(extensions: string[]): Promise<PickedFile
 			success: (res) => {
 				const picked = res.tempFiles[0]
 				if (!picked) return resolve(null)
+				if (picked.size > MAX_IMPORT_BYTES) {
+					return reject(new Error(`File is too large (${Math.round(picked.size / (1024 * 1024))} MB).`))
+				}
 				try {
 					const buf = wx.getFileSystemManager().readFileSync(picked.path)
 					resolve({ name: picked.name, bytes: new Uint8Array(buf) })

@@ -16,12 +16,15 @@ const ICONS = {
 }
 
 await mkdir(OUT_DIR, { recursive: true })
-const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true })
+const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium'
+const browser = await chromium.launch({ executablePath, headless: true })
 try {
 	for (const [name, paths] of Object.entries(ICONS)) {
 		for (const [suffix, color, strokeWidth] of [
-			['', '#66716a', '1.8'],
-			['-active', '#2f6d4c', '2.2'],
+			['', '#58635c', '1.8'],
+			['-active', '#1c3b2e', '2.2'],
+			['-dark', '#919b95', '1.8'],
+			['-dark-active', '#82ca9d', '2.2'],
 		]) {
 			const page = await browser.newPage({ viewport: { width: 81, height: 81 } })
 			const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="60" height="60" fill="none" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`
@@ -30,7 +33,7 @@ try {
 			await page.close()
 		}
 	}
-	console.log(`Rendered 10 WeChat tabBar icons into ${OUT_DIR}`)
+	console.log(`Rendered 20 WeChat tabBar icons into ${OUT_DIR}`)
 } finally {
 	await browser.close()
 }

@@ -73,7 +73,10 @@ Page({
 		savingLogImport: false,
 		logPreview: null as LogPreviewVM | null,
 		configError: '',
-		configPreview: null as ConfigImportPreview | null,
+		configPreview: null as
+			| { readonly ok: true; readonly fileName: string; readonly lines: readonly string[] }
+			| { readonly ok: false; readonly fileName: string; readonly errors: readonly string[] }
+			| null,
 		openConflicts: [] as ConflictVM[],
 		resolvedConflicts: [] as ConflictVM[],
 		resolvedToggleLabel: '',
@@ -85,20 +88,35 @@ Page({
 	},
 
 	unsubscribe: null as (() => void) | null,
+	active: false,
 	rawLogPreview: null as LogImportPreview | null,
 	rawConfigPreview: null as ConfigImportPreview | null,
 
 	onLoad() {
-		this.unsubscribe = appStore.subscribe(() => this.refresh())
-		void appStore.init().then(() => this.refresh())
+		void appStore.init().then(() => {
+			if (this.active) this.refresh()
+		})
 	},
 
 	onShow() {
+		this.active = true
+		if (!this.unsubscribe) {
+			this.unsubscribe = appStore.subscribe(() => {
+				if (this.active) this.refresh()
+			})
+		}
 		appStore.syncTabBar()
 		this.refresh()
 	},
 
+	onHide() {
+		this.active = false
+		this.unsubscribe?.()
+		this.unsubscribe = null
+	},
+
 	onUnload() {
+		this.active = false
 		this.unsubscribe?.()
 		this.unsubscribe = null
 	},
@@ -205,11 +223,17 @@ Page({
 		const resolved = app.conflicts.filter((c) => !app.openConflicts.includes(c))
 		const firstDevice = (r: Revision) => app.history(r.entryId).find((x) => x.parentRevisionId === null)?.device ?? r.device
 
+		const configPreviewVM = this.rawConfigPreview
+			? this.rawConfigPreview.ok
+				? { ok: true as const, fileName: this.rawConfigPreview.fileName, lines: this.rawConfigPreview.lines }
+				: { ok: false as const, fileName: this.rawConfigPreview.fileName, errors: this.rawConfigPreview.errors }
+			: null
+
 		this.setData({
 			exportDue: status.due,
 			exportStatusText: status.text,
 			logPreview: this.rawLogPreview ? this.formatLogPreview(this.rawLogPreview) : null,
-			configPreview: this.rawConfigPreview,
+			configPreview: configPreviewVM,
 			openConflicts: app.openConflicts.map((c) => this.mapConflict(c, true)),
 			resolvedConflicts: resolved.map((c) => this.mapConflict(c, false)),
 			resolvedToggleLabel: `${this.data.showResolved ? '▾' : '▸'} ${m.sync.resolvedConflictsSummary(resolved.length)}`,
@@ -278,7 +302,9 @@ Page({
 		if (!state.controller) return
 		try {
 			await state.controller.exportLog()
-			appStore.showToast({ message: state.messages.sync.exportedLogToast })
+			appStore.showToast({
+				message: appStore.getLastExportOutcome() === 'copied' ? state.messages.sync.copiedToClipboardToast : state.messages.sync.exportedLogToast,
+			})
 		} catch (err) {
 			const msg = errorMessage(err)
 			if (!/cancel/i.test(msg)) appStore.showToast({ message: state.messages.common.exportFailed, detail: msg })
@@ -290,7 +316,9 @@ Page({
 		if (!state.controller) return
 		try {
 			await state.controller.exportConfig()
-			appStore.showToast({ message: state.messages.sync.exportedConfigToast })
+			appStore.showToast({
+				message: appStore.getLastExportOutcome() === 'copied' ? state.messages.sync.copiedToClipboardToast : state.messages.sync.exportedConfigToast,
+			})
 		} catch (err) {
 			const msg = errorMessage(err)
 			if (!/cancel/i.test(msg)) appStore.showToast({ message: state.messages.common.exportFailed, detail: msg })

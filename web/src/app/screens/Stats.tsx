@@ -30,6 +30,7 @@ import {
 	type LocalDate,
 	type MeasureKey,
 	type PeriodTotal,
+	type PracticeId,
 } from '@practice-tracking/core'
 import { ChevronLeftIcon, ChevronRightIcon, Empty, FlameIcon, LotusIcon, PlusIcon, ScreenHeader, Section } from '../components'
 import { navigate } from '../route'
@@ -164,6 +165,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 	// Only days on which a Routine was current are colored by Routines.
 	const hasRoutines = cells.some((c) => c.routineShare !== null)
 	const [selected, setSelected] = useState<LocalDate>(now)
+	const [hovered, setHovered] = useState<LocalDate | null>(null)
 	const first = cells[0]
 	if (!first) return null
 	const start = first.day
@@ -172,6 +174,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 	const width = columns * PITCH - GAP
 	const height = 7 * PITCH - GAP
 	const selectedCell = cells.find((c) => c.day === selected) ?? cells.at(-1)
+	const previewCell = (hovered ? cells.find((c) => c.day === hovered) : undefined) ?? selectedCell
 	const fullDays = cells.filter((c) => c.routineShare !== null && c.routineShare >= 1).length
 	const activeDays = cells.filter((c) => c.entryCount > 0).length
 	const monthLabels = buildHeatmapMonthLabels(start, columns, locale)
@@ -199,6 +202,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 					viewBox={`0 0 ${width} ${height}`}
 					role="radiogroup"
 					aria-label={messages.stats.heatmapAria(HEATMAP_WEEKS, activeDays, hasRoutines, fullDays)}
+					onPointerLeave={() => setHovered(null)}
 				>
 					{cells.map((cell, i) => {
 						const col = Math.floor(i / 7)
@@ -218,11 +222,15 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 								aria-label={label}
 								// The selected day is the one Tab stop. Arrow keys move among the others.
 								tabIndex={cell === selectedCell ? 0 : -1}
-								onPointerEnter={() => setSelected(cell.day)}
-								onPointerDown={() => setSelected(cell.day)}
+								onPointerEnter={() => setHovered(cell.day)}
+								onPointerDown={() => {
+									setHovered(null)
+									setSelected(cell.day)
+								}}
 								onKeyDown={(e) => {
 									if (e.key === 'Enter' || e.key === ' ') {
 										e.preventDefault()
+										setHovered(null)
 										setSelected(cell.day)
 										return
 									}
@@ -231,6 +239,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 									e.preventDefault()
 									const next = cells[i + move]
 									if (!next) return
+									setHovered(null)
 									setSelected(next.day)
 									const target = e.currentTarget.parentElement?.children.item(i + move)
 									if (target instanceof SVGElement) target.focus()
@@ -244,7 +253,7 @@ function Heatmap({ cells, today: now }: { cells: readonly HeatmapCell[]; today: 
 			</div>
 			<div className="heatmap-bar">
 				<p className="heatmap-readout" aria-live="polite">
-					{selectedCell ? describeHeatmapCell(selectedCell, locale) : ''}
+					{previewCell ? describeHeatmapCell(previewCell, locale) : ''}
 				</p>
 				{selectedCell && (
 					<button
@@ -299,9 +308,13 @@ function Totals({
 		const next = periods[index + delta]
 		if (next) setPicked((p) => ({ ...p, [by]: next }))
 	}
+	const rank = (id: PracticeId) => {
+		const idx = catalog.practices.findIndex((p) => p.id === id)
+		return idx === -1 ? Number.MAX_SAFE_INTEGER : idx
+	}
 	const inPeriod = rows
 		.filter((r) => r.period === period)
-		.sort((a, b) => catalog.practices.findIndex((p) => p.id === a.practiceId) - catalog.practices.findIndex((p) => p.id === b.practiceId))
+		.sort((a, b) => rank(a.practiceId) - rank(b.practiceId) || (a.practiceId < b.practiceId ? -1 : a.practiceId > b.practiceId ? 1 : 0))
 	const maxEntries = Math.max(1, ...inPeriod.map((r) => r.entries))
 
 	return (

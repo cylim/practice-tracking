@@ -7,4 +7,7 @@ App({
 	onShow() {
 		appStore.syncTabBar()
 	},
+	onError(err: string) {
+		console.error('[PracticeTracking]', err)
+	},
 })

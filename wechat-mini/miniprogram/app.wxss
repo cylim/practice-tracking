@@ -362,10 +362,6 @@ button::after {
 	padding: 4rpx 10rpx;
 }
 
-.tap-active {
-	opacity: 0.72;
-}
-
 .text-input,
 .picker-box {
 	width: 100%;

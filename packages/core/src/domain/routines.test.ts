@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canTurnBackOn, turnRoutineBackOn } from './routines'
+import { canTurnBackOn, endRoutine, turnRoutineBackOn } from './routines'
 import type { LocalDate, PracticeId, Routine } from './types'
 
 const day = (d: string) => d as LocalDate
@@ -24,5 +24,15 @@ describe('turnRoutineBackOn', () => {
 		const both = [shambhavi('a', '2026-11-01', '2026-11-20'), shambhavi('b', '2026-11-25', '2026-12-05')]
 		expect(canTurnBackOn(both, 'a', day('2026-12-08'))).toBe(true)
 		expect(turnRoutineBackOn(both, 'a', day('2026-12-08'))).toHaveLength(3)
+	})
+
+	it('reports false from canTurnBackOn for a Routine that is already running', () => {
+		const running = [shambhavi('a', '2026-11-01')]
+		expect(canTurnBackOn(running, 'a', day('2026-12-08'))).toBe(false)
+	})
+
+	it('does not move an already-ended Routine until date forward when endRoutine is called again', () => {
+		const ended = [shambhavi('a', '2026-11-01', '2026-11-20')]
+		expect(endRoutine(ended, 'a', day('2026-12-08'))).toEqual(ended)
 	})
 })

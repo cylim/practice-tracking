@@ -294,11 +294,11 @@
 	<view class="save-bar-row">
 		<text class="save-bar-text">{{t.unsavedChanges}}</text>
 		<button class="btn btn-small" disabled="{{catalogSaving}}" bindtap="onDiscardCatalog">{{t.discard}}</button>
-		<button class="btn btn-small btn-primary" disabled="{{catalogSaving || catalogProblems.length > 0}}" bindtap="onSaveCatalog">{{t.saveCatalog}}</button>
+		<button class="btn btn-small btn-primary" disabled="{{catalogSaving || catalogHasFieldErrors || catalogProblems.length > 0}}" bindtap="onSaveCatalog">{{t.saveCatalog}}</button>
 	</view>
 </view>
 
-<view wx:if="{{toast}}" class="toast-bar">
+<view wx:if="{{toast}}" class="toast-bar {{catalogDirty ? 'toast-bar-above-actions' : ''}}">
 	<view class="toast-body">
 		<view class="toast-msg">{{toast.message}}</view>
 		<view wx:if="{{toast.detail}}" class="toast-detail">{{toast.detail}}</view>

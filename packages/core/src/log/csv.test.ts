@@ -531,4 +531,20 @@ describe('decodeFileBytes with one Windows-1252 line in a UTF-8 file', () => {
 	it('reports no Windows-1252 lines for a UTF-8 file', () => {
 		expect(decodeFileBytes(encodeUtf8('a\nb')).windows1252Lines).toEqual([])
 	})
+
+	it('decodes CR-only files line by line without corrupting UTF-8 lines', () => {
+		const utf8 = encodeUtf8('note\rநல்லது\r')
+		const bytes = new Uint8Array([...utf8, 0x63, 0x61, 0x66, 0xe9, 0x0d])
+		expect(decodeFileBytes(bytes)).toEqual({ text: 'note\rநல்லது\rcafé\r', encoding: 'windows-1252', windows1252Lines: [3] })
+	})
+})
+
+describe('parseLogCsv blank entryId with revisionId', () => {
+	it('reports a row error instead of creating a new Entry when revisionId is present', async () => {
+		const csv = 'v,revisionId,entryId,performedAt,practiceId,m:shoonya/minutes\r\n1,r0000000000000001,,2026-12-08T06:00:00+08:00,shoonya,15\r\n'
+		const parsed = await parseLogCsv(csv, SEED_CATALOG)
+		expect(parsed.rows).toEqual([])
+		expect(parsed.errors).toHaveLength(1)
+		expect(parsed.errors[0]?.message).toContain('r0000000000000001')
+	})
 })

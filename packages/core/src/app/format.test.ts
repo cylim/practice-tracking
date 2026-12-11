@@ -11,6 +11,7 @@ import {
 	exportStatus,
 	fileSlug,
 	formatDay,
+	formatMinutes,
 	formatMonthYear,
 	formatPeriod,
 	fromInputValue,
@@ -276,5 +277,11 @@ describe('date validation, month shifting, and backfilling helpers', () => {
 		expect(practiceDefaultSummary(practice('shoonya'), 'en')).toBe('15 min')
 		expect(practiceDefaultSummary(practice('sck'), 'en')).toBe('8 Steps')
 		expect(practiceDefaultSummary(practice('sck'), 'zh-CN')).toBe('8 个步骤')
+	})
+
+	it('carries 60 rounded seconds into the next whole minute', () => {
+		expect(formatMinutes(15.995, 'en')).toBe('16 min')
+		expect(formatMinutes(15.995, 'zh-CN')).toBe('16 分钟')
+		expect(formatMinutes(0.995, 'en')).toBe('1 min')
 	})
 })

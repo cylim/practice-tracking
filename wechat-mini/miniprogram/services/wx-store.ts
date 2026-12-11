@@ -36,6 +36,12 @@ export function createDefaultWxAdapter(): WxStorageAdapter {
 					},
 					writeFileText(fileName: string, content: string): void {
 						const path = `${userDataPath}/${fileName}`
+						if (typeof fs.renameSync === 'function') {
+							const tmpPath = `${path}.tmp`
+							fs.writeFileSync(tmpPath, content, 'utf8')
+							fs.renameSync(tmpPath, path)
+							return
+						}
 						fs.writeFileSync(path, content, 'utf8')
 					},
 				}
@@ -52,6 +58,7 @@ function clone<T>(value: T): T {
 
 export function createWxStore(adapter: WxStorageAdapter = createDefaultWxAdapter()): Store {
 	let writeQueue: Promise<unknown> = Promise.resolve()
+	let cachedRevisions: Revision[] | null = null
 
 	const serialized = <T>(work: () => T | Promise<T>): Promise<T> => {
 		const next = writeQueue.then(work, work)
@@ -63,22 +70,37 @@ export function createWxStore(adapter: WxStorageAdapter = createDefaultWxAdapter
 	}
 
 	const readRevisions = (): Revision[] => {
+		if (cachedRevisions !== null) return clone(cachedRevisions)
+		let loaded: Revision[]
 		if (adapter.readFileText) {
 			const raw = adapter.readFileText(REVISIONS_FILENAME)
-			if (raw === null || raw.trim() === '') return []
-			const parsed: unknown = JSON.parse(raw)
-			return Array.isArray(parsed) ? (parsed as Revision[]) : []
+			if (raw === null || raw.trim() === '') {
+				loaded = []
+			} else {
+				let parsed: unknown
+				try {
+					parsed = JSON.parse(raw)
+				} catch (err) {
+					throw new Error(`Stored revision file is corrupted: ${err instanceof Error ? err.message : String(err)}`)
+				}
+				loaded = Array.isArray(parsed) ? (parsed as Revision[]) : []
+			}
+		} else {
+			const stored = adapter.getStorageSync(KEY_REVISIONS_FALLBACK)
+			loaded = Array.isArray(stored) ? clone(stored as Revision[]) : []
 		}
-		const stored = adapter.getStorageSync(KEY_REVISIONS_FALLBACK)
-		return Array.isArray(stored) ? clone(stored as Revision[]) : []
+		cachedRevisions = clone(loaded)
+		return loaded
 	}
 
 	const writeRevisions = (revisions: readonly Revision[]): void => {
+		const snapshot = clone([...revisions])
 		if (adapter.writeFileText) {
-			adapter.writeFileText(REVISIONS_FILENAME, JSON.stringify(revisions))
-			return
+			adapter.writeFileText(REVISIONS_FILENAME, JSON.stringify(snapshot))
+		} else {
+			adapter.setStorageSync(KEY_REVISIONS_FALLBACK, snapshot)
 		}
-		adapter.setStorageSync(KEY_REVISIONS_FALLBACK, clone(revisions))
+		cachedRevisions = snapshot
 	}
 
 	return {
