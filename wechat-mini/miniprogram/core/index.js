@@ -4085,7 +4085,7 @@ function formatPeriod(period, locale = "en") {
 function formatMinutes(minutes, locale = "en") {
 	const totalSeconds = Math.round(minutes * 60);
 	const whole = Math.floor(totalSeconds / 60);
-	const seconds = totalSeconds % 60;
+	const seconds = totalSeconds - whole * 60;
 	return getMessages(locale).format.formatMinutes(whole, seconds);
 }
 /** The value for an `<input type="datetime-local">`: the Entry's own wall-clock time. */
@@ -4551,15 +4551,8 @@ function createPracticeController(data, set, io) {
 					lastExportedAt: now.toISOString()
 				};
 				await store.setDevice(updated);
-				set({
-					revisions: latestRevisions,
-					config: latestConfig,
-					device: updated
-				});
-			} else set({
-				revisions: latestRevisions,
-				config: latestConfig
-			});
+				set({ device: updated });
+			}
 			return payload;
 		},
 		exportConfig: async () => {

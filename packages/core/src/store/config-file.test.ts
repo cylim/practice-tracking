@@ -291,7 +291,8 @@ describe('parseConfigJson stricter validation', () => {
 		)
 		expect(both.ok).toBe(false)
 
-		const paddedId = parseConfigJson(seedWith(['catalog.groups.0.id', ' hatha-yoga ']), SEED_CONFIG)
+		const paddedId = parseConfigJson(seedWith(['catalog.groups.+', { id: ' extra ', name: 'Extra' }]), SEED_CONFIG)
 		expect(paddedId.ok).toBe(false)
+		if (!paddedId.ok) expect(paddedId.errors.some((e) => /id/i.test(e))).toBe(true)
 	})
 })

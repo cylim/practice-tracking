@@ -130,4 +130,28 @@ describe('createWxStore', () => {
 		})
 		await expect(corrupted.allRevisions()).rejects.toThrow(/corrupted/i)
 	})
+
+	it('does not cache transient filesystem read failures as empty history', async () => {
+		const existing = rev('r0000000000000001')
+		let shouldFail = true
+		const files = new Map<string, string>([['practice-revisions.json', JSON.stringify([existing])]])
+		const store = createWxStore({
+			getStorageSync: () => undefined,
+			setStorageSync: () => {},
+			readFileText: (name) => {
+				if (shouldFail) throw new Error('EIO: temporary read error')
+				return files.get(name) ?? null
+			},
+			writeFileText: (name, content) => {
+				files.set(name, content)
+			},
+		})
+		await expect(store.allRevisions()).rejects.toThrow(/EIO/)
+
+		shouldFail = false
+		expect(await store.allRevisions()).toEqual([existing])
+		const added = rev('r0000000000000002')
+		expect(await store.addRevisionsIfUnchanged(1, [added])).toBe(1)
+		expect(await store.allRevisions()).toEqual([existing, added])
+	})
 })

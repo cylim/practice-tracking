@@ -210,4 +210,33 @@ describe('createPracticeController', () => {
 		expect(deleted).toHaveLength(2)
 		expect(make().currentEntries).toHaveLength(0)
 	})
+
+	it('does not overwrite an Entry logged while exportLog awaits saveFile', async () => {
+		const store = createMemoryStore({
+			device: { deviceName: 'phone', deviceId: 'd0000000001' as DeviceId, lastExportedAt: null },
+		})
+		let snap = await loadSnapshot(store, 'en')
+		let releaseExport!: () => void
+		const exportWait = new Promise<void>((resolve) => {
+			releaseExport = resolve
+		})
+		const make = () =>
+			createPracticeController(
+				snap,
+				(patch) => {
+					snap = { ...snap, ...patch }
+				},
+				{ saveFile: () => exportWait },
+			)
+
+		const exporting = make().exportLog()
+		// Log a new Entry while exportLog is suspended in saveFile.
+		await make().logEntry(shoonyaDraft('2026-12-08T08:00:00+08:00'))
+		expect(snap.revisions).toHaveLength(1)
+
+		releaseExport()
+		await exporting
+		expect(snap.revisions).toHaveLength(1)
+		expect(snap.device?.lastExportedAt).not.toBeNull()
+	})
 })

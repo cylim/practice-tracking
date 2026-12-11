@@ -328,7 +328,3 @@
 	color: var(--ink-3);
 	font-size: 28rpx;
 }
-
-.toast-bar-above-actions {
-	bottom: calc(148rpx + env(safe-area-inset-bottom));
-}

@@ -1,4 +1,4 @@
-import { useId, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
+import { useEffect, useId, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import {
 	addPractice,
 	addStep,
@@ -161,6 +161,16 @@ function NumberField({
 	}
 	const parsed = Number(text)
 	const valid = text !== '' && Number.isInteger(parsed) && parsed >= min
+	const validityCb = useRef(onValidityChange)
+	useEffect(() => {
+		validityCb.current = onValidityChange
+	})
+	useEffect(() => {
+		validityCb.current?.(valid)
+	}, [valid])
+	useEffect(() => {
+		return () => validityCb.current?.(true)
+	}, [])
 	return (
 		<div className="field field-number">
 			<label htmlFor={id} className="field-label">
@@ -180,7 +190,6 @@ function NumberField({
 					setText(t)
 					const n = Number(t)
 					const ok = t !== '' && Number.isInteger(n) && n >= min
-					onValidityChange?.(ok)
 					if (ok) onChange(n)
 				}}
 			/>
@@ -443,6 +452,7 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 	const { locale, messages } = app
 	const toast = useToast()
 	const [invalidFields, setInvalidFields] = useState<ReadonlySet<string>>(() => new Set())
+	const [discardSeq, setDiscardSeq] = useState(0)
 	const dirty = draft !== null && draft.edited !== draft.base
 	const catalog = dirty ? draft.edited : app.config.catalog
 	// The Catalog changed under the draft, such as by a Config import on the Sync screen.
@@ -489,7 +499,7 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 		<Section title={messages.settings.catalogSection}>
 			<p className="fine">{messages.settings.catalogHint}</p>
 			{catalog.groups.map((g) => (
-				<GroupEditor key={g.id} group={g} catalog={catalog} edit={edit} markFieldValid={markFieldValid} />
+				<GroupEditor key={`${g.id}:${discardSeq}`} group={g} catalog={catalog} edit={edit} markFieldValid={markFieldValid} />
 			))}
 			<AddPracticeForm catalog={catalog} edit={edit} />
 			{dirty && (
@@ -514,6 +524,7 @@ function CatalogEditor({ draftState: [draft, setDraft] }: { draftState: CatalogD
 							disabled={saving}
 							onClick={() => {
 								setInvalidFields(new Set())
+								setDiscardSeq((n) => n + 1)
 								setDraft(null)
 							}}
 							data-testid="catalog-discard"

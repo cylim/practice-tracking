@@ -22,6 +22,7 @@ import {
 	isValidLocalDate,
 	localDate,
 	measureKey,
+	measureLabel,
 	missedDaysInRange,
 	monthShift,
 	pickablePractices,
@@ -36,13 +37,16 @@ import {
 	unitLabel,
 	warmupWarning,
 	type BackfillPlan,
+	type Catalog,
 	type Entry,
 	type EntryDraft,
 	type EntryId,
 	type LocalDate,
 	type LocalDateTime,
+	type Locale,
 	type MeasureDef,
 	type MeasureKey,
+	type Messages,
 	type PracticeDef,
 	type PracticeId,
 	type StepId,
@@ -669,11 +673,29 @@ Page({
 		this.setData({ note: e.detail.value })
 	},
 
+	invalidNumberDraftError(catalog: Catalog, locale: Locale, m: Messages): string | null {
+		for (const [key, raw] of this.numberDrafts) {
+			const text = raw.trim()
+			if (text === '') continue
+			const n = Number(text)
+			if (!Number.isFinite(n) || n < 0) {
+				return m.logImport.measureNotNumber(measureLabel(catalog, key, locale), text)
+			}
+		}
+		return null
+	},
+
 	async onSave() {
 		const state = appStore.getState()
 		const app = state.controller
 		const m = state.messages
 		if (!app || this.data.saving) return
+
+		const draftErr = this.invalidNumberDraftError(app.config.catalog, app.locale, m)
+		if (draftErr) {
+			this.setData({ error: draftErr })
+			return
+		}
 
 		const practice = findPractice(app.config.catalog, this.practiceId)
 		const practiceName = practice ? displayPracticeName(practice, app.locale) : this.practiceId
@@ -741,6 +763,11 @@ Page({
 		const app = state.controller
 		const m = state.messages
 		if (!app || this.data.saving || this.data.isEdit || this.data.mode !== 'single') return
+		const draftErr = this.invalidNumberDraftError(app.config.catalog, app.locale, m)
+		if (draftErr) {
+			this.setData({ error: draftErr })
+			return
+		}
 		const performedAt = this.currentPerformedAt()
 		if (!performedAt) {
 			this.setData({ error: m.entryForm.invalidDateError })

@@ -200,9 +200,7 @@ export function createPracticeController(
 			if (activeDevice) {
 				const updated: DeviceSettings = { ...activeDevice, lastExportedAt: now.toISOString() as UtcDateTime }
 				await store.setDevice(updated)
-				set({ revisions: latestRevisions, config: latestConfig, device: updated })
-			} else {
-				set({ revisions: latestRevisions, config: latestConfig })
+				set({ device: updated })
 			}
 			return payload
 		},

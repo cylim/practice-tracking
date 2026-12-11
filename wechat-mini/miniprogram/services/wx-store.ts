@@ -17,6 +17,16 @@ export interface WxStorageAdapter {
 	writeFileText?(fileName: string, content: string): void
 }
 
+function isMissingFileError(err: unknown): boolean {
+	const msg =
+		err instanceof Error
+			? err.message
+			: typeof err === 'object' && err !== null && 'errMsg' in err
+				? String((err as { errMsg: unknown }).errMsg)
+				: String(err)
+	return /no such file|ENOENT|not exist/i.test(msg)
+}
+
 export function createDefaultWxAdapter(): WxStorageAdapter {
 	const userDataPath = typeof wx !== 'undefined' && wx.env?.USER_DATA_PATH ? wx.env.USER_DATA_PATH : ''
 	const fs = typeof wx !== 'undefined' && typeof wx.getFileSystemManager === 'function' ? wx.getFileSystemManager() : null
@@ -30,8 +40,9 @@ export function createDefaultWxAdapter(): WxStorageAdapter {
 						const path = `${userDataPath}/${fileName}`
 						try {
 							return fs.readFileSync(path, 'utf8')
-						} catch {
-							return null
+						} catch (err) {
+							if (isMissingFileError(err)) return null
+							throw err
 						}
 					},
 					writeFileText(fileName: string, content: string): void {

@@ -423,7 +423,7 @@ function EntryFormBody({
 				...(resolvedWarning ? { detail: resolvedWarning } : {}),
 				action: { label: messages.common.undo, run: () => app.deleteEntry(revision.entryId) },
 			})
-			setWhen(bumpInputTime(resolvedWhen, 5))
+			setWhen((current) => bumpInputTime(current, 5))
 			setNote('')
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err))

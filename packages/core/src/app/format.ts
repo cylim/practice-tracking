@@ -193,7 +193,7 @@ export function formatPeriod(period: string, locale: Locale = 'en'): string {
 export function formatMinutes(minutes: number, locale: Locale = 'en'): string {
 	const totalSeconds = Math.round(minutes * 60)
 	const whole = Math.floor(totalSeconds / 60)
-	const seconds = totalSeconds % 60
+	const seconds = totalSeconds - whole * 60
 	return getMessages(locale).format.formatMinutes(whole, seconds)
 }
 
