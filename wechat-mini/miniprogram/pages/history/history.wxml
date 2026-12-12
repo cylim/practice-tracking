@@ -15,9 +15,9 @@
 			<input class="search-input" value="{{query}}" placeholder="{{t.searchPlaceholder}}" bindinput="onSearchInput" />
 			<text wx:if="{{query}}" class="search-clear" bindtap="onClearSearch">×</text>
 		</view>
-		<scroll-view wx:if="{{filterChips.length > 1 || activeFilter !== 'all'}}" class="filter-scroll" scroll-x="true">
+		<scroll-view wx:if="{{filterChips.length > 1 || activeFilter !== ''}}" class="filter-scroll" scroll-x="true">
 			<view class="filter-row">
-				<view class="chip {{activeFilter === 'all' ? 'active' : ''}}" data-id="all" bindtap="onSelectFilter">{{t.filterAll}}</view>
+				<view class="chip {{activeFilter === '' ? 'active' : ''}}" data-id="" bindtap="onSelectFilter">{{t.filterAll}}</view>
 				<view wx:for="{{filterChips}}" wx:key="id" class="chip {{activeFilter === item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="onSelectFilter">{{item.label}}</view>
 			</view>
 		</scroll-view>
@@ -73,6 +73,10 @@
 				</view>
 			</view>
 		</view>
+	</view>
+
+	<view wx:if="{{loadMoreLabel}}" class="section">
+		<button class="btn btn-block" bindtap="onLoadMore">{{loadMoreLabel}}</button>
 	</view>
 </view>
 

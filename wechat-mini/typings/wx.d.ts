@@ -9,6 +9,7 @@ declare namespace WechatMiniprogram {
 		readFileSync(filePath: string): ArrayBuffer
 		readFileSync(filePath: string, encoding: 'utf8' | 'utf-8'): string
 		writeFileSync(filePath: string, data: string | ArrayBuffer, encoding?: 'utf8' | 'utf-8'): void
+		appendFileSync?(filePath: string, data: string | ArrayBuffer, encoding?: 'utf8' | 'utf-8'): void
 		accessSync(path: string): void
 		unlinkSync(filePath: string): void
 		renameSync?(oldPath: string, newPath: string): void

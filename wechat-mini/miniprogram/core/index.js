@@ -429,15 +429,8 @@ function defaultValues(p) {
 	}
 	return values;
 }
-/**
-* Total minutes of one Entry, or null when its Practice records no time.
-* Minutes measures add up. A seconds measure that `multiplies` another measure
-* counts once per unit of it, so Yogasanas is postures x seconds. When the measure it
-* multiplies was not recorded, the hold time adds nothing: a missing value is not 0.
-*/
-function entryMinutes(entry, catalog) {
-	const p = findPractice(catalog, entry.practiceId);
-	if (!p) return null;
+/** Same calculation as `entryMinutes`, using a pre-resolved PracticeDef to avoid scanning the Catalog. */
+function entryMinutesForPractice(values, p) {
 	let minutes = null;
 	const add = (n) => {
 		var _minutes;
@@ -446,11 +439,11 @@ function entryMinutes(entry, catalog) {
 	const visit = (measures, stepId) => {
 		for (const m of measures) {
 			if (m.kind !== "count") continue;
-			const value = entry.values[measureKey(p.id, m.id, stepId)];
+			const value = values[measureKey(p.id, m.id, stepId)];
 			if (value === void 0) continue;
 			if (m.unit === "minutes") add(value);
 			if (m.unit === "seconds") {
-				const times = m.multiplies ? entry.values[measureKey(p.id, m.multiplies, stepId)] : 1;
+				const times = m.multiplies ? values[measureKey(p.id, m.multiplies, stepId)] : 1;
 				if (times !== void 0) add(value * times / 60);
 			}
 		}
@@ -458,6 +451,16 @@ function entryMinutes(entry, catalog) {
 	visit(p.measures);
 	for (const s of p.steps) visit(s.measures, s.id);
 	return minutes;
+}
+/**
+* Total minutes of one Entry, or null when its Practice records no time.
+* Minutes measures add up. A seconds measure that `multiplies` another measure
+* counts once per unit of it, so Yogasanas is postures x seconds. When the measure it
+* multiplies was not recorded, the hold time adds nothing: a missing value is not 0.
+*/
+function entryMinutes(entry, catalog) {
+	const p = findPractice(catalog, entry.practiceId);
+	return p ? entryMinutesForPractice(entry.values, p) : null;
 }
 /**
 * Practices offered for a new Entry or Routine: neither the Practice nor its Group is hidden.
@@ -505,9 +508,13 @@ function beats(a, b) {
 }
 /** Extracts and sorts live Entries from an already-computed map of winning Revisions. */
 function entriesFromWinners(winners) {
-	const out = [];
-	for (const r of winners.values()) if (!r.deleted) out.push(r);
-	return out.sort((a, b) => instant(a.performedAt) - instant(b.performedAt));
+	const keyed = [];
+	for (const r of winners.values()) if (!r.deleted) keyed.push({
+		entry: r,
+		ms: instant(r.performedAt)
+	});
+	keyed.sort((a, b) => a.ms - b.ms);
+	return keyed.map((x) => x.entry);
 }
 /** The live Entries: winning Revisions that are not deletes, sorted by `performedAt`. */
 function currentEntries(revisions) {
@@ -521,9 +528,10 @@ function currentEntries(revisions) {
 function entriesByDay(entries) {
 	const byDay = /* @__PURE__ */ new Map();
 	for (const entry of entries) {
-		var _byDay$get;
 		const day = localDate(entry.performedAt);
-		byDay.set(day, [...(_byDay$get = byDay.get(day)) !== null && _byDay$get !== void 0 ? _byDay$get : [], entry]);
+		const list = byDay.get(day);
+		if (list) list.push(entry);
+		else byDay.set(day, [entry]);
 	}
 	return [...byDay].sort(([a], [b]) => a < b ? 1 : a > b ? -1 : 0).map(([day, list]) => ({
 		day,
@@ -534,8 +542,25 @@ function entriesByDay(entries) {
 function localDate(t) {
 	return t.slice(0, 10);
 }
+var digit2 = (s, i) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48);
+var digit4 = (s, i) => digit2(s, i) * 100 + digit2(s, i + 2);
 /** Milliseconds since the epoch for a local time with offset. */
 function instant(t) {
+	if (t.length === 25 && t.charCodeAt(4) === 45 && t.charCodeAt(7) === 45 && t.charCodeAt(10) === 84 && t.charCodeAt(13) === 58 && t.charCodeAt(16) === 58 && t.charCodeAt(22) === 58) {
+		const signChar = t.charCodeAt(19);
+		if (signChar === 43 || signChar === 45) {
+			const sign = signChar === 43 ? 1 : -1;
+			const y = digit4(t, 0);
+			const mo = digit2(t, 5);
+			const d = digit2(t, 8);
+			const h = digit2(t, 11);
+			const mi = digit2(t, 14);
+			const s = digit2(t, 17);
+			const oh = digit2(t, 20);
+			const om = digit2(t, 23);
+			if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && s >= 0 && s <= 59 && oh <= 14 && om <= 59) return Date.UTC(y, mo - 1, d, h, mi, s) - sign * (oh * 60 + om) * 6e4;
+		}
+	}
 	return Date.parse(t);
 }
 /** Formats `d` as a LocalDateTime in the runtime's current offset, to the second. */
@@ -549,15 +574,22 @@ function toLocalDateTime(d) {
 function today(now = /* @__PURE__ */ new Date()) {
 	return localDate(toLocalDateTime(now));
 }
+var ISO_WEEK_CACHE_MAX = 16384;
+var isoWeekCache = /* @__PURE__ */ new Map();
 /** ISO 8601 week of a date, such as `2026-W50`. Weeks start on Monday. */
 function isoWeek(day) {
+	const cached = isoWeekCache.get(day);
+	if (cached !== void 0) return cached;
 	const [y, m, d] = day.split("-").map(Number);
 	const date = new Date(Date.UTC(y, m - 1, d));
 	const weekday = date.getUTCDay() || 7;
 	date.setUTCDate(date.getUTCDate() + 4 - weekday);
 	const yearStart = Date.UTC(date.getUTCFullYear(), 0, 1);
 	const week = Math.ceil(((date.getTime() - yearStart) / 864e5 + 1) / 7);
-	return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+	const result = `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+	if (isoWeekCache.size >= ISO_WEEK_CACHE_MAX) isoWeekCache.clear();
+	isoWeekCache.set(day, result);
+	return result;
 }
 // packages/core/src/domain/routines.ts
 /** True when the Routine counts on `day`: since <= day and, if it has ended, day <= until. */
@@ -857,7 +889,8 @@ var EN_MESSAGES = {
 		showingFiltered: (shown, total) => `Showing ${shown} of ${total}`,
 		noFilterMatches: "No Entries match your search or filter.",
 		clearFilters: "Clear filters",
-		daysCount: (count) => pluralEn(count, "day")
+		daysCount: (count) => pluralEn(count, "day"),
+		loadMore: (remaining) => `Show older (${remaining} more)`
 	},
 	stats: {
 		title: "Stats",
@@ -904,21 +937,28 @@ var EN_MESSAGES = {
 	},
 	sync: {
 		title: "Sync",
-		subtitle: "Move your Log and Config between devices as files.",
+		subtitle: "Sync your Log and Config between devices in one file, or export a spreadsheet CSV.",
 		exportSection: "Export",
-		exportLogCsv: "Export Log CSV",
+		exportSyncFull: "Export full Sync (.jsonl)",
+		exportSyncDelta: (count) => `Export changes since last sync (${pluralEn(count, "Revision")})`,
+		exportLogCsv: "Export Spreadsheet CSV",
 		exportConfigJson: "Export Config JSON",
-		exportedLogToast: "Exported Log CSV",
+		exportedSyncToast: "Exported Sync file",
+		exportedDeltaToast: (count) => `Exported ${pluralEn(count, "Revision")} since last sync`,
+		exportedLogToast: "Exported Spreadsheet CSV",
 		exportedConfigToast: "Exported Config JSON",
 		copiedToClipboardToast: "Copied to clipboard",
 		fileTooLarge: (maxMb, actualMb) => `File is too large (${actualMb} MB). The limit is ${maxMb} MB.`,
-		exportHintWeb: "Open the files on your other device and import them there. Config holds your Catalog, Defaults, and Routines. The device name stays here.",
-		exportHintMini: "Send the exported file to File Transfer Assistant or another chat to sync with your other devices. Config holds your Catalog, Defaults, and Routines.",
+		exportHintWeb: "Sync (.jsonl) bundles your Log, Catalog, Defaults, and Routines in one file. Spreadsheet CSV exports live Entries in 8 columns for Excel or Sheets. The device name stays here.",
+		exportHintMini: "Send the exported Sync (.jsonl) file to File Transfer Assistant or another chat to sync with your other devices. Use Spreadsheet CSV to view or edit live Entries in Excel.",
 		importSection: "Import",
-		importLogCsv: "Import Log CSV",
+		importFile: "Import Sync, CSV, or Config",
+		importLogCsv: "Import Spreadsheet CSV",
 		importConfigJson: "Import Config JSON",
-		pasteLogCsv: "Paste Log CSV",
+		pasteImport: "Paste Sync, CSV, or JSON",
+		pasteLogCsv: "Paste CSV",
 		pasteConfigJson: "Paste Config JSON",
+		pastePlaceholderAny: "Paste Sync (.jsonl), Spreadsheet CSV, or Config JSON text here...",
 		pastePlaceholderCsv: "Paste CSV text here...",
 		pastePlaceholderJson: "Paste Config JSON text here...",
 		parsePasteButton: "Preview import",
@@ -930,15 +970,31 @@ var EN_MESSAGES = {
 		lineNumber: (line) => `Line ${line}`,
 		nothingToImport: "Nothing to import",
 		importRevisionsButton: (count) => `Import ${pluralEn(count, "Revision")}`,
+		importSyncButton: (revCount, withConfig) => {
+			if (revCount > 0 && withConfig) return `Import ${pluralEn(revCount, "Revision")} and Config`;
+			if (revCount > 0) return `Import ${pluralEn(revCount, "Revision")}`;
+			if (withConfig) return "Update Config";
+			return "Nothing to import";
+		},
 		importedRevisionsToast: (count) => `Imported ${pluralEn(count, "Revision")}`,
+		importedSyncToast: (revCount, withConfig) => {
+			if (revCount > 0 && withConfig) return `Imported ${pluralEn(revCount, "Revision")} and updated Config`;
+			if (revCount > 0) return `Imported ${pluralEn(revCount, "Revision")}`;
+			if (withConfig) return "Config updated";
+			return "Nothing changed";
+		},
+		applyConfigLabel: "Also update Catalog, Defaults, and Routines from this file",
+		configChangesHeading: "Config changes included",
+		deltaBadge: (since) => `Delta sync since ${since}`,
 		countIncoming: "New Revisions from other devices",
 		countSpreadsheetEdits: "Spreadsheet edits to save",
 		countAlreadyPresent: "Rows already on this device",
 		countUnchangedEdited: "Edited rows that match this device",
-		countSkippedEdited: "Edited rows skipped, original missing",
+		countSkippedEdited: "Edited rows skipped, Entry missing",
 		countRowErrors: "Rows with errors",
 		noEntryChanges: "No Entry on this device changes.",
 		entriesChangeHeading: (count) => `${pluralEn(count, "Entry", "Entries")} change`,
+		showMoreChanges: (shown, total) => `Show more (${shown} of ${total} shown)`,
 		configImportHint: "Importing replaces this device's Catalog, Defaults, and Routines. Your Log and device name stay as they are.",
 		configMatchesLocal: "This Config matches the one on this device.",
 		replaceConfigButton: "Replace Config",
@@ -1128,11 +1184,24 @@ var EN_MESSAGES = {
 		noMandala: "no Mandala",
 		describeRoutine: (practiceName, times, since, mandala, until) => `${practiceName} ${times} since ${since}${mandala ? `, ${mandala}` : ""}${until !== void 0 ? `, ended ${until}` : ""}`,
 		routinePracticeChange: (before, after) => `Practice ${before} → ${after}`,
-		routineSinceChange: (before, after) => `since ${before} → ${after}`
+		routineSinceChange: (before, after) => `since ${before} → ${after}`,
+		reorderGroups: "Reorder Groups",
+		reorderPractices: "Reorder Practices",
+		reorderSteps: (practiceName) => `Reorder Steps in ${practiceName}`,
+		reorderRoutines: "Reorder Routines"
 	},
 	logImport: {
+		headerMissingDate: "The header must have date and practice columns.",
 		headerMissingPerformedAt: "The header has no performedAt column.",
 		unterminatedQuote: "A quoted field has no closing quote.",
+		dateBlank: "date is blank.",
+		dateInvalid: (text) => `date "${text}" is not a calendar date like 2026-12-08.`,
+		timeBlank: "time is blank.",
+		timeInvalid: (text) => `time "${text}" is not a clock time like 06:10 or 06:10:30.`,
+		tzInvalid: (text) => `tz "${text}" is not a UTC offset like +08:00 or -05:00.`,
+		invalidValuesEntry: (part) => `values item "${part}" must be key=number (such as cycles=3 or slow/cycles=3).`,
+		invalidJsonLine: (reason) => `Line is not valid JSON: ${reason}`,
+		unsupportedSyncVersion: (version) => `Sync file version v=${version} is not supported: this app reads version 2.`,
 		performedAtBlank: "performedAt is blank.",
 		performedAtInvalid: (text) => `performedAt "${text}" is not a time like 2026-12-08T06:10:00+08:00.`,
 		measureNotNumber: (column, raw) => `${column} is "${raw}", which is not a number.`,
@@ -1148,6 +1217,10 @@ var EN_MESSAGES = {
 		invalidRevisionId: (column, text) => `${column} "${text}" is not a Revision id.`,
 		newRowMissingPractice: "The new row has neither a practiceId nor a practice name.",
 		unknownCatalogPractice: (nameOrId) => `The Catalog has no Practice "${nameOrId}".`,
+		ambiguousPracticeName: (name, ids) => {
+			var _ids$;
+			return `"${name}" matches more than one Practice (${ids.join(", ")}). Write "${name} [${(_ids$ = ids[0]) !== null && _ids$ !== void 0 ? _ids$ : "id"}]" or set practiceId.`;
+		},
 		unknownPracticeWarning: (practiceId) => `Unknown practice "${practiceId}".`,
 		measureOutsideAllowed: (key, value, allowed) => `${key} is ${value}, which is not one of ${allowed.join(", ")}.`,
 		noteLostNonAscii: (after, before) => `The note "${after}" has "?" where it had "${before}". The spreadsheet may have lost non-ASCII text.`,
@@ -1461,7 +1534,8 @@ var ZH_CN_MESSAGES = {
 		showingFiltered: (shown, total) => `显示 ${shown} / ${total} 条`,
 		noFilterMatches: "没有符合搜索或筛选条件的记录。",
 		clearFilters: "清除筛选",
-		daysCount: (count) => `${count} 天`
+		daysCount: (count) => `${count} 天`,
+		loadMore: (remaining) => `加载更早记录（还有 ${remaining} 条）`
 	},
 	stats: {
 		title: "统计",
@@ -1508,21 +1582,28 @@ var ZH_CN_MESSAGES = {
 	},
 	sync: {
 		title: "同步",
-		subtitle: "通过导出和导入文件，在不同设备间同步日志与配置。",
+		subtitle: "通过单个同步文件在设备间同步日志与配置，或导出精简表格 CSV。",
 		exportSection: "导出",
-		exportLogCsv: "导出日志 CSV",
+		exportSyncFull: "导出完整同步文件 (.jsonl)",
+		exportSyncDelta: (count) => `导出增量同步（${count} 条新修订）`,
+		exportLogCsv: "导出表格 CSV",
 		exportConfigJson: "导出配置 JSON",
-		exportedLogToast: "已导出日志 CSV",
+		exportedSyncToast: "已导出同步文件",
+		exportedDeltaToast: (count) => `已导出上次同步后的 ${count} 条修订`,
+		exportedLogToast: "已导出表格 CSV",
 		exportedConfigToast: "已导出配置 JSON",
 		copiedToClipboardToast: "已复制到剪贴板",
 		fileTooLarge: (maxMb, actualMb) => `文件过大（${actualMb} MB），最大支持 ${maxMb} MB。`,
-		exportHintWeb: "在另一台设备上打开并导入这些文件。配置包含目录、默认值和每日计划，设备名称仅保留在当前设备。",
-		exportHintMini: "可将导出的文件发送到「文件传输助手」或微信聊天，以便在电脑或其他设备导入。配置包含目录、默认值和每日计划。",
+		exportHintWeb: "同步文件 (.jsonl) 将日志、目录、默认值和每日计划打包为一个文件。表格 CSV 仅导出当前有效记录（8 列），适合 Excel 查看或编辑。设备名称仅保留在当前设备。",
+		exportHintMini: "将导出的同步文件 (.jsonl) 发送到「文件传输助手」即可在其他设备一键导入。如需在 Excel 查看或编辑记录，请导出表格 CSV。",
 		importSection: "导入",
-		importLogCsv: "导入日志 CSV",
+		importFile: "导入同步文件、CSV 或配置",
+		importLogCsv: "导入表格 CSV",
 		importConfigJson: "导入配置 JSON",
-		pasteLogCsv: "粘贴日志 CSV",
+		pasteImport: "粘贴同步文件、CSV 或配置",
+		pasteLogCsv: "粘贴 CSV",
 		pasteConfigJson: "粘贴配置 JSON",
+		pastePlaceholderAny: "在此粘贴同步文件 (.jsonl)、表格 CSV 或配置 JSON 文本...",
 		pastePlaceholderCsv: "在此粘贴 CSV 文本...",
 		pastePlaceholderJson: "在此粘贴配置 JSON 文本...",
 		parsePasteButton: "预览导入",
@@ -1534,15 +1615,31 @@ var ZH_CN_MESSAGES = {
 		lineNumber: (line) => `第 ${line} 行`,
 		nothingToImport: "无需导入",
 		importRevisionsButton: (count) => `导入 ${count} 条修订`,
+		importSyncButton: (revCount, withConfig) => {
+			if (revCount > 0 && withConfig) return `导入 ${revCount} 条修订并更新配置`;
+			if (revCount > 0) return `导入 ${revCount} 条修订`;
+			if (withConfig) return "更新配置";
+			return "无需导入";
+		},
 		importedRevisionsToast: (count) => `已导入 ${count} 条修订`,
+		importedSyncToast: (revCount, withConfig) => {
+			if (revCount > 0 && withConfig) return `已导入 ${revCount} 条修订并更新配置`;
+			if (revCount > 0) return `已导入 ${revCount} 条修订`;
+			if (withConfig) return "配置已更新";
+			return "没有任何变更";
+		},
+		applyConfigLabel: "同时更新本设备的练习目录、默认值和每日计划",
+		configChangesHeading: "包含的配置变更",
+		deltaBadge: (since) => `增量同步（自 ${since} 起）`,
 		countIncoming: "来自其他设备的新修订",
 		countSpreadsheetEdits: "待保存的表格修改",
 		countAlreadyPresent: "本设备已有的行",
 		countUnchangedEdited: "与本设备一致的修改行",
-		countSkippedEdited: "已跳过（缺少原版本）的修改行",
+		countSkippedEdited: "已跳过（本设备缺少该记录）的修改行",
 		countRowErrors: "存在错误的行",
 		noEntryChanges: "本设备上的记录没有任何变化。",
 		entriesChangeHeading: (count) => `共 ${count} 条记录有变更`,
+		showMoreChanges: (shown, total) => `显示更多（已显示 ${shown} / ${total}）`,
 		configImportHint: "导入将替换本设备的目录、默认值和每日计划；你的日志和设备名称保持不变。",
 		configMatchesLocal: "该配置与当前设备完全一致。",
 		replaceConfigButton: "替换配置",
@@ -1726,11 +1823,24 @@ var ZH_CN_MESSAGES = {
 		noMandala: "无曼陀罗",
 		describeRoutine: (practiceName, times, since, mandala, until) => `${practiceName} 自 ${since} 起 ${times}${mandala ? `，${mandala}` : ""}${until !== void 0 ? `，已于 ${until} 停用` : ""}`,
 		routinePracticeChange: (before, after) => `练习 ${before} → ${after}`,
-		routineSinceChange: (before, after) => `开始日期 ${before} → ${after}`
+		routineSinceChange: (before, after) => `开始日期 ${before} → ${after}`,
+		reorderGroups: "调整分组顺序",
+		reorderPractices: "调整练习顺序",
+		reorderSteps: (practiceName) => `调整「${practiceName}」的步骤顺序`,
+		reorderRoutines: "调整每日计划顺序"
 	},
 	logImport: {
+		headerMissingDate: "表头必须包含 date 和 practice 列。",
 		headerMissingPerformedAt: "表头缺少 performedAt 列。",
 		unterminatedQuote: "带引号的字段缺少结束引号。",
+		dateBlank: "date 为空。",
+		dateInvalid: (text) => `date “${text}” 不是有效的日期格式（例如 2026-12-08）。`,
+		timeBlank: "time 为空。",
+		timeInvalid: (text) => `time “${text}” 不是有效的时间格式（例如 06:10 或 06:10:30）。`,
+		tzInvalid: (text) => `tz “${text}” 不是有效的时区偏移（例如 +08:00 或 -05:00）。`,
+		invalidValuesEntry: (part) => `values 中的 “${part}” 格式无效，应为 键=数值（例如 cycles=3 或 slow/cycles=3）。`,
+		invalidJsonLine: (reason) => `该行不是有效的 JSON：${reason}`,
+		unsupportedSyncVersion: (version) => `不支持同步文件版本 v=${version}：本应用仅支持版本 2。`,
 		performedAtBlank: "performedAt 为空。",
 		performedAtInvalid: (text) => `performedAt “${text}” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。`,
 		measureNotNumber: (column, raw) => `${column} 的值 “${raw}” 不是有效数字。`,
@@ -1746,6 +1856,10 @@ var ZH_CN_MESSAGES = {
 		invalidRevisionId: (column, text) => `${column} “${text}” 不是有效的版本 ID。`,
 		newRowMissingPractice: "新增行既没有 practiceId，也没有练习名称。",
 		unknownCatalogPractice: (nameOrId) => `练习目录中不存在练习 “${nameOrId}”。`,
+		ambiguousPracticeName: (name, ids) => {
+			var _ids$;
+			return `“${name}”匹配多个练习（${ids.join("、")}），请写为“${name} [${(_ids$ = ids[0]) !== null && _ids$ !== void 0 ? _ids$ : "id"}]”或填写 practiceId。`;
+		},
 		unknownPracticeWarning: (practiceId) => `未知练习 “${practiceId}”。`,
 		measureOutsideAllowed: (key, value, allowed) => `${key} 的值为 ${value}，不在允许值（${allowed.join("、")}）范围内。`,
 		noteLostNonAscii: (after, before) => `备注 “${after}” 中出现了 “?”，原内容为 “${before}”，表格软件可能丢失了非 ASCII 字符。`,
@@ -1966,15 +2080,21 @@ function localizeCatalog(catalog, locale = "en") {
 		}))
 	};
 }
-/** Resolves a Practice name in either English or Chinese to its PracticeId, when it exists in `catalog`. */
-function matchSeedPracticeByName(nameText, catalog) {
+/** Returns every PracticeId in `catalog` whose stored, English, or Chinese display name matches `nameText`. */
+function matchPracticesByName(nameText, catalog) {
 	const target = nameText.trim().toLowerCase();
-	if (!target) return void 0;
+	if (!target) return [];
+	const out = [];
 	for (const p of catalog.practices) {
 		const enName = displayPracticeName(p, "en").toLowerCase();
 		const zhName = displayPracticeName(p, "zh-CN").toLowerCase();
-		if (p.name.toLowerCase() === target || enName === target || zhName === target) return p.id;
+		if (p.name.toLowerCase() === target || enName === target || zhName === target) out.push(p.id);
 	}
+	return out;
+}
+/** Resolves a Practice name in either English or Chinese to its PracticeId, when it exists in `catalog`. */
+function matchSeedPracticeByName(nameText, catalog) {
+	return matchPracticesByName(nameText, catalog)[0];
 }
 function stepSeedKey(practiceId, stepId) {
 	return `${practiceId}/${stepId}`;
@@ -1988,642 +2108,358 @@ function getMessages(locale = "en") {
 	var _BUNDLES$locale;
 	return (_BUNDLES$locale = BUNDLES[locale]) !== null && _BUNDLES$locale !== void 0 ? _BUNDLES$locale : EN_MESSAGES;
 }
-// packages/core/src/domain/stats.ts
-var DAY_MS$1 = 864e5;
-/** Calendar arithmetic in UTC, so offsets and DST never shift a day. */
-function dayNumber(day) {
+// packages/core/src/app/format.ts
+var DAY_MS$2 = 864e5;
+function utcDate(day) {
 	const [y, m, d] = day.split("-").map(Number);
-	return Date.UTC(y, m - 1, d) / DAY_MS$1;
+	return new Date(Date.UTC(y, m - 1, d));
 }
-function fromDayNumber(n) {
-	return (/* @__PURE__ */ new Date(n * DAY_MS$1)).toISOString().slice(0, 10);
+function fromUtcDate(date) {
+	return date.toISOString().slice(0, 10);
 }
-function addDays$1(day, n) {
-	return fromDayNumber(dayNumber(day) + n);
+function addDays(day, n) {
+	return fromUtcDate(new Date(utcDate(day).getTime() + n * DAY_MS$2));
 }
-/** Number of Entries of the Practice on each day. */
-function countsByDay(entries, practiceId) {
-	const counts = /* @__PURE__ */ new Map();
-	for (const e of entries) {
-		var _counts$get;
-		if (e.practiceId !== practiceId) continue;
-		const day = localDate(e.performedAt);
-		counts.set(day, ((_counts$get = counts.get(day)) !== null && _counts$get !== void 0 ? _counts$get : 0) + 1);
-	}
-	return counts;
+/** Whole calendar days from `a` to `b`. Positive when `b` is later. */
+function daysBetween(a, b) {
+	return Math.round((utcDate(b).getTime() - utcDate(a).getTime()) / DAY_MS$2);
 }
-/** Consecutive days, counted back from today, with at least one Entry of the Practice. Today without an Entry does not break it if yesterday had one. */
-function streak(entries, practiceId, today) {
-	const counts = countsByDay(entries, practiceId);
-	let day = counts.has(today) ? today : addDays$1(today, -1);
-	let n = 0;
-	while (counts.has(day)) {
-		n++;
-		day = addDays$1(day, -1);
-	}
-	return n;
+/** 0 for Monday through 6 for Sunday. */
+function weekdayIndex(day) {
+	return (utcDate(day).getUTCDay() + 6) % 7;
 }
-/** How far each Routine current on `day` is, such as Shambhavi 1 of 2. */
-function routinesOnDay(entries, routines, day) {
-	const counts = /* @__PURE__ */ new Map();
-	for (const e of entries) {
-		var _counts$get2;
-		if (localDate(e.performedAt) === day) counts.set(e.practiceId, ((_counts$get2 = counts.get(e.practiceId)) !== null && _counts$get2 !== void 0 ? _counts$get2 : 0) + 1);
-	}
-	return routines.filter((r) => isCurrentOn(r, day)).map((routine) => {
-		var _counts$get3;
-		return {
-			routine,
-			done: (_counts$get3 = counts.get(routine.practiceId)) !== null && _counts$get3 !== void 0 ? _counts$get3 : 0,
-			target: routine.timesPerDay
-		};
-	});
+/** The Monday on or before `day`. */
+function weekStart(day) {
+	return addDays(day, -weekdayIndex(day));
 }
-/** One cell per day from `from` to `to`, inclusive. */
-function heatmap(entries, routines, from, to) {
-	const byDay = /* @__PURE__ */ new Map();
-	for (const e of entries) {
-		const day = localDate(e.performedAt);
-		const list = byDay.get(day);
-		if (list) list.push(e);
-		else byDay.set(day, [e]);
-	}
-	const cells = [];
-	for (let n = dayNumber(from); n <= dayNumber(to); n++) {
-		var _byDay$get;
-		const day = fromDayNumber(n);
-		const dayEntries = (_byDay$get = byDay.get(day)) !== null && _byDay$get !== void 0 ? _byDay$get : [];
-		const progress = routinesOnDay(dayEntries, routines, day);
-		const met = progress.filter((p) => p.done >= p.target).length;
-		cells.push({
-			day,
-			routineShare: progress.length === 0 ? null : met / progress.length,
-			entryCount: dayEntries.length
-		});
-	}
-	return cells;
+/** True when `value` is a valid `YYYY-MM-DD` calendar date. */
+function isValidLocalDate(value) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	if (!m) return false;
+	const y = Number(m[1]);
+	const mo = Number(m[2]);
+	const d = Number(m[3]);
+	const dt = new Date(Date.UTC(y, mo - 1, d));
+	return !Number.isNaN(dt.getTime()) && dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
-function totals(entries, catalog, by) {
-	const kinds = /* @__PURE__ */ new Map();
-	const order = /* @__PURE__ */ new Map();
-	const summed = (m) => !(m.kind === "count" && m.multiplies);
-	catalog.practices.forEach((p, i) => {
-		order.set(p.id, i);
-		const own = /* @__PURE__ */ new Map();
-		for (const m of p.measures) if (summed(m)) own.set(measureKey(p.id, m.id), m.kind);
-		for (const s of p.steps) for (const m of s.measures) if (summed(m)) own.set(measureKey(p.id, m.id, s.id), m.kind);
-		kinds.set(p.id, own);
-	});
-	const groups = /* @__PURE__ */ new Map();
-	for (const e of entries) {
-		var _g$minutes;
-		const day = localDate(e.performedAt);
-		const period = by === "week" ? isoWeek(day) : day.slice(0, 7);
-		const id = `${period} ${e.practiceId}`;
-		let g = groups.get(id);
-		if (!g) {
-			g = {
-				period,
-				practiceId: e.practiceId,
-				entries: 0,
-				sums: {},
-				minutes: null
-			};
-			groups.set(id, g);
-		}
-		g.entries++;
-		const own = kinds.get(e.practiceId);
-		for (const [key, value] of Object.entries(e.values)) {
-			var _g$sums$key, _g$sums$key2;
-			const kind = own === null || own === void 0 ? void 0 : own.get(key);
-			if (kind === "count") g.sums[key] = ((_g$sums$key = g.sums[key]) !== null && _g$sums$key !== void 0 ? _g$sums$key : 0) + value;
-			else if (kind === "done") g.sums[key] = ((_g$sums$key2 = g.sums[key]) !== null && _g$sums$key2 !== void 0 ? _g$sums$key2 : 0) + (value !== 0 ? 1 : 0);
-		}
-		const minutes = entryMinutes(e, catalog);
-		if (minutes !== null) g.minutes = ((_g$minutes = g.minutes) !== null && _g$minutes !== void 0 ? _g$minutes : 0) + minutes;
-	}
-	const rank = (id) => {
-		var _order$get;
-		return (_order$get = order.get(id)) !== null && _order$get !== void 0 ? _order$get : Number.MAX_SAFE_INTEGER;
-	};
-	return [...groups.values()].sort((a, b) => {
-		if (a.period !== b.period) return a.period < b.period ? -1 : 1;
-		const diff = rank(a.practiceId) - rank(b.practiceId);
-		if (diff !== 0) return diff;
-		return a.practiceId < b.practiceId ? -1 : a.practiceId > b.practiceId ? 1 : 0;
-	});
-}
-var MISSES_TO_RESTART = 5;
-/**
-* A day is met when it has at least `routine.timesPerDay` Entries of the Practice.
-* 5 missed days in a row restart the Mandala on the next day.
-* Null when the Routine has no Mandala.
-*/
-function mandalaProgress(entries, routine, today) {
-	const mandala = routine.mandala;
-	if (!mandala) return null;
-	const counts = countsByDay(entries, routine.practiceId);
-	const todayDay = dayNumber(today);
-	const last = routine.until !== void 0 ? Math.min(todayDay, dayNumber(routine.until)) : todayDay;
-	let attemptStart = dayNumber(mandala.startDate);
-	let met = 0;
-	let missedInRow = 0;
-	let restarts = 0;
-	for (let n = attemptStart; n <= last && met < mandala.days; n++) {
-		var _counts$get4;
-		if (((_counts$get4 = counts.get(fromDayNumber(n))) !== null && _counts$get4 !== void 0 ? _counts$get4 : 0) >= routine.timesPerDay) {
-			met++;
-			missedInRow = 0;
-		} else if (n < todayDay) {
-			missedInRow++;
-			if (missedInRow === MISSES_TO_RESTART) {
-				restarts++;
-				attemptStart = n + 1;
-				met = 0;
-				missedInRow = 0;
-			}
-		}
-	}
+/** Shifts `(year, monthIndex0)` by `delta` months across year boundaries. */
+function monthShift(year, monthIndex0, delta) {
+	const dt = new Date(Date.UTC(year, monthIndex0 + delta, 1));
 	return {
-		day: Math.max(0, last - attemptStart + 1),
-		days: mandala.days,
-		met,
-		attemptStart: fromDayNumber(attemptStart),
-		restarts,
-		complete: met >= mandala.days
+		year: dt.getUTCFullYear(),
+		monthIndex0: dt.getUTCMonth()
 	};
 }
-var SURYA_SHAKTI = "surya-shakti";
-var SURYA_KRIYA = "surya-kriya";
-var SLOW_CYCLES = "surya-shakti/slow/cycles";
-var FAST_CYCLES = "surya-shakti/fast/cycles";
-var SURYA_KRIYA_CYCLES = "surya-kriya/cycles";
-var WARMUP_SLOW_CYCLES = 3;
-/**
-* The Warm-up warning, or null. Warns when a Surya Shakti draft has fast Cycles,
-* fewer than 3 slow Cycles, and no Surya Kriya Entry of at least 1 Cycle earlier the same day.
-* A measure that was not recorded counts as 0.
-*/
-function warmupWarning(draft, entries, locale = "en") {
-	var _draft$values$FAST_CY, _draft$values$SLOW_CY;
-	if (draft.practiceId !== SURYA_SHAKTI) return null;
-	const fast = (_draft$values$FAST_CY = draft.values[FAST_CYCLES]) !== null && _draft$values$FAST_CY !== void 0 ? _draft$values$FAST_CY : 0;
-	const slow = (_draft$values$SLOW_CY = draft.values[SLOW_CYCLES]) !== null && _draft$values$SLOW_CY !== void 0 ? _draft$values$SLOW_CY : 0;
-	if (fast <= 0 || slow >= WARMUP_SLOW_CYCLES) return null;
-	const day = localDate(draft.performedAt);
-	const at = instant(draft.performedAt);
-	if (entries.some((e) => {
-		var _e$values$SURYA_KRIYA;
-		return e.practiceId === SURYA_KRIYA && ((_e$values$SURYA_KRIYA = e.values[SURYA_KRIYA_CYCLES]) !== null && _e$values$SURYA_KRIYA !== void 0 ? _e$values$SURYA_KRIYA : 0) >= 1 && localDate(e.performedAt) === day && instant(e.performedAt) <= at;
-	})) return null;
-	return getMessages(locale).entryForm.warmupWarning(WARMUP_SLOW_CYCLES);
+/** Formats a month and year, such as "December 2026" or "2026年12月". */
+function formatMonthYear(year, monthIndex0, locale = "en") {
+	return getMessages(locale).format.formatMonthPeriod(String(year), monthIndex0);
 }
-// packages/core/src/log/csv.ts
-var READING_COLUMNS = [
-	"live",
-	"day",
-	"week",
-	"month",
-	"practice",
-	"totalMinutes"
-];
-var TRAILING_COLUMNS = [
-	"note",
-	"deleted",
-	"device",
-	"deviceId",
-	"entryId",
-	"revisionId",
-	"parentRevisionId",
-	"recordedAt",
-	"pairedWith",
-	"v",
-	"sum"
-];
-var MEASURE_PREFIX = "m:";
-var BOM = "﻿";
-var UNIT_SEPARATOR = "";
-/**
-* A text cell a person names (note, device, practice, practiceId) starting with one of these gets one
-* leading apostrophe, so a spreadsheet never runs it as a formula. Import removes it.
-*/
-var FORMULA_START = /^[=+\-@']/;
-/**
-* Writes the whole Log as CSV text: UTF-8 byte-order mark, CRLF record ends,
-* RFC 4180 quoting, one row per Revision sorted by performedAt then recordedAt.
-* Reading columns (`live`, `day`, `week`, `month`, `practice`, `totalMinutes`) are derived here.
-* Measure columns follow `catalog.measureKeys`, then any unknown keys found in Revisions, sorted.
-*/
-async function encodeLogCsv(revisions, catalog, locale = "en") {
-	const known = new Set(catalog.measureKeys);
-	const unknown = /* @__PURE__ */ new Set();
-	for (const r of revisions) for (const key of Object.keys(r.values)) if (!known.has(key)) unknown.add(key);
-	const measureKeys = [...catalog.measureKeys, ...[...unknown].sort()];
-	const winners = winningRevisions(revisions);
-	const sorted = [...revisions].sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || compareText(a.recordedAt, b.recordedAt) || compareText(a.revisionId, b.revisionId));
-	const lines = [[
-		...READING_COLUMNS,
-		"performedAt",
-		"practiceId",
-		...measureKeys.map((k) => MEASURE_PREFIX + k),
-		...TRAILING_COLUMNS
-	].map(quoteField).join(",")];
-	for (const r of sorted) {
-		var _winners$get, _r$parentRevisionId, _r$pairedWith;
-		const day = localDate(r.performedAt);
-		const live = !r.deleted && ((_winners$get = winners.get(r.entryId)) === null || _winners$get === void 0 ? void 0 : _winners$get.revisionId) === r.revisionId;
-		const minutes = entryMinutes(r, catalog);
-		const practiceDef = findPractice(catalog, r.practiceId);
-		const cells = [
-			live ? "1" : "0",
-			day,
-			isoWeek(day),
-			day.slice(0, 7),
-			guardText(practiceDef ? displayPracticeName(practiceDef, locale) : ""),
-			minutes === null ? "" : String(Math.round(minutes * 100) / 100),
-			r.performedAt,
-			guardText(r.practiceId),
-			...measureKeys.map((k) => {
-				const value = r.values[k];
-				return value === void 0 ? "" : String(value);
-			}),
-			guardText(normalizeNote(r.note)),
-			r.deleted ? "1" : "0",
-			guardText(r.device),
-			r.deviceId,
-			r.entryId,
-			r.revisionId,
-			(_r$parentRevisionId = r.parentRevisionId) !== null && _r$parentRevisionId !== void 0 ? _r$parentRevisionId : "",
-			r.recordedAt,
-			(_r$pairedWith = r.pairedWith) !== null && _r$pairedWith !== void 0 ? _r$pairedWith : "",
-			String(r.v),
-			await revisionChecksum(r)
-		];
-		lines.push(cells.map(quoteField).join(","));
+/** Relative label compared to `nowDay`, or null when `day === nowDay`. */
+function relativeDayLabel(day, nowDay, locale = "en") {
+	const diff = daysBetween(day, nowDay);
+	const m = getMessages(locale);
+	if (diff === 0) return null;
+	if (diff === 1) return m.history.yesterday;
+	if (diff > 1) return m.format.daysAgo(diff);
+	return m.format.inDays(-diff);
+}
+function formatMinutesHHMM(totalMinutes) {
+	const clamped = Math.max(0, Math.min(1439, totalMinutes));
+	return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+/** First wall-clock minute on `day` at or after `startMinutes` that exists in local time (skipping DST spring-forward gaps), or earlier on `day` if none follow. */
+function firstValidTimeOnDay(day, startMinutes) {
+	const clamped = Math.max(0, Math.min(1439, startMinutes));
+	for (let m = clamped; m <= 1439; m++) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
+		if (dt) return dt;
 	}
-	return BOM + lines.map((l) => l + "\r\n").join("");
-}
-function compareText(a, b) {
-	return a < b ? -1 : a > b ? 1 : 0;
-}
-function quoteField(value) {
-	return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, "\"\"")}"` : value;
-}
-function guardText(text) {
-	return FORMULA_START.test(text) ? `'${text}` : text;
-}
-function unguardText(cell) {
-	return cell.startsWith("'") && FORMULA_START.test(cell.slice(1)) ? cell.slice(1) : cell;
+	for (let m = clamped - 1; m >= 0; m--) {
+		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
+		if (dt) return dt;
+	}
+	return null;
 }
 /**
-* The `sum` column: `s` plus 12 Crockford base32 characters of SHA-256 over the
-* Revision's canonical parsed values, so reformatting that keeps a value's meaning
-* keeps the checksum.
+* Sensible time pre-fill when logging on `day`: now when `day` is today,
+* `07:00` when the day has no Entries yet, or 5 minutes after the day's latest Entry.
+* Always stays on `day`, skipping non-existent DST spring-forward local times.
 */
-async function revisionChecksum(revision) {
-	return "s" + base32(sha256(encodeUtf8(canonicalForm(revision)))).slice(0, 12);
+function suggestedTimeForDay(day, existingEntries, now = /* @__PURE__ */ new Date()) {
+	var _firstValidTimeOnDay;
+	if (day === today(now)) return toLocalDateTime(now);
+	let maxMinutes = -1;
+	for (const e of existingEntries) {
+		if (localDate(e.performedAt) !== day) continue;
+		const parts = e.performedAt.slice(11, 16).split(":");
+		const hh = Number(parts[0]);
+		const mm = Number(parts[1]);
+		if (Number.isFinite(hh) && Number.isFinite(mm)) maxMinutes = Math.max(maxMinutes, hh * 60 + mm);
+	}
+	return (_firstValidTimeOnDay = firstValidTimeOnDay(day, maxMinutes < 0 ? 420 : Math.min(1439, maxMinutes + 5))) !== null && _firstValidTimeOnDay !== void 0 ? _firstValidTimeOnDay : toLocalDateTime(now);
 }
-function canonicalForm(r) {
-	var _r$parentRevisionId2, _parseRecordedAt, _parsePerformedAt, _r$pairedWith2;
-	const measures = Object.entries(r.values).map(([key, value]) => [key, value]).sort(([a], [b]) => compareText(a, b)).map(([key, value]) => `${key}=${String(Number(value))}`);
-	return [
-		String(r.v),
-		r.revisionId,
-		r.entryId,
-		(_r$parentRevisionId2 = r.parentRevisionId) !== null && _r$parentRevisionId2 !== void 0 ? _r$parentRevisionId2 : "",
-		(_parseRecordedAt = parseRecordedAt(r.recordedAt)) !== null && _parseRecordedAt !== void 0 ? _parseRecordedAt : r.recordedAt,
-		r.device,
-		r.deviceId,
-		r.deleted ? "1" : "0",
-		r.practiceId,
-		(_parsePerformedAt = parsePerformedAt(r.performedAt)) !== null && _parsePerformedAt !== void 0 ? _parsePerformedAt : r.performedAt,
-		normalizeNote(r.note),
-		(_r$pairedWith2 = r.pairedWith) !== null && _r$pairedWith2 !== void 0 ? _r$pairedWith2 : "",
-		...measures
-	].join(UNIT_SEPARATOR);
+/** Shifts a `YYYY-MM-DDTHH:MM` input string's time by `deltaMinutes`, clamped to that date (`00:00`–`23:59`). */
+function bumpInputTime(value, deltaMinutes) {
+	const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(value);
+	if (!m) return value;
+	const h = Number(m[2]);
+	const mi = Number(m[3]);
+	if (h < 0 || h > 23 || mi < 0 || mi > 59) return value;
+	const total = Math.max(0, Math.min(1439, h * 60 + mi + deltaMinutes));
+	return `${m[1]}T${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
-var TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
-/** Reads `YYYY-MM-DDTHH:MM[:SS[.sss]]` with `T` or a space, and `Z`, `±HH:MM`, `±HHMM`, `±HH`, or no offset. */
-function parseTimestamp(text) {
-	const m = TIMESTAMP.exec(text.trim());
+/** Total timed minutes across a list of Entries, or null when none record time. */
+function dayTotalMinutes(entries, catalog) {
+	let total = null;
+	for (const e of entries) {
+		var _total;
+		const min = entryMinutes(e, catalog);
+		if (min !== null) total = ((_total = total) !== null && _total !== void 0 ? _total : 0) + min;
+	}
+	return total;
+}
+/** Short summary of a Practice's Defaults for Settings summaries. */
+function practiceDefaultSummary(practice, locale = "en") {
+	const visibleSteps = practice.steps.filter((s) => !s.hidden);
+	if (visibleSteps.length > 0) return getMessages(locale).settings.stepsCount(visibleSteps.length);
+	return summarizeValues(practice, defaultValues(practice), locale);
+}
+/** "Tue 8 Dec" (en) or "12月8日 周二" (zh-CN). */
+function formatDay(day, locale = "en") {
+	const d = utcDate(day);
+	return getMessages(locale).format.formatDay(d.getUTCDay(), d.getUTCDate(), d.getUTCMonth());
+}
+/** "Tuesday" and "8 December" (en), or "星期二" and "12月8日" (zh-CN). */
+function formatLongDay(day, locale = "en") {
+	const d = utcDate(day);
+	return getMessages(locale).format.formatLongDay(d.getUTCDay(), d.getUTCDate(), d.getUTCMonth());
+}
+/** "8 Dec 2026" (en) or "2026年12月8日" (zh-CN). */
+function formatDate(day, locale = "en") {
+	const d = utcDate(day);
+	return getMessages(locale).format.formatDate(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+/** "Today", "Yesterday", or formatted day for History headings. */
+function dayLabel(day, now, locale = "en") {
+	const m = getMessages(locale);
+	if (day === now) return m.history.today;
+	if (day === addDays(now, -1)) return m.history.yesterday;
+	return formatDay(day, locale);
+}
+/** "06:10", the wall-clock time the Entry recorded. */
+function formatTime(t) {
+	return t.slice(11, 16);
+}
+/** "Tue 8 Dec 06:10" (en) or "12月8日 周二 06:10" (zh-CN). */
+function formatDateTime(t, locale = "en") {
+	return `${formatDay(localDate(t), locale)} ${formatTime(t)}`;
+}
+/** A UTC time shown in this device's offset, to the second. */
+function formatRecordedAt(t, locale = "en") {
+	const local = toLocalDateTime(new Date(t));
+	return `${formatDay(localDate(local), locale)} ${local.slice(11, 19)}`;
+}
+/** "2026-W50" as "Week 50, 2026" / "2026年 第 50 周"; "2026-12" as "December 2026" / "2026年12月". */
+function formatPeriod(period, locale = "en") {
+	const f = getMessages(locale).format;
+	const week = /^(\d{4})-W(\d{2})$/.exec(period);
+	if (week) return f.formatWeekPeriod(week[1], Number(week[2]));
+	const month = /^(\d{4})-(\d{2})$/.exec(period);
+	if (month) return f.formatMonthPeriod(month[1], Number(month[2]) - 1);
+	return period;
+}
+/** Formats total minutes for the EntryForm summary, such as "16 min 15 s" or "16 分 15 秒". */
+function formatMinutes(minutes, locale = "en") {
+	const totalSeconds = Math.round(minutes * 60);
+	const sign = totalSeconds < 0 ? "-" : "";
+	const abs = Math.abs(totalSeconds);
+	const whole = Math.floor(abs / 60);
+	const seconds = abs % 60;
+	return `${sign}${getMessages(locale).format.formatMinutes(whole, seconds)}`;
+}
+/** The value for an `<input type="datetime-local">`: the Entry's own wall-clock time. */
+function toInputValue(t) {
+	return t.slice(0, 16);
+}
+/** Splits a LocalDateTime into date (`YYYY-MM-DD`) and time (`HH:MM`) for Mini Program pickers. */
+function toDateAndTime(t) {
+	return {
+		date: t.slice(0, 10),
+		time: t.slice(11, 16)
+	};
+}
+/** Combines `YYYY-MM-DD` and `HH:MM` into a LocalDateTime in the runtime's local offset. */
+function fromDateAndTime(date, time) {
+	return fromInputValue(`${date}T${time}`);
+}
+/** Reads an `<input type="datetime-local">` value as this device's local time. Null when blank or invalid. */
+function fromInputValue(value) {
+	var _m$;
+	const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
 	if (!m) return null;
-	const [, y, mo, d, h, mi, s, frac, zone] = m;
-	const parts = {
-		year: Number(y),
-		month: Number(mo),
-		day: Number(d),
-		hour: Number(h),
-		minute: Number(mi),
-		second: Number(s !== null && s !== void 0 ? s : 0),
-		millisecond: Number((frac !== null && frac !== void 0 ? frac : "").padEnd(3, "0").slice(0, 3)),
-		offsetMinutes: parseOffset(zone)
+	const y = Number(m[1]);
+	const mo = Number(m[2]);
+	const d = Number(m[3]);
+	const h = Number(m[4]);
+	const mi = Number(m[5]);
+	const s = Number((_m$ = m[6]) !== null && _m$ !== void 0 ? _m$ : 0);
+	const date = new Date(y, mo - 1, d, h, mi, s);
+	if (Number.isNaN(date.getTime()) || date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d || date.getHours() !== h || date.getMinutes() !== mi) return null;
+	return toLocalDateTime(date);
+}
+var EXPORT_DUE_DAYS = 7;
+function exportStatus(lastExportedAt, entryCount, now, locale = "en") {
+	const f = getMessages(locale).format;
+	if (lastExportedAt === null) return {
+		text: f.neverExported,
+		due: entryCount > 0
 	};
-	if (parts.offsetMinutes === void 0) return null;
-	const check = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second));
-	return check.getUTCFullYear() === parts.year && check.getUTCMonth() === parts.month - 1 && check.getUTCDate() === parts.day && check.getUTCHours() === parts.hour && check.getUTCMinutes() === parts.minute && check.getUTCSeconds() === parts.second ? {
-		...parts,
-		offsetMinutes: parts.offsetMinutes
-	} : null;
-}
-/** Minutes east of UTC; null when absent; undefined when out of range. */
-function parseOffset(zone) {
-	if (zone === void 0) return null;
-	if (zone.toUpperCase() === "Z") return 0;
-	const digits = zone.slice(1).replace(":", "");
-	const hours = Number(digits.slice(0, 2));
-	const minutes = Number(digits.slice(2) || 0);
-	if (hours > 14 || minutes > 59) return void 0;
-	return (zone.startsWith("-") ? -1 : 1) * (hours * 60 + minutes);
-}
-var pad2 = (n) => String(n).padStart(2, "0");
-/** Canonical LocalDateTime `YYYY-MM-DDTHH:MM:SS±HH:MM`. No offset means the runtime's offset at that time. */
-function parsePerformedAt(text) {
-	const p = parseTimestamp(text);
-	if (!p) return null;
-	if (p.offsetMinutes === null) {
-		const d = new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-		if (d.getFullYear() !== p.year || d.getMonth() !== p.month - 1 || d.getDate() !== p.day || d.getHours() !== p.hour || d.getMinutes() !== p.minute || d.getSeconds() !== p.second) return null;
-		return toLocalDateTime(d);
-	}
-	const abs = Math.abs(p.offsetMinutes);
-	const sign = p.offsetMinutes < 0 ? "-" : "+";
-	return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}${sign}${pad2(Math.trunc(abs / 60))}:${pad2(abs % 60)}`;
-}
-/** Canonical UtcDateTime `YYYY-MM-DDTHH:MM:SS.sssZ`. No offset means the runtime's offset at that time. */
-function parseRecordedAt(text) {
-	const p = parseTimestamp(text);
-	if (!p) return null;
-	const ms = p.offsetMinutes === null ? new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond).getTime() : Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond) - p.offsetMinutes * 6e4;
-	return new Date(ms).toISOString();
-}
-/** A problem that turns one row into a RowError. */
-var RowProblem = class extends Error {};
-/**
-* Parses Log CSV text. Accepts a byte-order mark or none, CRLF or LF, columns in any order,
-* and unknown extra columns (ignored). A bad row becomes a RowError and does not stop the rest.
-* `catalog` resolves a Practice name to its id in `new` rows.
-*/
-async function parseLogCsv(text, catalog, locale = "en") {
-	const msg = getMessages(locale).logImport;
-	const body = text.startsWith(BOM) ? text.slice(1) : text;
-	const delimiter = detectDelimiter(body);
-	const [header, ...data] = splitRecords(body, delimiter).filter((r) => r.fields.some((f) => f.trim() !== ""));
-	if (!header) return {
-		rows: [],
-		errors: []
-	};
-	const columns = /* @__PURE__ */ new Map();
-	header.fields.forEach((name, i) => {
-		const trimmed = name.trim();
-		if (!columns.has(trimmed)) columns.set(trimmed, i);
-	});
-	if (!columns.has("performedAt")) return {
-		rows: [],
-		errors: [{
-			line: header.line,
-			message: msg.headerMissingPerformedAt
-		}]
-	};
-	const measureColumns = [...columns].filter(([name]) => name.startsWith(MEASURE_PREFIX) && name.length > 2);
-	const rows = [];
-	const errors = [];
-	for (const record of data) {
-		const cell = (name) => {
-			var _record$fields$i;
-			const i = columns.get(name);
-			return i === void 0 ? "" : (_record$fields$i = record.fields[i]) !== null && _record$fields$i !== void 0 ? _record$fields$i : "";
-		};
-		try {
-			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote);
-			rows.push(await parseRow(record.line, cell, measureColumns, delimiter, catalog, msg));
-		} catch (e) {
-			if (!(e instanceof RowProblem)) throw e;
-			errors.push({
-				line: record.line,
-				message: e.message
-			});
-		}
-	}
+	const days = Math.max(0, daysBetween(localDate(toLocalDateTime(new Date(lastExportedAt))), localDate(toLocalDateTime(now))));
 	return {
-		rows,
-		errors
+		text: days === 0 ? f.lastExportedToday : f.lastExportedDaysAgo(days),
+		due: days >= 7
 	};
 }
-async function parseRow(line, cell, measureColumns, delimiter, catalog, msg) {
-	const performedAtText = cell("performedAt").trim();
-	if (performedAtText === "") throw new RowProblem(msg.performedAtBlank);
-	const performedAt = parsePerformedAt(performedAtText);
-	if (!performedAt) throw new RowProblem(msg.performedAtInvalid(performedAtText));
-	const values = {};
-	for (const [name] of measureColumns) {
-		const raw = cell(name).trim();
-		if (raw === "") continue;
-		const value = parseMeasure$1(raw, delimiter);
-		if (value === null) throw new RowProblem(msg.measureNotNumber(name, raw));
-		values[name.slice(2)] = value;
-	}
-	const note = normalizeNote(unguardText(cell("note")));
-	const deleted = parseFlag(cell("deleted"), "deleted", msg);
-	const practiceIdText = unguardText(cell("practiceId").trim());
-	const entryIdText = cell("entryId").trim();
-	const revisionIdText = cell("revisionId").trim();
-	if (entryIdText === "") {
-		if (revisionIdText !== "") throw new RowProblem(msg.revisionWithoutEntryId(revisionIdText));
-		return {
-			kind: "new",
-			line,
-			draft: {
-				practiceId: resolvePractice(practiceIdText, unguardText(cell("practice").trim()), catalog, msg),
-				performedAt,
-				values,
-				note
-			},
-			deleted
+/** A device name made safe for a file name: "Anu's Phone" becomes "anu-s-phone". */
+function fileSlug(name) {
+	return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "device";
+}
+function syncFileName(deviceName, day, delta = false) {
+	return `practice-sync-${fileSlug(deviceName)}-${day}${delta ? "-delta" : ""}.jsonl`;
+}
+function logFileName(deviceName, day) {
+	return `practice-entries-${fileSlug(deviceName)}-${day}.csv`;
+}
+function configFileName(day) {
+	return `practice-config-${day}.json`;
+}
+function plural(n, word, pluralWord = `${word}s`) {
+	return `${n} ${n === 1 ? word : pluralWord}`;
+}
+var UNIT_LABELS = getMessages("en").format.unitLabels;
+var ALL_UNITS = [
+	"cycles",
+	"repetitions",
+	"times",
+	"minutes",
+	"seconds",
+	"postures"
+];
+function unitLabel(unit, locale = "en") {
+	return getMessages(locale).format.unitLabels[unit];
+}
+function unitAmount(n, unit, locale = "en") {
+	return getMessages(locale).format.unitAmount(n, unit);
+}
+/** Finds the Catalog definitions a MeasureKey names. Undefined for a key the Catalog lacks. */
+function resolveMeasure(catalog, key) {
+	const parts = key.split("/");
+	const practice = findPractice(catalog, parts[0]);
+	if (!practice) return void 0;
+	if (parts.length === 2) {
+		const measure = practice.measures.find((m) => m.id === parts[1]);
+		return measure && {
+			practice,
+			step: void 0,
+			measure
 		};
 	}
-	if (revisionIdText === "") throw new RowProblem(msg.entryMissingRevisionId(entryIdText));
-	if (practiceIdText === "") throw new RowProblem(msg.practiceIdBlank);
-	const recordedAtText = cell("recordedAt").trim();
-	const recordedAt = parseRecordedAt(recordedAtText);
-	if (!recordedAt) throw new RowProblem(msg.recordedAtInvalid(recordedAtText));
-	const vText = cell("v").trim();
-	if (vText !== "" && Number(vText) !== 1) throw new RowProblem(msg.unsupportedVersion(vText));
-	const revision = {
-		v: 1,
-		revisionId: parseRevisionId(revisionIdText, "revisionId", msg),
-		entryId: parseEntryId(entryIdText, "entryId", msg),
-		parentRevisionId: optional(cell("parentRevisionId"), (s) => parseRevisionId(s, "parentRevisionId", msg)),
-		recordedAt,
-		device: unguardText(cell("device")),
-		deviceId: parseDeviceId(cell("deviceId").trim(), msg),
-		deleted,
-		practiceId: practiceIdText,
-		performedAt,
-		values,
-		note,
-		pairedWith: optional(cell("pairedWith"), (s) => parseEntryId(s, "pairedWith", msg))
-	};
-	const sum = cell("sum").trim().toLowerCase();
-	return sum !== "" && sum === await revisionChecksum(revision) ? {
-		kind: "intact",
-		line,
-		revision
-	} : {
-		kind: "edited",
-		line,
-		found: revision
-	};
-}
-var NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
-/** A measure cell: a decimal number, TRUE or FALSE for a done Step, or `15,5` in a semicolon file. */
-function parseMeasure$1(raw, delimiter) {
-	const upper = raw.toUpperCase();
-	if (upper === "TRUE") return 1;
-	if (upper === "FALSE") return 0;
-	const text = delimiter === ";" && /^[+-]?\d+,\d+$/.test(raw) ? raw.replace(",", ".") : raw;
-	if (!NUMBER.test(text)) return null;
-	const n = Number(text);
-	return Number.isFinite(n) ? n : null;
-}
-function parseFlag(raw, column, msg) {
-	const text = raw.trim().toUpperCase();
-	if (text === "" || text === "0" || text === "FALSE") return false;
-	if (text === "1" || text === "TRUE") return true;
-	throw new RowProblem(msg.invalidFlag(column, raw.trim()));
-}
-function parseEntryId(text, column, msg) {
-	if (!isEntryId(text)) throw new RowProblem(msg.invalidEntryId(column, text));
-	return text;
-}
-function parseDeviceId(text, msg) {
-	if (text === "") throw new RowProblem(msg.deviceIdBlank);
-	if (!isDeviceId(text)) throw new RowProblem(msg.invalidDeviceId(text));
-	return text;
-}
-function parseRevisionId(text, column, msg) {
-	if (!isRevisionId(text)) throw new RowProblem(msg.invalidRevisionId(column, text));
-	return text;
-}
-function optional(raw, parse) {
-	const text = raw.trim();
-	return text === "" ? null : parse(text);
-}
-/** A `new` row names its Practice by id or by Catalog name (English or Chinese), case-insensitively. */
-function resolvePractice(practiceIdText, nameText, catalog, msg) {
-	const byId = practiceIdText === "" ? void 0 : findPractice(catalog, practiceIdText);
-	if (byId) return byId.id;
-	const byName = matchSeedPracticeByName(nameText, catalog);
-	if (byName) return byName;
-	if (practiceIdText === "" && nameText.trim() === "") throw new RowProblem(msg.newRowMissingPractice);
-	throw new RowProblem(msg.unknownCatalogPractice(practiceIdText || nameText.trim()));
-}
-/**
-* Comma, or semicolon when the header record has more semicolons than commas outside quotes, as Excel writes in some
-* locales. A quoted column name can hold either character and a line break, so only unquoted characters count.
-*/
-function detectDelimiter(text) {
-	let commas = 0;
-	let semicolons = 0;
-	let quoted = false;
-	for (const c of text) if (c === "\"") quoted = !quoted;
-	else if (quoted) continue;
-	else if (c === ",") commas++;
-	else if (c === ";") semicolons++;
-	else if (c === "\r" || c === "\n") break;
-	return semicolons > commas ? ";" : ",";
-}
-/** RFC 4180 records with the 1-based line each starts on. Accepts CRLF, LF, or CR record ends. */
-function splitRecords(text, delimiter) {
-	const records = [];
-	let fields = [];
-	let field = "";
-	let fieldStart = true;
-	let quoted = false;
-	let line = 1;
-	let recordLine = 1;
-	const endRecord = (unterminated) => {
-		fields.push(field);
-		records.push({
-			line: recordLine,
-			fields,
-			unterminated
-		});
-		fields = [];
-		field = "";
-		fieldStart = true;
-	};
-	for (let i = 0; i < text.length; i++) {
-		const c = text.charAt(i);
-		if (quoted) {
-			if (c === "\"") {
-				if (text.charAt(i + 1) === "\"") {
-					field += "\"";
-					i++;
-				} else quoted = false;
-				continue;
-			}
-			if (c === "\n" || c === "\r" && text.charAt(i + 1) !== "\n") line++;
-			field += c;
-			continue;
-		}
-		if (c === "\"" && fieldStart) {
-			quoted = true;
-			fieldStart = false;
-		} else if (c === delimiter) {
-			fields.push(field);
-			field = "";
-			fieldStart = true;
-		} else if (c === "\r" || c === "\n") {
-			if (c === "\r" && text.charAt(i + 1) === "\n") i++;
-			endRecord(false);
-			line++;
-			recordLine = line;
-		} else {
-			field += c;
-			fieldStart = false;
-		}
+	if (parts.length === 3) {
+		const step = practice.steps.find((s) => s.id === parts[1]);
+		const measure = step === null || step === void 0 ? void 0 : step.measures.find((m) => m.id === parts[2]);
+		return measure && {
+			practice,
+			step,
+			measure
+		};
 	}
-	if (quoted) endRecord(true);
-	else if (field !== "" || fields.length > 0) endRecord(false);
-	return records;
 }
-/**
-* Decodes an imported file's bytes line by line. Each line is strict UTF-8 when it can be,
-* and Windows-1252 otherwise, which Excel's plain "CSV (Comma delimited)" save produces.
-* Decoding per line keeps the UTF-8 rows of a file that an editor appended a Windows-1252 row to.
-* A leading byte-order mark is dropped. `windows1252Lines` lists the 1-based lines that needed the fallback.
-*/
-function decodeFileBytes(bytes) {
-	const body = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191 ? bytes.subarray(3) : bytes;
+/** What a measure is called in words: "Naga Kriya", "Surya Kriya cycles", "Yogasanas seconds". */
+function measureLabel(catalog, key, locale = "en") {
+	const ref = resolveMeasure(catalog, key);
+	if (!ref) return key;
+	const { practice, step, measure } = ref;
+	const m = getMessages(locale);
+	const what = measure.kind === "done" ? m.common.done.toLowerCase() : unitLabel(measure.unit, locale).toLowerCase();
+	if (step) {
+		const stepName = displayStepName(practice.id, step, locale);
+		return step.measures.length > 1 ? `${stepName} ${what}` : stepName;
+	}
+	return `${displayPracticeName(practice, locale)} ${what}`;
+}
+/** A one-line summary of an Entry's values, such as "Slow 3 · Fast 6" or "65 postures · 15 s each". */
+function summarizeValues(practice, values, locale = "en") {
+	const m = getMessages(locale);
 	const parts = [];
-	const windows1252Lines = [];
-	for (let start = 0, line = 1; start < body.length; line++) {
-		let stop = body.length;
-		for (let i = start; i < body.length; i++) {
-			const b = body[i];
-			if (b === 10) {
-				stop = i + 1;
-				break;
-			}
-			if (b === 13) {
-				stop = body[i + 1] === 10 ? i + 2 : i + 1;
-				break;
-			}
+	for (const def of practice.measures) {
+		const v = values[measureKey(practice.id, def.id)];
+		if (v === void 0) continue;
+		if (def.kind === "done") parts.push(v ? m.common.done.toLowerCase() : m.common.notDone);
+		else {
+			const amt = unitAmount(v, def.unit, locale);
+			parts.push(def.multiplies ? m.format.unitEach(amt) : amt);
 		}
-		const chunk = body.subarray(start, stop);
-		try {
-			parts.push(decodeUtf8Fatal(chunk));
-		} catch {
-			parts.push(decodeWindows1252(chunk));
-			windows1252Lines.push(line);
-		}
-		start = stop;
 	}
-	return {
-		text: parts.join(""),
-		encoding: windows1252Lines.length > 0 ? "windows-1252" : "utf-8",
-		windows1252Lines
-	};
+	let doneCount = 0;
+	let doneTotal = 0;
+	for (const s of practice.steps) {
+		const stepName = displayStepName(practice.id, s, locale);
+		for (const def of s.measures) {
+			const v = values[measureKey(practice.id, def.id, s.id)];
+			if (v === void 0) continue;
+			if (def.kind === "done") {
+				doneTotal++;
+				if (v) doneCount++;
+			} else parts.push(s.measures.length > 1 ? `${stepName} ${unitAmount(v, def.unit, locale)}` : `${stepName} ${v}`);
+		}
+	}
+	if (doneTotal > 0) parts.push(m.format.stepsDoneSummary(doneCount, doneTotal));
+	return parts.join(" · ");
+}
+/**
+* `summarizeValues` for a Practice in the Catalog. A Practice this device's Catalog lacks
+* shows each value under its MeasureKey, so its Entries never look empty.
+*/
+function summarizeEntry(catalog, practiceId, values, locale = "en") {
+	const practice = findPractice(catalog, practiceId);
+	if (practice) return summarizeValues(practice, values, locale);
+	return Object.entries(values).map(([key, value]) => `${key} ${value}`).join(" · ");
+}
+function formatValue(catalog, field, value, locale) {
+	const m = getMessages(locale);
+	if (field === "practiceId") return displayPracticeNameById(catalog, value, locale);
+	if (field === "performedAt") return formatDateTime(value, locale);
+	if (field === "note") return `"${String(value)}"`;
+	if (field === "deleted") return value ? m.common.deleted.toLowerCase() : m.common.live;
+	const ref = resolveMeasure(catalog, field);
+	if ((ref === null || ref === void 0 ? void 0 : ref.measure.kind) === "done") return value ? m.common.done.toLowerCase() : m.common.notDone;
+	return String(value);
+}
+/** One FieldChange in words, using Catalog names: "Naga Kriya 8 → 6". */
+function describeChange(change, catalog, locale = "en") {
+	const m = getMessages(locale);
+	const { field, before, after } = change;
+	if (field === "deleted") return after ? m.common.deleted : m.common.restored;
+	const label = field === "performedAt" ? m.format.fieldTime : field === "note" ? m.format.fieldNote : field === "practiceId" ? m.format.fieldPractice : measureLabel(catalog, field, locale);
+	if (field === "note") {
+		if (!before) return after ? m.format.noteAdded(String(after)) : m.format.noteUnchanged;
+		if (!after) return m.format.noteRemoved;
+	}
+	if (before === null) return after === null ? m.format.fieldCleared(label) : `${label} ${formatValue(catalog, field, after, locale)}`;
+	if (after === null) return m.format.fieldRemoved(label);
+	return `${label} ${formatValue(catalog, field, before, locale)} → ${formatValue(catalog, field, after, locale)}`;
+}
+/**
+* The Mandala line on Stats, such as "Day 12 of 40" or "第 12 / 40 天". The day count never passes the
+* Mandala's length: an attempt that ran out of days with fewer met days says how many are left.
+*/
+function mandalaText(progress, locale = "en") {
+	const f = getMessages(locale).format;
+	if (progress.day === 0) return f.mandalaStarts(formatDate(progress.attemptStart, locale));
+	if (progress.complete) return f.mandalaComplete(progress.days);
+	if (progress.day <= progress.days) return f.mandalaDayOf(progress.day, progress.days, progress.restarts);
+	const left = progress.days - progress.met;
+	return f.mandalaPassed(progress.days, progress.met, left, progress.restarts);
 }
 // packages/core/src/log/revise.ts
 /**
@@ -2756,7 +2592,7 @@ function answerDuplicate(historyA, historyB, answer, ctx) {
 	return a.entryId < b.entryId ? deleteWithPair(historyB, a.entryId, ctx) : deleteWithPair(historyA, b.entryId, ctx);
 }
 // packages/core/src/log/merge.ts
-/** True when two copies of a Revision are equal as the checksum sees them. */
+/** True when two copies of a Revision are equal. */
 function sameRevision(a, b) {
 	return a.v === b.v && a.revisionId === b.revisionId && a.entryId === b.entryId && a.parentRevisionId === b.parentRevisionId && a.recordedAt === b.recordedAt && a.device === b.device && a.deviceId === b.deviceId && a.deleted === b.deleted && a.pairedWith === b.pairedWith && sameContent({
 		...a,
@@ -2766,49 +2602,13 @@ function sameRevision(a, b) {
 		deleted: false
 	});
 }
-var contentOf = (r) => r.deleted ? {
-	deleted: true,
-	practiceId: r.practiceId,
-	performedAt: r.performedAt,
-	values: {},
-	note: ""
-} : {
-	deleted: false,
-	practiceId: r.practiceId,
-	performedAt: r.performedAt,
-	values: r.values,
-	note: r.note
-};
-/**
-* Applies the cells a spreadsheet changed in a superseded row (`from` became `to`)
-* to the current version `base`, so cells the Practitioner did not touch keep the newer values.
-*/
-function applyRowEdits(base, from, to) {
-	if (to.deleted) return to;
-	if (from.deleted || base.deleted) return to;
-	const pick = (field) => to[field] !== from[field] ? to[field] : base[field];
-	const values = { ...base.values };
-	for (const key of /* @__PURE__ */ new Set([...Object.keys(from.values), ...Object.keys(to.values)])) {
-		if (from.values[key] === to.values[key]) continue;
-		const value = to.values[key];
-		if (value === void 0) delete values[key];
-		else values[key] = value;
-	}
-	return {
-		deleted: false,
-		practiceId: pick("practiceId"),
-		performedAt: pick("performedAt"),
-		note: pick("note"),
-		values
-	};
-}
 /**
 * The id a `new` row's Entry gets, the same on every device that imports the row.
 * It hashes performedAt's clock time without the offset: a cell written without an offset
 * gets the importing device's offset, which differs between devices in different zones.
 */
 function newRowEntryId(draft) {
-	const values = Object.entries(draft.values).sort(([a], [b]) => compareStrings(a, b)).map(([k, v]) => `${k}=${v}`);
+	const values = Object.entries(draft.values).sort(([a], [b]) => compareStrings$1(a, b)).map(([k, v]) => `${k}=${v}`);
 	const clockTime = draft.performedAt.slice(0, 19);
 	return entryIdFromText([
 		draft.practiceId,
@@ -2831,12 +2631,6 @@ function* lineage(start, byId) {
 		if (!parent || parent.entryId !== start.entryId) break;
 		cur = parent;
 	}
-}
-/** True when following parentRevisionId from `r` leads back to `r`. */
-function ownAncestor(r, byId) {
-	let last = r;
-	for (const x of lineage(r, byId)) last = x;
-	return last.parentRevisionId === r.revisionId;
 }
 /** True when `after` is `before`'s UTF-8 bytes read as Windows-1252, such as "நல்லது" turned into "à®¨à®²à¯...". */
 function noteMisdecoded(before, after) {
@@ -2940,14 +2734,30 @@ function diffWinners(before, after, catalog, lastLive) {
 	return out;
 }
 /**
-* Plans the import of `parsed` into a device holding `local`.
-* An `edited` row becomes a new Revision whose parent is the row's revisionId, written by this device.
-* A `new` row becomes a new Entry. Importing the same file twice plans nothing the second time.
+* Plans the import of `parsed` (either Sync NDJSON Revisions or Spreadsheet CSV rows) into a device holding `local`.
+* - `intact` rows are imported verbatim after deduplication and ancestry checks.
+* - `csv-entry` rows are diffed against the current live winner for `entryId`; if changed, a new edit Revision is planned.
+* - `new` rows become new Entries with deterministic `entryId`s so re-importing the same CSV is idempotent.
 */
 function planImport(local, parsed, catalog, ctx, locale = "en") {
 	const msg = getMessages(locale).logImport;
 	const warnings = [];
-	const localById = new Map(local.map((r) => [r.revisionId, r]));
+	const byId = /* @__PURE__ */ new Map();
+	const histories = /* @__PURE__ */ new Map();
+	const beforeWinners = /* @__PURE__ */ new Map();
+	const winnersByEntry = /* @__PURE__ */ new Map();
+	const addLocal = (r) => {
+		byId.set(r.revisionId, r);
+		const h = histories.get(r.entryId);
+		if (h) h.push(r);
+		else histories.set(r.entryId, [r]);
+		const cur = winnersByEntry.get(r.entryId);
+		if (!cur || beats(r, cur)) {
+			winnersByEntry.set(r.entryId, r);
+			beforeWinners.set(r.entryId, r);
+		}
+	};
+	for (const r of local) addLocal(r);
 	let alreadyPresent = 0;
 	let unchangedEditedRows = 0;
 	let skippedEditedRows = 0;
@@ -2956,7 +2766,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 	for (const row of parsed.rows) {
 		if (row.kind !== "intact") continue;
 		const r = row.revision;
-		const held = localById.get(r.revisionId);
+		const held = byId.get(r.revisionId);
 		if (held) {
 			alreadyPresent++;
 			if (!sameRevision(held, r)) warnings.push({
@@ -2979,8 +2789,35 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 		}
 	}
 	const candidates = [...fromFile.values()].filter((x) => !disputed.has(x.revision.revisionId));
-	const ancestry = new Map([...local, ...candidates.map((x) => x.revision)].map((r) => [r.revisionId, r]));
+	const ancestry = new Map(byId);
+	for (const { revision } of candidates) ancestry.set(revision.revisionId, revision);
 	const errors = [];
+	const cycleState = /* @__PURE__ */ new Map();
+	const isOwnAncestor = (start) => {
+		const cached = cycleState.get(start.revisionId);
+		if (cached !== void 0) return cached === 3;
+		const path = [];
+		const pathIndex = /* @__PURE__ */ new Map();
+		let cur = start;
+		while (cur) {
+			const st = cycleState.get(cur.revisionId);
+			if (st === 1) {
+				const cycleStart = pathIndex.get(cur.revisionId);
+				for (let i = 0; i < path.length; i++) cycleState.set(path[i], i >= cycleStart ? 3 : 2);
+				return cycleState.get(start.revisionId) === 3;
+			}
+			if (st !== void 0) break;
+			pathIndex.set(cur.revisionId, path.length);
+			cycleState.set(cur.revisionId, 1);
+			path.push(cur.revisionId);
+			if (cur.parentRevisionId === null) break;
+			const parent = ancestry.get(cur.parentRevisionId);
+			if (!parent || parent.entryId !== start.entryId) break;
+			cur = parent;
+		}
+		for (const id of path) cycleState.set(id, 2);
+		return false;
+	};
 	const incomingRows = candidates.filter(({ line, revision }) => {
 		if (revision.parentRevisionId !== null) {
 			const parent = ancestry.get(revision.parentRevisionId);
@@ -2992,7 +2829,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 				return false;
 			}
 		}
-		if (!ownAncestor(revision, ancestry)) return true;
+		if (!isOwnAncestor(revision)) return true;
 		errors.push({
 			line,
 			message: msg.revisionOwnAncestor(revision.revisionId)
@@ -3000,92 +2837,96 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 		return false;
 	});
 	const incoming = incomingRows.map((x) => x.revision);
+	const practiceIds = new Set(catalog.practices.map((p) => p.id));
 	const unknownPractices = /* @__PURE__ */ new Map();
-	for (const { line, revision } of incomingRows) if (!revision.deleted && !findPractice(catalog, revision.practiceId) && !unknownPractices.has(revision.practiceId)) unknownPractices.set(revision.practiceId, line);
+	for (const { line, revision } of incomingRows) if (!revision.deleted && !practiceIds.has(revision.practiceId) && !unknownPractices.has(revision.practiceId)) unknownPractices.set(revision.practiceId, line);
 	for (const [practiceId, line] of unknownPractices) warnings.push({
 		line,
 		message: msg.practiceNotInCatalogHint(practiceId)
 	});
-	const byId = /* @__PURE__ */ new Map();
-	const histories = /* @__PURE__ */ new Map();
-	const winnersByEntry = /* @__PURE__ */ new Map();
-	const add = (r) => {
+	const touchedEntries = /* @__PURE__ */ new Set();
+	const addIncomingOrEdit = (r) => {
 		byId.set(r.revisionId, r);
 		const h = histories.get(r.entryId);
 		if (h) h.push(r);
 		else histories.set(r.entryId, [r]);
 		const cur = winnersByEntry.get(r.entryId);
 		if (!cur || beats(r, cur)) winnersByEntry.set(r.entryId, r);
+		touchedEntries.add(r.entryId);
 	};
-	for (const r of local) add(r);
-	for (const r of incoming) add(r);
+	for (const r of incoming) addIncomingOrEdit(r);
 	const spreadsheetEdits = [];
+	let liveByDay = null;
+	const ensureLiveByDay = () => {
+		if (!liveByDay) {
+			liveByDay = /* @__PURE__ */ new Map();
+			for (const w of winnersByEntry.values()) {
+				if (w.deleted) continue;
+				const day = localDate(w.performedAt);
+				const list = liveByDay.get(day);
+				if (list) list.push(w);
+				else liveByDay.set(day, [w]);
+			}
+		}
+		return liveByDay;
+	};
 	const write = (r) => {
 		spreadsheetEdits.push(r);
-		add(r);
+		addIncomingOrEdit(r);
+		if (liveByDay && !r.deleted) {
+			const day = localDate(r.performedAt);
+			const list = liveByDay.get(day);
+			if (list) list.push(r);
+			else liveByDay.set(day, [r]);
+		}
 	};
-	const exportedFrom = (row) => {
-		var _byId$get;
-		return (_byId$get = byId.get(row.found.revisionId)) !== null && _byId$get !== void 0 ? _byId$get : row.found;
-	};
-	const editedRows = parsed.rows.filter((row) => row.kind === "edited").sort((x, y) => beats(exportedFrom(x), exportedFrom(y)) ? 1 : beats(exportedFrom(y), exportedFrom(x)) ? -1 : 0);
+	const csvEntryRows = parsed.rows.filter((row) => row.kind === "csv-entry");
 	const newRows = parsed.rows.filter((row) => row.kind === "new");
-	for (const row of [...editedRows, ...newRows]) if (row.kind === "edited") {
-		var _histories$get;
-		const found = row.found;
-		const edited = contentOf(found);
-		const history = (_histories$get = histories.get(found.entryId)) !== null && _histories$get !== void 0 ? _histories$get : [];
-		const winner = winnersByEntry.get(found.entryId);
-		const original = byId.get(found.revisionId);
-		if (!original || !winner) {
+	for (const row of csvEntryRows) {
+		var _row$omittedFields, _row$omittedFields2, _histories$get;
+		const winner = winnersByEntry.get(row.entryId);
+		if (!winner || winner.deleted) {
 			warnings.push({
 				line: row.line,
-				message: msg.editedFromUnknownVersion(found.entryId)
+				message: msg.editedFromUnknownVersion(row.entryId)
 			});
 			skippedEditedRows++;
 			continue;
 		}
-		const superseded = original.revisionId !== winner.revisionId;
-		const content = superseded ? applyRowEdits(winner, original, edited) : edited;
-		if ([...lineage(winner, byId)].some((r) => {
-			if (r.parentRevisionId === found.revisionId && sameContent(r, edited)) return true;
-			if (!superseded || r.parentRevisionId === null || !beats(r, original)) return false;
-			const parent = byId.get(r.parentRevisionId);
-			if (!parent || sameContent(parent, r)) return false;
-			return sameContent(r, applyRowEdits(parent, original, edited));
-		}) || sameContent(original, edited) || sameContent(winner, content)) {
+		let performedAt = row.draft.performedAt;
+		if (!row.timeHadSeconds && performedAt.slice(0, 16) === winner.performedAt.slice(0, 16) && performedAt.slice(19) === winner.performedAt.slice(19)) performedAt = winner.performedAt;
+		const content = {
+			deleted: false,
+			practiceId: row.draft.practiceId,
+			performedAt,
+			values: ((_row$omittedFields = row.omittedFields) === null || _row$omittedFields === void 0 ? void 0 : _row$omittedFields.values) ? winner.values : row.draft.values,
+			note: ((_row$omittedFields2 = row.omittedFields) === null || _row$omittedFields2 === void 0 ? void 0 : _row$omittedFields2.note) ? winner.note : row.draft.note
+		};
+		if (sameContent(winner, content)) {
 			unchangedEditedRows++;
 			continue;
 		}
-		if (superseded) warnings.push({
-			line: row.line,
-			message: msg.editedFromOlderVersion(found.entryId)
-		});
-		warnings.push(...damageWarnings(row.line, original, edited, msg));
+		warnings.push(...damageWarnings(row.line, winner, content, msg));
 		warnings.push(...contentWarnings(row.line, content, catalog, msg));
+		const history = (_histories$get = histories.get(row.entryId)) !== null && _histories$get !== void 0 ? _histories$get : [];
 		write({
 			v: 1,
 			revisionId: newRevisionId(),
-			entryId: found.entryId,
-			parentRevisionId: superseded ? winner.revisionId : found.revisionId,
+			entryId: row.entryId,
+			parentRevisionId: winner.revisionId,
 			recordedAt: nextRecordedAt(history, ctx),
 			device: ctx.device,
 			deviceId: ctx.deviceId,
-			deleted: content.deleted,
+			deleted: false,
 			practiceId: content.practiceId,
 			performedAt: content.performedAt,
 			values: { ...content.values },
 			note: content.note,
-			pairedWith: found.pairedWith
+			pairedWith: winner.pairedWith
 		});
-	} else if (row.kind === "new") {
-		if (row.deleted) {
-			warnings.push({
-				line: row.line,
-				message: msg.newRowMarkedDeleted
-			});
-			continue;
-		}
+	}
+	for (const row of newRows) {
+		var _ensureLiveByDay$get;
 		const draft = row.draft;
 		const asContent = {
 			practiceId: draft.practiceId,
@@ -3095,7 +2936,8 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 			deleted: false
 		};
 		const entryId = newRowEntryId(asContent);
-		if (histories.has(entryId) || [...winnersByEntry.values()].some((w) => sameContent(w, asContent))) {
+		const dayEntries = (_ensureLiveByDay$get = ensureLiveByDay().get(localDate(draft.performedAt))) !== null && _ensureLiveByDay$get !== void 0 ? _ensureLiveByDay$get : [];
+		if (histories.has(entryId) || dayEntries.some((w) => sameContent(w, asContent))) {
 			alreadyPresent++;
 			continue;
 		}
@@ -3105,18 +2947,20 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 			entryId
 		});
 	}
-	const before = winningRevisions(local);
-	const changedWinners = [...winnersByEntry.values()].filter((w) => {
-		var _before$get;
-		return ((_before$get = before.get(w.entryId)) === null || _before$get === void 0 ? void 0 : _before$get.revisionId) !== w.revisionId;
-	}).sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1));
+	const changedWinners = [];
+	for (const entryId of touchedEntries) {
+		var _beforeWinners$get;
+		const w = winnersByEntry.get(entryId);
+		if (w && ((_beforeWinners$get = beforeWinners.get(entryId)) === null || _beforeWinners$get === void 0 ? void 0 : _beforeWinners$get.revisionId) !== w.revisionId) changedWinners.push(w);
+	}
+	changedWinners.sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1));
 	const lastLive = (r) => {
 		if (r) {
 			for (const x of lineage(r, byId)) if (!x.deleted) return x;
 		}
 	};
 	const changes = changedWinners.flatMap((w) => {
-		const was = before.get(w.entryId);
+		const was = beforeWinners.get(w.entryId);
 		return diffWinners(was, w, catalog, lastLive(was));
 	});
 	warnings.sort((a, b) => a.line - b.line);
@@ -3132,6 +2976,50 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 	};
 }
 var byOrder = (a, b) => beats(a, b) ? -1 : beats(b, a) ? 1 : 0;
+/** Conflicts within one Entry's Revision history. */
+function conflictsForEntry(entryId, history) {
+	if (history.length < 2) return [];
+	const winner = winningRevisions(history).get(entryId);
+	if (!winner) return [];
+	const byId = /* @__PURE__ */ new Map();
+	const children = /* @__PURE__ */ new Map();
+	for (const r of history) {
+		byId.set(r.revisionId, r);
+		const list = children.get(r.parentRevisionId);
+		if (list) list.push(r);
+		else children.set(r.parentRevisionId, [r]);
+	}
+	const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId));
+	const losingAt = /* @__PURE__ */ new Map();
+	for (const leaf of history) {
+		var _children$get;
+		if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue;
+		if (((_children$get = children.get(leaf.parentRevisionId)) !== null && _children$get !== void 0 ? _children$get : []).some((s) => s !== leaf && winnerLine.has(s.revisionId) && sameContent(s, leaf))) continue;
+		let cur = leaf;
+		for (const r of lineage(leaf, byId)) {
+			if (winnerLine.has(r.revisionId)) break;
+			cur = r;
+		}
+		const list = losingAt.get(cur.parentRevisionId);
+		if (list) list.push(leaf);
+		else losingAt.set(cur.parentRevisionId, [leaf]);
+	}
+	const out = [];
+	for (const [parentRevisionId, sides] of children) {
+		var _losingAt$get;
+		if (sides.length < 2) continue;
+		const losing = ((_losingAt$get = losingAt.get(parentRevisionId)) !== null && _losingAt$get !== void 0 ? _losingAt$get : []).sort(byOrder);
+		const [head, ...rest] = sides;
+		if (losing.length === 0 && head && rest.every((r) => sameContent(r, head))) continue;
+		out.push({
+			entryId,
+			parentRevisionId,
+			revisions: [...sides].sort(byOrder),
+			losing
+		});
+	}
+	return out;
+}
 /**
 * Every Conflict in the Log (ADR 0001 merge step 3). A group of sides with the same content,
 * such as one answer given on two devices, is not a Conflict unless a branch below it still differs.
@@ -3145,45 +3033,15 @@ function findConflicts(revisions) {
 	}
 	const out = [];
 	for (const [entryId, history] of histories) {
-		var _children$get;
-		const winner = winningRevisions(history).get(entryId);
-		if (!winner) continue;
-		const byId = new Map(history.map((r) => [r.revisionId, r]));
-		const children = /* @__PURE__ */ new Map();
-		for (const r of history) children.set(r.parentRevisionId, [...(_children$get = children.get(r.parentRevisionId)) !== null && _children$get !== void 0 ? _children$get : [], r]);
-		const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId));
-		const losingAt = /* @__PURE__ */ new Map();
-		for (const leaf of history) {
-			var _children$get2, _losingAt$get;
-			if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue;
-			if (((_children$get2 = children.get(leaf.parentRevisionId)) !== null && _children$get2 !== void 0 ? _children$get2 : []).some((s) => s !== leaf && winnerLine.has(s.revisionId) && sameContent(s, leaf))) continue;
-			let cur = leaf;
-			for (const r of lineage(leaf, byId)) {
-				if (winnerLine.has(r.revisionId)) break;
-				cur = r;
-			}
-			losingAt.set(cur.parentRevisionId, [...(_losingAt$get = losingAt.get(cur.parentRevisionId)) !== null && _losingAt$get !== void 0 ? _losingAt$get : [], leaf]);
-		}
-		for (const [parentRevisionId, sides] of children) {
-			var _losingAt$get2;
-			if (sides.length < 2) continue;
-			const losing = ((_losingAt$get2 = losingAt.get(parentRevisionId)) !== null && _losingAt$get2 !== void 0 ? _losingAt$get2 : []).sort(byOrder);
-			const [head, ...rest] = sides;
-			if (losing.length === 0 && head && rest.every((r) => sameContent(r, head))) continue;
-			out.push({
-				entryId,
-				parentRevisionId,
-				revisions: [...sides].sort(byOrder),
-				losing
-			});
-		}
+		if (history.length < 2) continue;
+		for (const c of conflictsForEntry(entryId, history)) out.push(c);
 	}
 	return out.sort((a, b) => {
 		var _a$parentRevisionId, _b$parentRevisionId;
-		return compareStrings(a.entryId, b.entryId) || compareStrings((_a$parentRevisionId = a.parentRevisionId) !== null && _a$parentRevisionId !== void 0 ? _a$parentRevisionId : "", (_b$parentRevisionId = b.parentRevisionId) !== null && _b$parentRevisionId !== void 0 ? _b$parentRevisionId : "");
+		return compareStrings$1(a.entryId, b.entryId) || compareStrings$1((_a$parentRevisionId = a.parentRevisionId) !== null && _a$parentRevisionId !== void 0 ? _a$parentRevisionId : "", (_b$parentRevisionId = b.parentRevisionId) !== null && _b$parentRevisionId !== void 0 ? _b$parentRevisionId : "");
 	});
 }
-var DUPLICATE_WINDOW_MS = 18e5;
+var DUPLICATE_WINDOW_MS$1 = 18e5;
 /**
 * Live Entries of the same Practice whose performedAt are within 30 minutes and whose
 * first Revisions came from different devices, minus pairs already answered through pairedWith.
@@ -3209,7 +3067,7 @@ function findDuplicates(revisions, precomputedLive) {
 			var _firstDevice$get, _firstDevice$get2;
 			const b = live[j];
 			if (!b) continue;
-			if (instant(b.performedAt) - instant(a.performedAt) > DUPLICATE_WINDOW_MS) break;
+			if (instant(b.performedAt) - instant(a.performedAt) > DUPLICATE_WINDOW_MS$1) break;
 			if (a.practiceId !== b.practiceId) continue;
 			if (((_firstDevice$get = firstDevice.get(a.entryId)) === null || _firstDevice$get === void 0 ? void 0 : _firstDevice$get.deviceId) === ((_firstDevice$get2 = firstDevice.get(b.entryId)) === null || _firstDevice$get2 === void 0 ? void 0 : _firstDevice$get2.deviceId)) continue;
 			if (answered.has(pairKey(a.entryId, b.entryId))) continue;
@@ -3225,15 +3083,1634 @@ function findDuplicates(revisions, precomputedLive) {
 	}
 	return out;
 }
+function compareStrings$1(a, b) {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+// \0@oxc-project+runtime@0.160.0/helpers/esm/typeof.js
+function _typeof(o) {
+	"@babel/helpers - typeof";
+	return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(o) {
+		return typeof o;
+	} : function(o) {
+		return o && "function" == typeof Symbol && o.constructor === Symbol && o !== Symbol.prototype ? "symbol" : typeof o;
+	}, _typeof(o);
+}
+// \0@oxc-project+runtime@0.160.0/helpers/esm/toPrimitive.js
+function toPrimitive(t, e) {
+	if ("object" != _typeof(t) || !t) return t;
+	var r;
+	if ("undefined" != typeof Symbol && void 0 !== (r = t[Symbol.toPrimitive])) {
+		var i = r.call(t, e || "default");
+		if ("object" != _typeof(i)) return i;
+		throw new TypeError("@@toPrimitive must return a primitive value.");
+	}
+	return ("string" === e ? String : Number)(t);
+}
+// \0@oxc-project+runtime@0.160.0/helpers/esm/toPropertyKey.js
+function toPropertyKey(t) {
+	var i = toPrimitive(t, "string");
+	return "symbol" == _typeof(i) ? i : i + "";
+}
+// \0@oxc-project+runtime@0.160.0/helpers/esm/defineProperty.js
+function _defineProperty(e, r, t) {
+	return (r = toPropertyKey(r)) in e ? Object.defineProperty(e, r, {
+		value: t,
+		enumerable: !0,
+		configurable: !0,
+		writable: !0
+	}) : e[r] = t, e;
+}
+// packages/core/src/domain/log-index.ts
+var DAY_MS$1 = 864e5;
+var DUPLICATE_WINDOW_MS = 18e5;
+var MISSES_TO_RESTART$1 = 5;
+var SURYA_SHAKTI$1 = "surya-shakti";
+var SURYA_KRIYA$1 = "surya-kriya";
+var SLOW_CYCLES$1 = "surya-shakti/slow/cycles";
+var FAST_CYCLES$1 = "surya-shakti/fast/cycles";
+var SURYA_KRIYA_CYCLES$1 = "surya-kriya/cycles";
+var WARMUP_SLOW_CYCLES$1 = 3;
+var EMPTY_ENTRIES = [];
 function compareStrings(a, b) {
 	return a < b ? -1 : a > b ? 1 : 0;
+}
+function pairKey(a, b) {
+	return a < b ? `${a} ${b}` : `${b} ${a}`;
+}
+function dayNumber$1(day) {
+	const y = Number(day.slice(0, 4));
+	const m = Number(day.slice(5, 7));
+	const d = Number(day.slice(8, 10));
+	return Date.UTC(y, m - 1, d) / DAY_MS$1;
+}
+function fromDayNumber$1(n) {
+	return (/* @__PURE__ */ new Date(n * DAY_MS$1)).toISOString().slice(0, 10);
+}
+function addDaysLocal(day, n) {
+	return fromDayNumber$1(dayNumber$1(day) + n);
+}
+function mondayOfIsoWeek(weekStr) {
+	const m = /^(\d{4})-W(\d{2})$/.exec(weekStr);
+	if (!m) return null;
+	const year = Number(m[1]);
+	const week = Number(m[2]);
+	const jan4 = new Date(Date.UTC(year, 0, 4));
+	const jan4Weekday = jan4.getUTCDay() || 7;
+	return fromDayNumber$1(Math.round(jan4.getTime() / DAY_MS$1) - (jan4Weekday - 1) + (week - 1) * 7);
+}
+function daysOfMonth(monthStr) {
+	const year = Number(monthStr.slice(0, 4));
+	const month = Number(monthStr.slice(5, 7));
+	const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
+	const out = [];
+	for (let d = 1; d <= count; d++) out.push(`${monthStr}-${String(d).padStart(2, "0")}`);
+	return out;
+}
+function buildCatalogLookup(catalog) {
+	const map = /* @__PURE__ */ new Map();
+	const summed = (m) => !(m.kind === "count" && m.multiplies);
+	catalog.practices.forEach((p, order) => {
+		const summedKinds = /* @__PURE__ */ new Map();
+		for (const m of p.measures) if (summed(m)) summedKinds.set(measureKey(p.id, m.id), m.kind);
+		for (const s of p.steps) for (const m of s.measures) if (summed(m)) summedKinds.set(measureKey(p.id, m.id, s.id), m.kind);
+		map.set(p.id, {
+			order,
+			def: p,
+			summedKinds
+		});
+	});
+	return map;
+}
+function binaryInsertDesc(arr, day) {
+	let lo = 0;
+	let hi = arr.length;
+	while (lo < hi) {
+		const mid = lo + hi >>> 1;
+		if (arr[mid] > day) lo = mid + 1;
+		else hi = mid;
+	}
+	if (arr[lo] !== day) arr.splice(lo, 0, day);
+}
+function binaryRemoveDesc(arr, day) {
+	let lo = 0;
+	let hi = arr.length - 1;
+	while (lo <= hi) {
+		const mid = lo + hi >>> 1;
+		const cur = arr[mid];
+		if (cur === day) {
+			arr.splice(mid, 1);
+			return;
+		}
+		if (cur > day) lo = mid + 1;
+		else hi = mid - 1;
+	}
+}
+var LogIndex = class {
+	constructor(revisions, catalog) {
+		_defineProperty(this, "_version", 0);
+		_defineProperty(this, "_catalog", void 0);
+		_defineProperty(this, "catalogLookup", void 0);
+		_defineProperty(this, "_revisions", []);
+		_defineProperty(this, "revisionsById", /* @__PURE__ */ new Map());
+		_defineProperty(this, "historyByEntry", /* @__PURE__ */ new Map());
+		_defineProperty(this, "earliestByEntry", /* @__PURE__ */ new Map());
+		_defineProperty(this, "_winners", /* @__PURE__ */ new Map());
+		_defineProperty(this, "instantByEntry", /* @__PURE__ */ new Map());
+		_defineProperty(this, "_liveCount", 0);
+		_defineProperty(this, "byDay", /* @__PURE__ */ new Map());
+		_defineProperty(this, "sortedDays", []);
+		_defineProperty(this, "practiceDayCounts", /* @__PURE__ */ new Map());
+		_defineProperty(this, "practiceLiveCounts", /* @__PURE__ */ new Map());
+		_defineProperty(this, "answeredPairs", /* @__PURE__ */ new Set());
+		_defineProperty(this, "utcBuckets", /* @__PURE__ */ new Map());
+		_defineProperty(this, "duplicatesByPairKey", /* @__PURE__ */ new Map());
+		_defineProperty(this, "duplicateKeysByEntry", /* @__PURE__ */ new Map());
+		_defineProperty(this, "_duplicatesCache", null);
+		_defineProperty(this, "conflictsByEntry", /* @__PURE__ */ new Map());
+		_defineProperty(this, "_conflictsCache", null);
+		_defineProperty(this, "_openConflictsCache", null);
+		_defineProperty(this, "_currentEntriesCache", null);
+		_defineProperty(this, "weekTotals", null);
+		_defineProperty(this, "monthTotals", null);
+		_defineProperty(this, "weekTotalsSorted", null);
+		_defineProperty(this, "monthTotalsSorted", null);
+		this._catalog = catalog;
+		this.catalogLookup = buildCatalogLookup(catalog);
+		this.bulkLoad(revisions);
+	}
+	get version() {
+		return this._version;
+	}
+	get catalog() {
+		return this._catalog;
+	}
+	get revisions() {
+		return this._revisions;
+	}
+	get revisionCount() {
+		return this._revisions.length;
+	}
+	get liveCount() {
+		return this._liveCount;
+	}
+	get dayCount() {
+		return this.sortedDays.length;
+	}
+	get days() {
+		return this.sortedDays;
+	}
+	get winners() {
+		return this._winners;
+	}
+	get currentEntries() {
+		if (!this._currentEntriesCache) {
+			const keyed = [];
+			for (const r of this._winners.values()) if (!r.deleted) {
+				var _this$instantByEntry$;
+				keyed.push({
+					entry: r,
+					ms: (_this$instantByEntry$ = this.instantByEntry.get(r.entryId)) !== null && _this$instantByEntry$ !== void 0 ? _this$instantByEntry$ : instant(r.performedAt)
+				});
+			}
+			keyed.sort((a, b) => a.ms - b.ms);
+			this._currentEntriesCache = keyed.map((x) => x.entry);
+		}
+		return this._currentEntriesCache;
+	}
+	get conflicts() {
+		if (!this._conflictsCache) {
+			const out = [];
+			for (const list of this.conflictsByEntry.values()) for (const c of list) out.push(c);
+			out.sort((a, b) => {
+				var _a$parentRevisionId, _b$parentRevisionId;
+				return compareStrings(a.entryId, b.entryId) || compareStrings((_a$parentRevisionId = a.parentRevisionId) !== null && _a$parentRevisionId !== void 0 ? _a$parentRevisionId : "", (_b$parentRevisionId = b.parentRevisionId) !== null && _b$parentRevisionId !== void 0 ? _b$parentRevisionId : "");
+			});
+			this._conflictsCache = out;
+		}
+		return this._conflictsCache;
+	}
+	get openConflicts() {
+		if (!this._openConflictsCache) this._openConflictsCache = this.conflicts.filter((c) => c.losing.length > 0);
+		return this._openConflictsCache;
+	}
+	get duplicates() {
+		if (!this._duplicatesCache) {
+			const out = [...this.duplicatesByPairKey.values()];
+			out.sort((x, y) => {
+				var _this$instantByEntry$2, _this$instantByEntry$3, _this$instantByEntry$4, _this$instantByEntry$5;
+				const xa = (_this$instantByEntry$2 = this.instantByEntry.get(x.a.entryId)) !== null && _this$instantByEntry$2 !== void 0 ? _this$instantByEntry$2 : instant(x.a.performedAt);
+				const ya = (_this$instantByEntry$3 = this.instantByEntry.get(y.a.entryId)) !== null && _this$instantByEntry$3 !== void 0 ? _this$instantByEntry$3 : instant(y.a.performedAt);
+				if (xa !== ya) return xa - ya;
+				const aId = compareStrings(x.a.entryId, y.a.entryId);
+				if (aId !== 0) return aId;
+				const xb = (_this$instantByEntry$4 = this.instantByEntry.get(x.b.entryId)) !== null && _this$instantByEntry$4 !== void 0 ? _this$instantByEntry$4 : instant(x.b.performedAt);
+				const yb = (_this$instantByEntry$5 = this.instantByEntry.get(y.b.entryId)) !== null && _this$instantByEntry$5 !== void 0 ? _this$instantByEntry$5 : instant(y.b.performedAt);
+				if (xb !== yb) return xb - yb;
+				return compareStrings(x.b.entryId, y.b.entryId);
+			});
+			this._duplicatesCache = out;
+		}
+		return this._duplicatesCache;
+	}
+	/** Replaces the Catalog metadata used for minutes/totals rollups without rescanning Revisions. */
+	setCatalog(catalog) {
+		if (this._catalog === catalog) return;
+		this._catalog = catalog;
+		this.catalogLookup = buildCatalogLookup(catalog);
+		this.weekTotals = null;
+		this.monthTotals = null;
+		this.weekTotalsSorted = null;
+		this.monthTotalsSorted = null;
+		this._version++;
+	}
+	/** Returns a shallow copy of all Revisions for one Entry in O(1). */
+	history(entryId) {
+		const list = this.historyByEntry.get(entryId);
+		return list ? [...list] : [];
+	}
+	/** Device name of the Entry's earliest Revision, in O(1). */
+	firstDevice(entryId) {
+		var _this$earliestByEntry;
+		const hist = this.historyByEntry.get(entryId);
+		if (hist) {
+			const root = hist.find((r) => r.parentRevisionId === null);
+			if (root) return root.device;
+		}
+		return (_this$earliestByEntry = this.earliestByEntry.get(entryId)) === null || _this$earliestByEntry === void 0 ? void 0 : _this$earliestByEntry.device;
+	}
+	/** Live Entries on `day`, sorted newest-first, in O(1). */
+	dayEntries(day) {
+		var _this$byDay$get;
+		return (_this$byDay$get = this.byDay.get(day)) !== null && _this$byDay$get !== void 0 ? _this$byDay$get : EMPTY_ENTRIES;
+	}
+	/** Total timed minutes on `day`, or null when no Entry on that day records time. */
+	dayTotalMinutes(day) {
+		const entries = this.byDay.get(day);
+		if (!entries || entries.length === 0) return null;
+		let total = null;
+		for (const e of entries) {
+			var _total;
+			const meta = this.catalogLookup.get(e.practiceId);
+			if (!meta) continue;
+			const min = entryMinutesForPractice(e.values, meta.def);
+			if (min !== null) total = ((_total = total) !== null && _total !== void 0 ? _total : 0) + min;
+		}
+		return total;
+	}
+	/** Number of live Entries of `practiceId` on `day`, in O(1). */
+	dayCountForPractice(practiceId, day) {
+		var _this$practiceDayCoun, _this$practiceDayCoun2;
+		return (_this$practiceDayCoun = (_this$practiceDayCoun2 = this.practiceDayCounts.get(practiceId)) === null || _this$practiceDayCoun2 === void 0 ? void 0 : _this$practiceDayCoun2.get(dayNumber$1(day))) !== null && _this$practiceDayCoun !== void 0 ? _this$practiceDayCoun : 0;
+	}
+	/** Total number of live Entries of `practiceId`, in O(1). */
+	practiceCount(practiceId) {
+		var _this$practiceLiveCou;
+		return (_this$practiceLiveCou = this.practiceLiveCounts.get(practiceId)) !== null && _this$practiceLiveCou !== void 0 ? _this$practiceLiveCou : 0;
+	}
+	/** Set of PracticeIds that have at least one live Entry, in O(distinct practices). */
+	usedPracticeIds() {
+		const out = /* @__PURE__ */ new Set();
+		for (const [id, count] of this.practiceLiveCounts) if (count > 0) out.add(id);
+		return out;
+	}
+	/** Routine progress on `day` in O(routines.length). */
+	routinesOnDay(routines, day) {
+		const dayNum = dayNumber$1(day);
+		const out = [];
+		for (const routine of routines) {
+			var _this$practiceDayCoun3, _this$practiceDayCoun4;
+			if (!isCurrentOn(routine, day)) continue;
+			out.push({
+				routine,
+				done: (_this$practiceDayCoun3 = (_this$practiceDayCoun4 = this.practiceDayCounts.get(routine.practiceId)) === null || _this$practiceDayCoun4 === void 0 ? void 0 : _this$practiceDayCoun4.get(dayNum)) !== null && _this$practiceDayCoun3 !== void 0 ? _this$practiceDayCoun3 : 0,
+				target: routine.timesPerDay
+			});
+		}
+		return out;
+	}
+	/** Consecutive days with at least one Entry of `practiceId`, in O(streak length) with zero allocations. */
+	streak(practiceId, todayDay) {
+		const counts = this.practiceDayCounts.get(practiceId);
+		if (!counts || counts.size === 0) return 0;
+		const todayNum = dayNumber$1(todayDay);
+		let cur = counts.has(todayNum) ? todayNum : todayNum - 1;
+		let n = 0;
+		while (counts.has(cur)) {
+			n++;
+			cur--;
+		}
+		return n;
+	}
+	/** Mandala progress for `routine` as of `todayDay`, in O(mandala span) with zero per-day allocations. */
+	mandalaProgress(routine, todayDay) {
+		const mandala = routine.mandala;
+		if (!mandala) return null;
+		const counts = this.practiceDayCounts.get(routine.practiceId);
+		const todayNum = dayNumber$1(todayDay);
+		const last = routine.until !== void 0 ? Math.min(todayNum, dayNumber$1(routine.until)) : todayNum;
+		let attemptStart = dayNumber$1(mandala.startDate);
+		let met = 0;
+		let missedInRow = 0;
+		let restarts = 0;
+		for (let n = attemptStart; n <= last && met < mandala.days; n++) {
+			var _counts$get;
+			if (((_counts$get = counts === null || counts === void 0 ? void 0 : counts.get(n)) !== null && _counts$get !== void 0 ? _counts$get : 0) >= routine.timesPerDay) {
+				met++;
+				missedInRow = 0;
+			} else if (n < todayNum) {
+				missedInRow++;
+				if (missedInRow === MISSES_TO_RESTART$1) {
+					restarts++;
+					attemptStart = n + 1;
+					met = 0;
+					missedInRow = 0;
+				}
+			}
+		}
+		return {
+			day: Math.max(0, last - attemptStart + 1),
+			days: mandala.days,
+			met,
+			attemptStart: fromDayNumber$1(attemptStart),
+			restarts,
+			complete: met >= mandala.days
+		};
+	}
+	/** Heatmap cells from `from` through `to` inclusive, in O(days in range * routines). */
+	heatmap(routines, from, to) {
+		const cells = [];
+		const start = dayNumber$1(from);
+		const end = dayNumber$1(to);
+		for (let n = start; n <= end; n++) {
+			const day = fromDayNumber$1(n);
+			const dayEntries = this.byDay.get(day);
+			const entryCount = dayEntries ? dayEntries.length : 0;
+			let currentRoutines = 0;
+			let met = 0;
+			for (const r of routines) {
+				var _this$practiceDayCoun5, _this$practiceDayCoun6;
+				if (!isCurrentOn(r, day)) continue;
+				currentRoutines++;
+				if (((_this$practiceDayCoun5 = (_this$practiceDayCoun6 = this.practiceDayCounts.get(r.practiceId)) === null || _this$practiceDayCoun6 === void 0 ? void 0 : _this$practiceDayCoun6.get(n)) !== null && _this$practiceDayCoun5 !== void 0 ? _this$practiceDayCoun5 : 0) >= r.timesPerDay) met++;
+			}
+			cells.push({
+				day,
+				routineShare: currentRoutines === 0 ? null : met / currentRoutines,
+				entryCount
+			});
+		}
+		return cells;
+	}
+	/** Warm-up warning for a Surya Shakti draft, checking only Entries on the same day. */
+	warmupWarning(draft, locale = "en", excludeEntryId) {
+		var _draft$values$FAST_CY, _draft$values$SLOW_CY;
+		if (draft.practiceId !== SURYA_SHAKTI$1) return null;
+		const fast = (_draft$values$FAST_CY = draft.values[FAST_CYCLES$1]) !== null && _draft$values$FAST_CY !== void 0 ? _draft$values$FAST_CY : 0;
+		const slow = (_draft$values$SLOW_CY = draft.values[SLOW_CYCLES$1]) !== null && _draft$values$SLOW_CY !== void 0 ? _draft$values$SLOW_CY : 0;
+		if (fast <= 0 || slow >= WARMUP_SLOW_CYCLES$1) return null;
+		const day = localDate(draft.performedAt);
+		const at = instant(draft.performedAt);
+		const entries = this.byDay.get(day);
+		if (entries) for (const e of entries) {
+			var _e$values$SURYA_KRIYA, _this$instantByEntry$6;
+			if (excludeEntryId && e.entryId === excludeEntryId) continue;
+			if (e.practiceId === SURYA_KRIYA$1 && ((_e$values$SURYA_KRIYA = e.values[SURYA_KRIYA_CYCLES$1]) !== null && _e$values$SURYA_KRIYA !== void 0 ? _e$values$SURYA_KRIYA : 0) >= 1 && ((_this$instantByEntry$6 = this.instantByEntry.get(e.entryId)) !== null && _this$instantByEntry$6 !== void 0 ? _this$instantByEntry$6 : instant(e.performedAt)) <= at) return null;
+		}
+		return getMessages(locale).entryForm.warmupWarning(WARMUP_SLOW_CYCLES$1);
+	}
+	/** Pre-aggregated weekly or monthly totals, built lazily on first call and updated incrementally. */
+	totals(by) {
+		if (by === "week") {
+			if (!this.weekTotals) this.weekTotals = this.buildTotalsMap("week");
+			if (!this.weekTotalsSorted) this.weekTotalsSorted = this.sortTotalsMap(this.weekTotals);
+			return this.weekTotalsSorted;
+		}
+		if (!this.monthTotals) this.monthTotals = this.buildTotalsMap("month");
+		if (!this.monthTotalsSorted) this.monthTotalsSorted = this.sortTotalsMap(this.monthTotals);
+		return this.monthTotalsSorted;
+	}
+	/**
+	* Paginated History query. When unfiltered, runs in O(limit).
+	* When filtered by `practiceId`, walks only days containing that Practice and stops at `limit`.
+	* When filtered by text `query`, scans newest-first and stops collecting at `limit` while counting matches.
+	*/
+	historyPage(options = {}) {
+		var _options$query, _options$limit, _options$locale;
+		const practiceId = options.practiceId;
+		const needle = ((_options$query = options.query) !== null && _options$query !== void 0 ? _options$query : "").trim().toLowerCase();
+		const limit = Math.max(1, (_options$limit = options.limit) !== null && _options$limit !== void 0 ? _options$limit : 50);
+		const locale = (_options$locale = options.locale) !== null && _options$locale !== void 0 ? _options$locale : "en";
+		if (options.day) {
+			var _this$byDay$get2;
+			const allOnDay = (_this$byDay$get2 = this.byDay.get(options.day)) !== null && _this$byDay$get2 !== void 0 ? _this$byDay$get2 : EMPTY_ENTRIES;
+			const matched = this.filterDayEntries(options.day, allOnDay, practiceId, needle, locale);
+			const shown = matched.slice(0, limit);
+			return {
+				days: shown.length > 0 ? [{
+					day: options.day,
+					entries: shown
+				}] : [],
+				totalMatches: matched.length,
+				shownCount: shown.length,
+				hasMore: shown.length < matched.length
+			};
+		}
+		if (!needle) {
+			const totalMatches = practiceId === void 0 ? this._liveCount : this.practiceCount(practiceId);
+			if (totalMatches === 0) return {
+				days: [],
+				totalMatches: 0,
+				shownCount: 0,
+				hasMore: false
+			};
+			const practiceDays = practiceId === void 0 ? null : this.practiceDayCounts.get(practiceId);
+			const days = [];
+			let shownCount = 0;
+			for (const day of this.sortedDays) {
+				if (shownCount >= limit) break;
+				if (practiceDays && !practiceDays.has(dayNumber$1(day))) continue;
+				const list = this.byDay.get(day);
+				if (!list || list.length === 0) continue;
+				const matched = practiceId === void 0 ? list : list.filter((e) => e.practiceId === practiceId);
+				if (matched.length === 0) continue;
+				const remaining = limit - shownCount;
+				const slice = matched.length <= remaining ? matched : matched.slice(0, remaining);
+				days.push({
+					day,
+					entries: slice
+				});
+				shownCount += slice.length;
+			}
+			return {
+				days,
+				totalMatches,
+				shownCount,
+				hasMore: shownCount < totalMatches
+			};
+		}
+		const nameCache = /* @__PURE__ */ new Map();
+		const practiceNameLower = (id) => {
+			let cached = nameCache.get(id);
+			if (cached === void 0) {
+				cached = displayPracticeNameById(this._catalog, id, locale).toLowerCase();
+				nameCache.set(id, cached);
+			}
+			return cached;
+		};
+		const practiceDays = practiceId === void 0 ? null : this.practiceDayCounts.get(practiceId);
+		const days = [];
+		let totalMatches = 0;
+		let shownCount = 0;
+		for (const day of this.sortedDays) {
+			if (practiceDays && !practiceDays.has(dayNumber$1(day))) continue;
+			const list = this.byDay.get(day);
+			if (!list || list.length === 0) continue;
+			const dayMatchesNeedle = formatDay(day, locale).toLowerCase().includes(needle);
+			let group = null;
+			for (const e of list) {
+				if (practiceId !== void 0 && e.practiceId !== practiceId) continue;
+				if (!(dayMatchesNeedle || practiceNameLower(e.practiceId).includes(needle) || e.note !== "" && e.note.toLowerCase().includes(needle) || summarizeEntry(this._catalog, e.practiceId, e.values, locale).toLowerCase().includes(needle))) continue;
+				totalMatches++;
+				if (shownCount < limit) {
+					if (!group) group = [];
+					group.push(e);
+					shownCount++;
+				}
+			}
+			if (group) days.push({
+				day,
+				entries: group
+			});
+		}
+		return {
+			days,
+			totalMatches,
+			shownCount,
+			hasMore: shownCount < totalMatches
+		};
+	}
+	/** Live Entries in chronological instant order, optionally bounded to `[from, to]` inclusive. */
+	entriesInDateRange(from, to) {
+		const out = [];
+		for (let i = this.sortedDays.length - 1; i >= 0; i--) {
+			const day = this.sortedDays[i];
+			if (from && day < from) continue;
+			if (to && day > to) break;
+			const list = this.byDay.get(day);
+			if (!list) continue;
+			for (let j = list.length - 1; j >= 0; j--) out.push(list[j]);
+		}
+		out.sort((a, b) => {
+			var _this$instantByEntry$7, _this$instantByEntry$8;
+			const ia = (_this$instantByEntry$7 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$7 !== void 0 ? _this$instantByEntry$7 : instant(a.performedAt);
+			const ib = (_this$instantByEntry$8 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$8 !== void 0 ? _this$instantByEntry$8 : instant(b.performedAt);
+			return ia !== ib ? ia - ib : compareStrings(a.entryId, b.entryId);
+		});
+		return out;
+	}
+	/** Revisions written strictly after `since`, for delta sync exports. */
+	revisionsSince(since) {
+		const out = [];
+		for (const r of this._revisions) if (r.recordedAt > since) out.push(r);
+		return out;
+	}
+	/** Count of Revisions written strictly after `since`, without allocating an array. */
+	countRevisionsSince(since) {
+		let count = 0;
+		for (const r of this._revisions) if (r.recordedAt > since) count++;
+		return count;
+	}
+	/** Incrementally applies new Revisions in O(|added|). Skips already-present revisionIds. */
+	applyRevisions(added) {
+		if (added.length === 0) return 0;
+		const touched = /* @__PURE__ */ new Set();
+		let inserted = 0;
+		for (const r of added) {
+			if (this.revisionsById.has(r.revisionId)) continue;
+			this.revisionsById.set(r.revisionId, r);
+			this._revisions.push(r);
+			inserted++;
+			const hist = this.historyByEntry.get(r.entryId);
+			if (hist) hist.push(r);
+			else this.historyByEntry.set(r.entryId, [r]);
+			const earliest = this.earliestByEntry.get(r.entryId);
+			if (!earliest || beats(earliest, r)) this.earliestByEntry.set(r.entryId, r);
+			if (r.pairedWith !== null) {
+				this.answeredPairs.add(pairKey(r.entryId, r.pairedWith));
+				touched.add(r.pairedWith);
+			}
+			touched.add(r.entryId);
+		}
+		if (inserted === 0) return 0;
+		const dirtyWeekBuckets = /* @__PURE__ */ new Set();
+		const dirtyMonthBuckets = /* @__PURE__ */ new Set();
+		for (const entryId of touched) {
+			const hist = this.historyByEntry.get(entryId);
+			if (!hist || hist.length === 0) continue;
+			const prevWinner = this._winners.get(entryId);
+			let nextWinner = hist[0];
+			for (let i = 1; i < hist.length; i++) {
+				const candidate = hist[i];
+				if (beats(candidate, nextWinner)) nextWinner = candidate;
+			}
+			const prevLive = prevWinner && !prevWinner.deleted ? prevWinner : null;
+			const nextLive = !nextWinner.deleted ? nextWinner : null;
+			this._winners.set(entryId, nextWinner);
+			if (prevLive) {
+				this.removeLiveFromStructures(prevLive);
+				if (this.weekTotals || this.monthTotals) {
+					const oldDay = localDate(prevLive.performedAt);
+					if (this.weekTotals) dirtyWeekBuckets.add(`${isoWeek(oldDay)} ${prevLive.practiceId}`);
+					if (this.monthTotals) dirtyMonthBuckets.add(`${oldDay.slice(0, 7)} ${prevLive.practiceId}`);
+				}
+			}
+			if (nextLive) {
+				const ms = instant(nextLive.performedAt);
+				this.instantByEntry.set(entryId, ms);
+				this.addLiveToStructures(nextLive, ms);
+				if (!prevLive) {
+					if (this.weekTotals) this.addEntryToTotals(this.weekTotals, nextLive, "week");
+					if (this.monthTotals) this.addEntryToTotals(this.monthTotals, nextLive, "month");
+				} else {
+					const newDay = localDate(nextLive.performedAt);
+					if (this.weekTotals) dirtyWeekBuckets.add(`${isoWeek(newDay)} ${nextLive.practiceId}`);
+					if (this.monthTotals) dirtyMonthBuckets.add(`${newDay.slice(0, 7)} ${nextLive.practiceId}`);
+				}
+			} else this.instantByEntry.delete(entryId);
+			const entryConflicts = conflictsForEntry(entryId, hist);
+			if (entryConflicts.length > 0) this.conflictsByEntry.set(entryId, entryConflicts);
+			else this.conflictsByEntry.delete(entryId);
+		}
+		for (const entryId of touched) this.refreshDuplicatesForEntry(entryId);
+		if (this.weekTotals && dirtyWeekBuckets.size > 0) for (const id of dirtyWeekBuckets) this.recomputeTotalsBucket(this.weekTotals, id, "week");
+		if (this.monthTotals && dirtyMonthBuckets.size > 0) for (const id of dirtyMonthBuckets) this.recomputeTotalsBucket(this.monthTotals, id, "month");
+		if (this.weekTotals) this.weekTotalsSorted = null;
+		if (this.monthTotals) this.monthTotalsSorted = null;
+		this._conflictsCache = null;
+		this._openConflictsCache = null;
+		this._duplicatesCache = null;
+		this._currentEntriesCache = null;
+		this._version++;
+		return inserted;
+	}
+	bulkLoad(revisions) {
+		for (const r of revisions) {
+			if (this.revisionsById.has(r.revisionId)) continue;
+			this.revisionsById.set(r.revisionId, r);
+			this._revisions.push(r);
+			const hist = this.historyByEntry.get(r.entryId);
+			if (hist) hist.push(r);
+			else this.historyByEntry.set(r.entryId, [r]);
+			const earliest = this.earliestByEntry.get(r.entryId);
+			if (!earliest || beats(earliest, r)) this.earliestByEntry.set(r.entryId, r);
+			const cur = this._winners.get(r.entryId);
+			if (!cur || beats(r, cur)) this._winners.set(r.entryId, r);
+			if (r.pairedWith !== null) this.answeredPairs.add(pairKey(r.entryId, r.pairedWith));
+		}
+		for (const r of this._winners.values()) {
+			var _pDays$get, _this$practiceLiveCou2;
+			if (r.deleted) continue;
+			const e = r;
+			const ms = instant(e.performedAt);
+			this.instantByEntry.set(e.entryId, ms);
+			this._liveCount++;
+			const day = localDate(e.performedAt);
+			const dayList = this.byDay.get(day);
+			if (dayList) dayList.push(e);
+			else {
+				this.byDay.set(day, [e]);
+				this.sortedDays.push(day);
+			}
+			let pDays = this.practiceDayCounts.get(e.practiceId);
+			if (!pDays) {
+				pDays = /* @__PURE__ */ new Map();
+				this.practiceDayCounts.set(e.practiceId, pDays);
+			}
+			const dayNum = dayNumber$1(day);
+			pDays.set(dayNum, ((_pDays$get = pDays.get(dayNum)) !== null && _pDays$get !== void 0 ? _pDays$get : 0) + 1);
+			this.practiceLiveCounts.set(e.practiceId, ((_this$practiceLiveCou2 = this.practiceLiveCounts.get(e.practiceId)) !== null && _this$practiceLiveCou2 !== void 0 ? _this$practiceLiveCou2 : 0) + 1);
+			const bucketKey = Math.floor(ms / DUPLICATE_WINDOW_MS);
+			let bucket = this.utcBuckets.get(bucketKey);
+			if (!bucket) {
+				bucket = /* @__PURE__ */ new Map();
+				this.utcBuckets.set(bucketKey, bucket);
+			}
+			bucket.set(e.entryId, e);
+		}
+		this.sortedDays.sort((a, b) => a < b ? 1 : a > b ? -1 : 0);
+		for (const list of this.byDay.values()) if (list.length > 1) list.sort((a, b) => this.compareDayEntryDesc(a, b));
+		for (const [entryId, hist] of this.historyByEntry) {
+			if (hist.length < 2) continue;
+			const list = conflictsForEntry(entryId, hist);
+			if (list.length > 0) this.conflictsByEntry.set(entryId, list);
+		}
+		for (const [bucketKey, bucket] of this.utcBuckets) {
+			const items = [...bucket.values()];
+			for (let i = 0; i < items.length; i++) {
+				const a = items[i];
+				for (let j = i + 1; j < items.length; j++) this.maybeRecordDuplicate(a, items[j]);
+			}
+			const nextBucket = this.utcBuckets.get(bucketKey + 1);
+			if (nextBucket) for (const a of items) for (const b of nextBucket.values()) this.maybeRecordDuplicate(a, b);
+		}
+	}
+	compareDayEntryDesc(a, b) {
+		var _this$instantByEntry$9, _this$instantByEntry$10;
+		const diff = ((_this$instantByEntry$9 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$9 !== void 0 ? _this$instantByEntry$9 : 0) - ((_this$instantByEntry$10 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$10 !== void 0 ? _this$instantByEntry$10 : 0);
+		if (diff !== 0) return diff;
+		if (a.recordedAt !== b.recordedAt) return a.recordedAt < b.recordedAt ? 1 : -1;
+		return compareStrings(b.entryId, a.entryId);
+	}
+	addLiveToStructures(e, ms) {
+		var _pDays$get2, _this$practiceLiveCou3;
+		this._liveCount++;
+		const day = localDate(e.performedAt);
+		let dayList = this.byDay.get(day);
+		if (!dayList) {
+			dayList = [e];
+			this.byDay.set(day, dayList);
+			binaryInsertDesc(this.sortedDays, day);
+		} else {
+			let idx = dayList.length;
+			while (idx > 0 && this.compareDayEntryDesc(e, dayList[idx - 1]) < 0) idx--;
+			dayList.splice(idx, 0, e);
+		}
+		let pDays = this.practiceDayCounts.get(e.practiceId);
+		if (!pDays) {
+			pDays = /* @__PURE__ */ new Map();
+			this.practiceDayCounts.set(e.practiceId, pDays);
+		}
+		const dayNum = dayNumber$1(day);
+		pDays.set(dayNum, ((_pDays$get2 = pDays.get(dayNum)) !== null && _pDays$get2 !== void 0 ? _pDays$get2 : 0) + 1);
+		this.practiceLiveCounts.set(e.practiceId, ((_this$practiceLiveCou3 = this.practiceLiveCounts.get(e.practiceId)) !== null && _this$practiceLiveCou3 !== void 0 ? _this$practiceLiveCou3 : 0) + 1);
+		const bucketKey = Math.floor(ms / DUPLICATE_WINDOW_MS);
+		let bucket = this.utcBuckets.get(bucketKey);
+		if (!bucket) {
+			bucket = /* @__PURE__ */ new Map();
+			this.utcBuckets.set(bucketKey, bucket);
+		}
+		bucket.set(e.entryId, e);
+	}
+	removeLiveFromStructures(e) {
+		var _this$practiceLiveCou4, _this$instantByEntry$11;
+		this._liveCount--;
+		const day = localDate(e.performedAt);
+		const dayList = this.byDay.get(day);
+		if (dayList) {
+			const idx = dayList.findIndex((x) => x.entryId === e.entryId);
+			if (idx >= 0) dayList.splice(idx, 1);
+			if (dayList.length === 0) {
+				this.byDay.delete(day);
+				binaryRemoveDesc(this.sortedDays, day);
+			}
+		}
+		const pDays = this.practiceDayCounts.get(e.practiceId);
+		if (pDays) {
+			var _pDays$get3;
+			const dayNum = dayNumber$1(day);
+			const next = ((_pDays$get3 = pDays.get(dayNum)) !== null && _pDays$get3 !== void 0 ? _pDays$get3 : 1) - 1;
+			if (next <= 0) pDays.delete(dayNum);
+			else pDays.set(dayNum, next);
+		}
+		const pTotal = ((_this$practiceLiveCou4 = this.practiceLiveCounts.get(e.practiceId)) !== null && _this$practiceLiveCou4 !== void 0 ? _this$practiceLiveCou4 : 1) - 1;
+		if (pTotal <= 0) this.practiceLiveCounts.delete(e.practiceId);
+		else this.practiceLiveCounts.set(e.practiceId, pTotal);
+		const oldMs = (_this$instantByEntry$11 = this.instantByEntry.get(e.entryId)) !== null && _this$instantByEntry$11 !== void 0 ? _this$instantByEntry$11 : instant(e.performedAt);
+		const bucketKey = Math.floor(oldMs / DUPLICATE_WINDOW_MS);
+		const bucket = this.utcBuckets.get(bucketKey);
+		if (bucket) {
+			bucket.delete(e.entryId);
+			if (bucket.size === 0) this.utcBuckets.delete(bucketKey);
+		}
+	}
+	refreshDuplicatesForEntry(entryId) {
+		var _this$instantByEntry$12;
+		const existingKeys = this.duplicateKeysByEntry.get(entryId);
+		if (existingKeys) {
+			for (const key of existingKeys) {
+				const pair = this.duplicatesByPairKey.get(key);
+				if (pair) {
+					const otherId = pair.a.entryId === entryId ? pair.b.entryId : pair.a.entryId;
+					const otherKeys = this.duplicateKeysByEntry.get(otherId);
+					if (otherKeys) {
+						otherKeys.delete(key);
+						if (otherKeys.size === 0) this.duplicateKeysByEntry.delete(otherId);
+					}
+					this.duplicatesByPairKey.delete(key);
+				}
+			}
+			this.duplicateKeysByEntry.delete(entryId);
+		}
+		const winner = this._winners.get(entryId);
+		if (!winner || winner.deleted) return;
+		const entry = winner;
+		const ms = (_this$instantByEntry$12 = this.instantByEntry.get(entryId)) !== null && _this$instantByEntry$12 !== void 0 ? _this$instantByEntry$12 : instant(entry.performedAt);
+		const bucketKey = Math.floor(ms / DUPLICATE_WINDOW_MS);
+		for (let b = bucketKey - 1; b <= bucketKey + 1; b++) {
+			const bucket = this.utcBuckets.get(b);
+			if (!bucket) continue;
+			for (const other of bucket.values()) {
+				if (other.entryId === entryId) continue;
+				this.maybeRecordDuplicate(entry, other);
+			}
+		}
+	}
+	maybeRecordDuplicate(a, b) {
+		var _this$instantByEntry$13, _this$instantByEntry$14, _this$earliestByEntry2, _this$earliestByEntry3;
+		if (a.practiceId !== b.practiceId) return;
+		const msA = (_this$instantByEntry$13 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$13 !== void 0 ? _this$instantByEntry$13 : instant(a.performedAt);
+		const msB = (_this$instantByEntry$14 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$14 !== void 0 ? _this$instantByEntry$14 : instant(b.performedAt);
+		if (Math.abs(msA - msB) > DUPLICATE_WINDOW_MS) return;
+		if (((_this$earliestByEntry2 = this.earliestByEntry.get(a.entryId)) === null || _this$earliestByEntry2 === void 0 ? void 0 : _this$earliestByEntry2.deviceId) === ((_this$earliestByEntry3 = this.earliestByEntry.get(b.entryId)) === null || _this$earliestByEntry3 === void 0 ? void 0 : _this$earliestByEntry3.deviceId)) return;
+		const key = pairKey(a.entryId, b.entryId);
+		if (this.answeredPairs.has(key)) return;
+		const pair = msA < msB || msA === msB && a.entryId < b.entryId ? {
+			a,
+			b
+		} : {
+			a: b,
+			b: a
+		};
+		this.duplicatesByPairKey.set(key, pair);
+		let setA = this.duplicateKeysByEntry.get(a.entryId);
+		if (!setA) {
+			setA = /* @__PURE__ */ new Set();
+			this.duplicateKeysByEntry.set(a.entryId, setA);
+		}
+		setA.add(key);
+		let setB = this.duplicateKeysByEntry.get(b.entryId);
+		if (!setB) {
+			setB = /* @__PURE__ */ new Set();
+			this.duplicateKeysByEntry.set(b.entryId, setB);
+		}
+		setB.add(key);
+	}
+	filterDayEntries(day, list, practiceId, needle, locale) {
+		const dayHit = needle !== "" && formatDay(day, locale).toLowerCase().includes(needle);
+		const out = [];
+		for (const e of list) {
+			if (practiceId !== void 0 && e.practiceId !== practiceId) continue;
+			if (needle) {
+				if (!(dayHit || displayPracticeNameById(this._catalog, e.practiceId, locale).toLowerCase().includes(needle) || e.note !== "" && e.note.toLowerCase().includes(needle) || summarizeEntry(this._catalog, e.practiceId, e.values, locale).toLowerCase().includes(needle))) continue;
+			}
+			out.push(e);
+		}
+		return out;
+	}
+	addEntryToTotals(map, e, by) {
+		const day = localDate(e.performedAt);
+		const period = by === "week" ? isoWeek(day) : day.slice(0, 7);
+		const id = `${period} ${e.practiceId}`;
+		let g = map.get(id);
+		if (!g) {
+			g = {
+				period,
+				practiceId: e.practiceId,
+				entries: 0,
+				sums: {},
+				minutes: null
+			};
+			map.set(id, g);
+		}
+		g.entries++;
+		const meta = this.catalogLookup.get(e.practiceId);
+		if (meta) {
+			var _g$minutes;
+			for (const [key, value] of Object.entries(e.values)) {
+				var _g$sums$key, _g$sums$key2;
+				const kind = meta.summedKinds.get(key);
+				if (kind === "count") g.sums[key] = ((_g$sums$key = g.sums[key]) !== null && _g$sums$key !== void 0 ? _g$sums$key : 0) + value;
+				else if (kind === "done") g.sums[key] = ((_g$sums$key2 = g.sums[key]) !== null && _g$sums$key2 !== void 0 ? _g$sums$key2 : 0) + (value !== 0 ? 1 : 0);
+			}
+			const minutes = entryMinutesForPractice(e.values, meta.def);
+			if (minutes !== null) g.minutes = ((_g$minutes = g.minutes) !== null && _g$minutes !== void 0 ? _g$minutes : 0) + minutes;
+		}
+	}
+	buildTotalsMap(by) {
+		const map = /* @__PURE__ */ new Map();
+		for (const list of this.byDay.values()) for (const e of list) this.addEntryToTotals(map, e, by);
+		return map;
+	}
+	recomputeTotalsBucket(map, bucketId, by) {
+		const space = bucketId.indexOf(" ");
+		const period = bucketId.slice(0, space);
+		const practiceId = bucketId.slice(space + 1);
+		map.delete(bucketId);
+		let periodDays;
+		if (by === "week") {
+			const mon = mondayOfIsoWeek(period);
+			if (!mon) return;
+			periodDays = [];
+			for (let i = 0; i < 7; i++) periodDays.push(addDaysLocal(mon, i));
+		} else periodDays = daysOfMonth(period);
+		for (const day of periodDays) {
+			const list = this.byDay.get(day);
+			if (!list) continue;
+			for (const e of list) if (e.practiceId === practiceId) this.addEntryToTotals(map, e, by);
+		}
+	}
+	sortTotalsMap(map) {
+		const rank = (id) => {
+			var _this$catalogLookup$g, _this$catalogLookup$g2;
+			return (_this$catalogLookup$g = (_this$catalogLookup$g2 = this.catalogLookup.get(id)) === null || _this$catalogLookup$g2 === void 0 ? void 0 : _this$catalogLookup$g2.order) !== null && _this$catalogLookup$g !== void 0 ? _this$catalogLookup$g : Number.MAX_SAFE_INTEGER;
+		};
+		return [...map.values()].map((g) => ({
+			period: g.period,
+			practiceId: g.practiceId,
+			entries: g.entries,
+			sums: { ...g.sums },
+			minutes: g.minutes
+		})).sort((a, b) => {
+			if (a.period !== b.period) return a.period < b.period ? -1 : 1;
+			const diff = rank(a.practiceId) - rank(b.practiceId);
+			if (diff !== 0) return diff;
+			return compareStrings(a.practiceId, b.practiceId);
+		});
+	}
+};
+function buildLogIndex(revisions, catalog) {
+	return new LogIndex(revisions, catalog);
+}
+// packages/core/src/domain/stats.ts
+var DAY_MS = 864e5;
+/** Calendar arithmetic in UTC, so offsets and DST never shift a day. */
+function dayNumber(day) {
+	const [y, m, d] = day.split("-").map(Number);
+	return Date.UTC(y, m - 1, d) / DAY_MS;
+}
+function fromDayNumber(n) {
+	return (/* @__PURE__ */ new Date(n * DAY_MS)).toISOString().slice(0, 10);
+}
+function addDays$1(day, n) {
+	return fromDayNumber(dayNumber(day) + n);
+}
+/** Number of Entries of the Practice on each day. */
+function countsByDay(entries, practiceId) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const e of entries) {
+		var _counts$get;
+		if (e.practiceId !== practiceId) continue;
+		const day = localDate(e.performedAt);
+		counts.set(day, ((_counts$get = counts.get(day)) !== null && _counts$get !== void 0 ? _counts$get : 0) + 1);
+	}
+	return counts;
+}
+/** Consecutive days, counted back from today, with at least one Entry of the Practice. Today without an Entry does not break it if yesterday had one. */
+function streak(entries, practiceId, today) {
+	const counts = countsByDay(entries, practiceId);
+	let day = counts.has(today) ? today : addDays$1(today, -1);
+	let n = 0;
+	while (counts.has(day)) {
+		n++;
+		day = addDays$1(day, -1);
+	}
+	return n;
+}
+/** How far each Routine current on `day` is, such as Shambhavi 1 of 2. */
+function routinesOnDay(entries, routines, day) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const e of entries) {
+		var _counts$get2;
+		if (localDate(e.performedAt) === day) counts.set(e.practiceId, ((_counts$get2 = counts.get(e.practiceId)) !== null && _counts$get2 !== void 0 ? _counts$get2 : 0) + 1);
+	}
+	return routines.filter((r) => isCurrentOn(r, day)).map((routine) => {
+		var _counts$get3;
+		return {
+			routine,
+			done: (_counts$get3 = counts.get(routine.practiceId)) !== null && _counts$get3 !== void 0 ? _counts$get3 : 0,
+			target: routine.timesPerDay
+		};
+	});
+}
+/** One cell per day from `from` to `to`, inclusive. */
+function heatmap(entries, routines, from, to) {
+	const byDay = /* @__PURE__ */ new Map();
+	for (const e of entries) {
+		const day = localDate(e.performedAt);
+		const list = byDay.get(day);
+		if (list) list.push(e);
+		else byDay.set(day, [e]);
+	}
+	const cells = [];
+	for (let n = dayNumber(from); n <= dayNumber(to); n++) {
+		var _byDay$get;
+		const day = fromDayNumber(n);
+		const dayEntries = (_byDay$get = byDay.get(day)) !== null && _byDay$get !== void 0 ? _byDay$get : [];
+		const progress = routinesOnDay(dayEntries, routines, day);
+		const met = progress.filter((p) => p.done >= p.target).length;
+		cells.push({
+			day,
+			routineShare: progress.length === 0 ? null : met / progress.length,
+			entryCount: dayEntries.length
+		});
+	}
+	return cells;
+}
+function totals(entries, catalog, by) {
+	const kinds = /* @__PURE__ */ new Map();
+	const practiceMap = /* @__PURE__ */ new Map();
+	const order = /* @__PURE__ */ new Map();
+	const summed = (m) => !(m.kind === "count" && m.multiplies);
+	catalog.practices.forEach((p, i) => {
+		order.set(p.id, i);
+		practiceMap.set(p.id, p);
+		const own = /* @__PURE__ */ new Map();
+		for (const m of p.measures) if (summed(m)) own.set(measureKey(p.id, m.id), m.kind);
+		for (const s of p.steps) for (const m of s.measures) if (summed(m)) own.set(measureKey(p.id, m.id, s.id), m.kind);
+		kinds.set(p.id, own);
+	});
+	const groups = /* @__PURE__ */ new Map();
+	for (const e of entries) {
+		var _g$minutes;
+		const day = localDate(e.performedAt);
+		const period = by === "week" ? isoWeek(day) : day.slice(0, 7);
+		const id = `${period} ${e.practiceId}`;
+		let g = groups.get(id);
+		if (!g) {
+			g = {
+				period,
+				practiceId: e.practiceId,
+				entries: 0,
+				sums: {},
+				minutes: null
+			};
+			groups.set(id, g);
+		}
+		g.entries++;
+		const own = kinds.get(e.practiceId);
+		for (const [key, value] of Object.entries(e.values)) {
+			var _g$sums$key, _g$sums$key2;
+			const kind = own === null || own === void 0 ? void 0 : own.get(key);
+			if (kind === "count") g.sums[key] = ((_g$sums$key = g.sums[key]) !== null && _g$sums$key !== void 0 ? _g$sums$key : 0) + value;
+			else if (kind === "done") g.sums[key] = ((_g$sums$key2 = g.sums[key]) !== null && _g$sums$key2 !== void 0 ? _g$sums$key2 : 0) + (value !== 0 ? 1 : 0);
+		}
+		const p = practiceMap.get(e.practiceId);
+		const minutes = p ? entryMinutesForPractice(e.values, p) : null;
+		if (minutes !== null) g.minutes = ((_g$minutes = g.minutes) !== null && _g$minutes !== void 0 ? _g$minutes : 0) + minutes;
+	}
+	const rank = (id) => {
+		var _order$get;
+		return (_order$get = order.get(id)) !== null && _order$get !== void 0 ? _order$get : Number.MAX_SAFE_INTEGER;
+	};
+	return [...groups.values()].sort((a, b) => {
+		if (a.period !== b.period) return a.period < b.period ? -1 : 1;
+		const diff = rank(a.practiceId) - rank(b.practiceId);
+		if (diff !== 0) return diff;
+		return a.practiceId < b.practiceId ? -1 : a.practiceId > b.practiceId ? 1 : 0;
+	});
+}
+var MISSES_TO_RESTART = 5;
+/**
+* A day is met when it has at least `routine.timesPerDay` Entries of the Practice.
+* 5 missed days in a row restart the Mandala on the next day.
+* Null when the Routine has no Mandala.
+*/
+function mandalaProgress(entries, routine, today) {
+	const mandala = routine.mandala;
+	if (!mandala) return null;
+	const counts = countsByDay(entries, routine.practiceId);
+	const todayDay = dayNumber(today);
+	const last = routine.until !== void 0 ? Math.min(todayDay, dayNumber(routine.until)) : todayDay;
+	let attemptStart = dayNumber(mandala.startDate);
+	let met = 0;
+	let missedInRow = 0;
+	let restarts = 0;
+	for (let n = attemptStart; n <= last && met < mandala.days; n++) {
+		var _counts$get4;
+		if (((_counts$get4 = counts.get(fromDayNumber(n))) !== null && _counts$get4 !== void 0 ? _counts$get4 : 0) >= routine.timesPerDay) {
+			met++;
+			missedInRow = 0;
+		} else if (n < todayDay) {
+			missedInRow++;
+			if (missedInRow === MISSES_TO_RESTART) {
+				restarts++;
+				attemptStart = n + 1;
+				met = 0;
+				missedInRow = 0;
+			}
+		}
+	}
+	return {
+		day: Math.max(0, last - attemptStart + 1),
+		days: mandala.days,
+		met,
+		attemptStart: fromDayNumber(attemptStart),
+		restarts,
+		complete: met >= mandala.days
+	};
+}
+var SURYA_SHAKTI = "surya-shakti";
+var SURYA_KRIYA = "surya-kriya";
+var SLOW_CYCLES = "surya-shakti/slow/cycles";
+var FAST_CYCLES = "surya-shakti/fast/cycles";
+var SURYA_KRIYA_CYCLES = "surya-kriya/cycles";
+var WARMUP_SLOW_CYCLES = 3;
+/**
+* The Warm-up warning, or null. Warns when a Surya Shakti draft has fast Cycles,
+* fewer than 3 slow Cycles, and no Surya Kriya Entry of at least 1 Cycle earlier the same day.
+* A measure that was not recorded counts as 0.
+*/
+function warmupWarning(draft, entries, locale = "en") {
+	var _draft$values$FAST_CY, _draft$values$SLOW_CY;
+	if (draft.practiceId !== SURYA_SHAKTI) return null;
+	const fast = (_draft$values$FAST_CY = draft.values[FAST_CYCLES]) !== null && _draft$values$FAST_CY !== void 0 ? _draft$values$FAST_CY : 0;
+	const slow = (_draft$values$SLOW_CY = draft.values[SLOW_CYCLES]) !== null && _draft$values$SLOW_CY !== void 0 ? _draft$values$SLOW_CY : 0;
+	if (fast <= 0 || slow >= WARMUP_SLOW_CYCLES) return null;
+	const day = localDate(draft.performedAt);
+	const at = instant(draft.performedAt);
+	if (entries.some((e) => {
+		var _e$values$SURYA_KRIYA;
+		return e.practiceId === SURYA_KRIYA && ((_e$values$SURYA_KRIYA = e.values[SURYA_KRIYA_CYCLES]) !== null && _e$values$SURYA_KRIYA !== void 0 ? _e$values$SURYA_KRIYA : 0) >= 1 && localDate(e.performedAt) === day && instant(e.performedAt) <= at;
+	})) return null;
+	return getMessages(locale).entryForm.warmupWarning(WARMUP_SLOW_CYCLES);
+}
+// packages/core/src/log/csv.ts
+var CSV_COLUMNS = [
+	"date",
+	"time",
+	"tz",
+	"practice",
+	"minutes",
+	"values",
+	"note",
+	"entryId"
+];
+var BOM$1 = "﻿";
+/**
+* A text cell starting with one of these gets one leading apostrophe,
+* so Excel/Sheets never evaluates it as a formula. Import strips it.
+*/
+var FORMULA_START = /^[=+\-@']/;
+/**
+* Writes live Entries as an 8-column UTF-8 CSV (with BOM and CRLF line ends):
+* `date,time,tz,practice,minutes,values,note,entryId`.
+* Sorted chronologically by `performedAt`. Optionally bounded to `[from, to]` inclusive.
+*/
+function encodeLogCsv(entries, catalog, locale = "en", options = {}) {
+	const { from, to } = options;
+	const filtered = [];
+	let prevMs = -1e400;
+	let alreadySorted = true;
+	for (const e of entries) {
+		if (from || to) {
+			const day = e.performedAt.slice(0, 10);
+			if (from && day < from) continue;
+			if (to && day > to) continue;
+		}
+		const ms = instant(e.performedAt);
+		if (ms < prevMs) alreadySorted = false;
+		prevMs = ms;
+		filtered.push(e);
+	}
+	if (!alreadySorted) {
+		const keyed = filtered.map((e) => ({
+			e,
+			ms: instant(e.performedAt)
+		}));
+		keyed.sort((a, b) => a.ms - b.ms || compareText(a.e.recordedAt, b.e.recordedAt) || compareText(a.e.entryId, b.e.entryId));
+		for (let i = 0; i < keyed.length; i++) filtered[i] = keyed[i].e;
+	}
+	const practiceMap = /* @__PURE__ */ new Map();
+	const practiceNameMap = /* @__PURE__ */ new Map();
+	const practiceKeyOrder = /* @__PURE__ */ new Map();
+	const displayNameCounts = /* @__PURE__ */ new Map();
+	for (const p of catalog.practices) {
+		var _displayNameCounts$ge;
+		practiceMap.set(p.id, p);
+		const name = displayPracticeName(p, locale);
+		practiceNameMap.set(p.id, name);
+		practiceKeyOrder.set(p.id, practiceMeasureKeys(p));
+		const lower = name.toLowerCase();
+		displayNameCounts.set(lower, ((_displayNameCounts$ge = displayNameCounts.get(lower)) !== null && _displayNameCounts$ge !== void 0 ? _displayNameCounts$ge : 0) + 1);
+	}
+	const lines = [CSV_COLUMNS.join(",")];
+	for (const e of filtered) {
+		var _practiceNameMap$get, _displayNameCounts$ge2;
+		const date = e.performedAt.slice(0, 10);
+		const time = e.performedAt.slice(17, 19) === "00" ? e.performedAt.slice(11, 16) : e.performedAt.slice(11, 19);
+		const tz = guardText(e.performedAt.slice(19));
+		const p = practiceMap.get(e.practiceId);
+		const baseName = (_practiceNameMap$get = practiceNameMap.get(e.practiceId)) !== null && _practiceNameMap$get !== void 0 ? _practiceNameMap$get : e.practiceId;
+		const practiceName = guardText(p !== void 0 && ((_displayNameCounts$ge2 = displayNameCounts.get(baseName.toLowerCase())) !== null && _displayNameCounts$ge2 !== void 0 ? _displayNameCounts$ge2 : 0) > 1 ? `${baseName} [${e.practiceId}]` : baseName);
+		const mins = p ? entryMinutesForPractice(e.values, p) : null;
+		const minutes = mins === null ? "" : String(Math.round(mins * 100) / 100);
+		const values = guardText(formatValuesCell(e.practiceId, e.values, practiceKeyOrder.get(e.practiceId), p, catalog));
+		const note = guardText(normalizeNote(e.note));
+		lines.push([
+			date,
+			time,
+			quoteField(tz),
+			quoteField(practiceName),
+			minutes,
+			quoteField(values),
+			quoteField(note),
+			e.entryId
+		].join(","));
+	}
+	return BOM$1 + lines.join("\r\n") + "\r\n";
+}
+function encodeValueKey(key) {
+	return key.replace(/%/g, "%25").replace(/;/g, "%3B").replace(/=/g, "%3D");
+}
+function decodeValueKey(raw) {
+	return raw.replace(/%3D/gi, "=").replace(/%3B/gi, ";").replace(/%25/gi, "%");
+}
+/**
+* Formats an Entry's MeasureValues into a compact human-readable cell such as
+* `cycles=1` or `slow/cycles=3; fast/cycles=6`.
+* Strips the `<practiceId>/` prefix for the Practice's own keys; prefixes ambiguous foreign keys with `/`.
+*/
+function formatValuesCell(practiceId, values, preferredOrder, practice, catalog) {
+	const prefix = `${practiceId}/`;
+	const formatKey = (key) => {
+		if (key.startsWith(prefix)) {
+			const stripped = key.slice(prefix.length);
+			return encodeValueKey(stripped.startsWith("/") ? `/${key}` : stripped);
+		}
+		return encodeValueKey(key.startsWith("/") || !key.includes("/") || catalog !== void 0 && expandShortKey(key, practiceId, practice, catalog) !== key ? `/${key}` : key);
+	};
+	const parts = [];
+	const seen = /* @__PURE__ */ new Set();
+	if (preferredOrder) for (const key of preferredOrder) {
+		const val = values[key];
+		if (val === void 0) continue;
+		seen.add(key);
+		parts.push(`${formatKey(key)}=${String(Number(val))}`);
+	}
+	const remaining = [];
+	for (const key of Object.keys(values)) if (!seen.has(key)) remaining.push(key);
+	if (remaining.length > 1) remaining.sort(compareText);
+	for (const key of remaining) {
+		const val = values[key];
+		if (val === void 0) continue;
+		parts.push(`${formatKey(key)}=${String(Number(val))}`);
+	}
+	return parts.join("; ");
+}
+function compareText(a, b) {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+function quoteField(value) {
+	return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, "\"\"")}"` : value;
+}
+function guardText(text) {
+	return FORMULA_START.test(text) ? `'${text}` : text;
+}
+function unguardText(cell) {
+	return cell.startsWith("'") && FORMULA_START.test(cell.slice(1)) ? cell.slice(1) : cell;
+}
+var TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+var DATE_ONLY = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
+var TIME_ONLY = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+var TZ_ONLY = /^(?:UTC\s*)?(Z|[+-]\d{1,2}(?::?\d{2})?)$/i;
+function parseTimestamp(text) {
+	const m = TIMESTAMP.exec(text.trim());
+	if (!m) return null;
+	const [, y, mo, d, h, mi, s, frac, zone] = m;
+	const parts = {
+		year: Number(y),
+		month: Number(mo),
+		day: Number(d),
+		hour: Number(h),
+		minute: Number(mi),
+		second: Number(s !== null && s !== void 0 ? s : 0),
+		millisecond: Number((frac !== null && frac !== void 0 ? frac : "").padEnd(3, "0").slice(0, 3)),
+		offsetMinutes: parseOffset(zone)
+	};
+	if (parts.offsetMinutes === void 0) return null;
+	const check = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second));
+	return check.getUTCFullYear() === parts.year && check.getUTCMonth() === parts.month - 1 && check.getUTCDate() === parts.day && check.getUTCHours() === parts.hour && check.getUTCMinutes() === parts.minute && check.getUTCSeconds() === parts.second ? {
+		...parts,
+		offsetMinutes: parts.offsetMinutes
+	} : null;
+}
+/** Minutes east of UTC; null when absent; undefined when out of range. */
+function parseOffset(zone) {
+	if (zone === void 0 || zone === "") return null;
+	const upper = zone.trim().toUpperCase();
+	if (upper === "Z" || upper === "UTC") return 0;
+	const m = TZ_ONLY.exec(upper);
+	if (!m) return void 0;
+	const raw = m[1];
+	if (raw === "Z") return 0;
+	const sign = raw.startsWith("-") ? -1 : 1;
+	const body = raw.slice(1);
+	let hours;
+	let minutes;
+	if (body.includes(":")) {
+		const [h, mi] = body.split(":");
+		hours = Number(h);
+		minutes = Number(mi);
+	} else if (body.length <= 2) {
+		hours = Number(body);
+		minutes = 0;
+	} else {
+		hours = Number(body.slice(0, -2));
+		minutes = Number(body.slice(-2));
+	}
+	if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 14 || minutes > 59) return void 0;
+	return sign * (hours * 60 + minutes);
+}
+var pad2 = (n) => String(n).padStart(2, "0");
+function buildLocalDateTime(year, month, day, hour, minute, second, offsetMinutes) {
+	const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+	if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second) return null;
+	if (offsetMinutes === null) {
+		const d = new Date(year, month - 1, day, hour, minute, second);
+		if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day || d.getHours() !== hour || d.getMinutes() !== minute || d.getSeconds() !== second) return null;
+		return toLocalDateTime(d);
+	}
+	const abs = Math.abs(offsetMinutes);
+	const sign = offsetMinutes < 0 ? "-" : "+";
+	return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}:${pad2(second)}${sign}${pad2(Math.trunc(abs / 60))}:${pad2(abs % 60)}`;
+}
+/** Canonical LocalDateTime `YYYY-MM-DDTHH:MM:SS±HH:MM`. No offset means the runtime's offset at that time. */
+function parsePerformedAt(text) {
+	const p = parseTimestamp(text);
+	if (!p) return null;
+	return buildLocalDateTime(p.year, p.month, p.day, p.hour, p.minute, p.second, p.offsetMinutes);
+}
+/** Canonical UtcDateTime `YYYY-MM-DDTHH:MM:SS.sssZ`. No offset means the runtime's offset at that time. */
+function parseRecordedAt(text) {
+	const p = parseTimestamp(text);
+	if (!p) return null;
+	const ms = p.offsetMinutes === null ? new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond).getTime() : Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond) - p.offsetMinutes * 6e4;
+	return new Date(ms).toISOString();
+}
+var RowProblem = class extends Error {};
+/**
+* Parses v2 Spreadsheet CSV text synchronously.
+* Accepts a byte-order mark or none, comma or semicolon delimiter, CRLF/LF/CR,
+* columns in any order, and extra columns (ignored).
+*/
+function parseLogCsv(text, catalog, locale = "en") {
+	const msg = getMessages(locale).logImport;
+	const body = text.startsWith(BOM$1) ? text.slice(1) : text;
+	const delimiter = detectDelimiter(body);
+	const [header, ...data] = splitRecords(body, delimiter).filter((r) => r.fields.some((f) => f.trim() !== ""));
+	if (!header) return {
+		rows: [],
+		errors: []
+	};
+	const columns = /* @__PURE__ */ new Map();
+	header.fields.forEach((name, i) => {
+		const trimmed = name.trim();
+		if (!columns.has(trimmed)) columns.set(trimmed, i);
+	});
+	if (!columns.has("date") || !columns.has("practice") && !columns.has("practiceId")) return {
+		rows: [],
+		errors: [{
+			line: header.line,
+			message: msg.headerMissingDate
+		}]
+	};
+	const hasValuesCol = columns.has("values");
+	const hasNoteCol = columns.has("note");
+	const rows = [];
+	const errors = [];
+	for (const record of data) {
+		const cell = (name) => {
+			var _record$fields$i;
+			const i = columns.get(name);
+			return i === void 0 ? "" : (_record$fields$i = record.fields[i]) !== null && _record$fields$i !== void 0 ? _record$fields$i : "";
+		};
+		try {
+			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote);
+			rows.push(parseCsvRow(record.line, cell, {
+				hasValuesCol,
+				hasNoteCol
+			}, delimiter, catalog, msg));
+		} catch (e) {
+			if (!(e instanceof RowProblem)) throw e;
+			errors.push({
+				line: record.line,
+				message: e.message
+			});
+		}
+	}
+	return {
+		rows,
+		errors
+	};
+}
+function parseCsvRow(line, cell, presence, delimiter, catalog, msg) {
+	const dateRaw = cell("date").trim();
+	const timeRaw = cell("time").trim();
+	const tzRaw = unguardText(cell("tz").trim()).trim();
+	if (dateRaw === "") throw new RowProblem(msg.dateBlank);
+	let performedAt = null;
+	let timeHadSeconds = false;
+	let tzExplicit = tzRaw !== "";
+	const combined = timeRaw === "" ? parseTimestamp(dateRaw) : null;
+	if (combined) {
+		const offset = tzRaw !== "" ? parseOffset(tzRaw) : combined.offsetMinutes;
+		if (offset === void 0) throw new RowProblem(msg.tzInvalid(tzRaw));
+		performedAt = buildLocalDateTime(combined.year, combined.month, combined.day, combined.hour, combined.minute, combined.second, offset);
+		timeHadSeconds = /:\d{2}:\d{2}/.test(dateRaw);
+		tzExplicit = tzRaw !== "" || combined.offsetMinutes !== null;
+	} else {
+		var _tm$;
+		const dm = DATE_ONLY.exec(dateRaw);
+		if (!dm) throw new RowProblem(msg.dateInvalid(dateRaw));
+		if (timeRaw === "") throw new RowProblem(msg.timeBlank);
+		const tm = TIME_ONLY.exec(timeRaw);
+		if (!tm) throw new RowProblem(msg.timeInvalid(timeRaw));
+		const offset = parseOffset(tzRaw);
+		if (offset === void 0) throw new RowProblem(msg.tzInvalid(tzRaw));
+		timeHadSeconds = tm[3] !== void 0;
+		performedAt = buildLocalDateTime(Number(dm[1]), Number(dm[2]), Number(dm[3]), Number(tm[1]), Number(tm[2]), Number((_tm$ = tm[3]) !== null && _tm$ !== void 0 ? _tm$ : 0), offset);
+		if (!performedAt) {
+			const checkDate = new Date(Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])));
+			if (checkDate.getUTCFullYear() !== Number(dm[1]) || checkDate.getUTCMonth() !== Number(dm[2]) - 1 || checkDate.getUTCDate() !== Number(dm[3])) throw new RowProblem(msg.dateInvalid(dateRaw));
+			throw new RowProblem(msg.timeInvalid(timeRaw));
+		}
+	}
+	if (!performedAt) throw new RowProblem(msg.dateInvalid(dateRaw));
+	const entryIdText = cell("entryId").trim();
+	const isExisting = entryIdText !== "";
+	if (isExisting && !isEntryId(entryIdText)) throw new RowProblem(msg.invalidEntryId("entryId", entryIdText));
+	const practiceId = resolvePractice(unguardText(cell("practiceId").trim()), unguardText(cell("practice").trim()), catalog, isExisting, msg);
+	const practiceDef = findPractice(catalog, practiceId);
+	const rawValues = unguardText(cell("values").trim()).trim();
+	const rawMinutes = cell("minutes").trim();
+	let values;
+	if (rawValues === "") {
+		if (!isExisting && practiceDef) {
+			var _practiceDef$measures;
+			const singleMinMeasure = practiceDef.steps.length === 0 && practiceDef.measures.length === 1 && ((_practiceDef$measures = practiceDef.measures[0]) === null || _practiceDef$measures === void 0 ? void 0 : _practiceDef$measures.kind) === "count" && practiceDef.measures[0].unit === "minutes" ? practiceDef.measures[0] : null;
+			if (rawMinutes !== "" && singleMinMeasure) {
+				const minVal = parseMeasure$1(rawMinutes, delimiter);
+				if (minVal === null) throw new RowProblem(msg.measureNotNumber("minutes", rawMinutes));
+				values = { [measureKey(practiceDef.id, singleMinMeasure.id)]: minVal };
+			} else values = defaultValues(practiceDef);
+		} else values = {};
+	} else values = parseValuesCell(rawValues, practiceId, practiceDef, catalog, delimiter, msg);
+	const note = normalizeNote(unguardText(cell("note")));
+	if (!isExisting) return {
+		kind: "new",
+		line,
+		draft: {
+			practiceId,
+			performedAt,
+			values,
+			note
+		}
+	};
+	const omittedFields = !presence.hasValuesCol || !presence.hasNoteCol ? {
+		...!presence.hasValuesCol ? { values: true } : {},
+		...!presence.hasNoteCol ? { note: true } : {}
+	} : void 0;
+	return {
+		kind: "csv-entry",
+		line,
+		entryId: entryIdText,
+		draft: {
+			practiceId,
+			performedAt,
+			values,
+			note
+		},
+		timeHadSeconds,
+		tzExplicit,
+		...omittedFields ? { omittedFields } : {}
+	};
+}
+/**
+* Parses a compact `values` cell into full MeasureKeys:
+* - `cycles=3` -> `<practiceId>/cycles: 3`
+* - `slow/cycles=3; fast/cycles=6` -> `<practiceId>/slow/cycles: 3`, `<practiceId>/fast/cycles: 6`
+* - `naga=8` (single-measure Step shorthand) -> `<practiceId>/naga/repetitions: 8`
+* - `15` (bare number for a single-measure Practice) -> `<practiceId>/<measureId>: 15`
+* - Full keys (`other/cycles=2` or `<practiceId>/slow/cycles=3`) are preserved directly.
+*/
+function parseValuesCell(raw, practiceId, practice, catalog, delimiter, msg) {
+	const out = {};
+	if (!raw.includes("=") && !raw.includes(";")) {
+		const single = practice && practice.steps.length === 0 && practice.measures.length === 1 ? practice.measures[0] : void 0;
+		const num = parseMeasure$1(raw, delimiter);
+		if (practice && single && num !== null) {
+			out[measureKey(practice.id, single.id)] = num;
+			return out;
+		}
+		throw new RowProblem(msg.invalidValuesEntry(raw));
+	}
+	const parts = raw.split(";");
+	for (const part of parts) {
+		const trimmed = part.trim();
+		if (trimmed === "") continue;
+		const eq = trimmed.indexOf("=");
+		if (eq <= 0) throw new RowProblem(msg.invalidValuesEntry(trimmed));
+		const keyPart = decodeValueKey(trimmed.slice(0, eq).trim());
+		const valPart = trimmed.slice(eq + 1).trim();
+		if (keyPart === "" || valPart === "") throw new RowProblem(msg.invalidValuesEntry(trimmed));
+		const num = parseMeasure$1(valPart, delimiter);
+		if (num === null) throw new RowProblem(msg.measureNotNumber(keyPart, valPart));
+		const fullKey = expandShortKey(keyPart, practiceId, practice, catalog);
+		out[fullKey] = num;
+	}
+	return out;
+}
+function expandShortKey(keyPart, practiceId, practice, catalog) {
+	if (keyPart.startsWith("/")) return keyPart.slice(1);
+	const prefix = `${practiceId}/`;
+	if (keyPart.startsWith(prefix)) return keyPart;
+	const slashes = keyPart.split("/").length - 1;
+	if (slashes >= 2) return keyPart;
+	if (slashes === 1) {
+		const [first] = keyPart.split("/");
+		if (practice && practice.steps.some((s) => s.id === first)) return `${practiceId}/${keyPart}`;
+		if (findPractice(catalog, first) || practice && practice.steps.length === 0) return keyPart;
+		return `${practiceId}/${keyPart}`;
+	}
+	if (practice) {
+		if (practice.measures.some((m) => m.id === keyPart)) return `${practiceId}/${keyPart}`;
+		const step = practice.steps.find((s) => s.id === keyPart);
+		if (step && step.measures.length === 1) return `${practiceId}/${step.id}/${step.measures[0].id}`;
+	}
+	return `${practiceId}/${keyPart}`;
+}
+var NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+function parseMeasure$1(raw, delimiter) {
+	const upper = raw.toUpperCase();
+	if (upper === "TRUE") return 1;
+	if (upper === "FALSE") return 0;
+	const text = delimiter === ";" && /^[+-]?\d+,\d+$/.test(raw) ? raw.replace(",", ".") : raw;
+	if (!NUMBER.test(text)) return null;
+	const n = Number(text);
+	return Number.isFinite(n) ? n : null;
+}
+function resolvePractice(practiceIdText, nameText, catalog, allowUnknown, msg) {
+	if (practiceIdText !== "") {
+		const byId = findPractice(catalog, practiceIdText);
+		if (byId) return byId.id;
+		if (allowUnknown) return practiceIdText;
+	}
+	if (nameText !== "") {
+		const bracket = nameText.match(/^.+\s+\[([^[\]]+)\]$/);
+		if (bracket) {
+			const taggedId = bracket[1].trim();
+			const byTag = findPractice(catalog, taggedId);
+			if (byTag) return byTag.id;
+			if (allowUnknown) return taggedId;
+		}
+		const byExactId = findPractice(catalog, nameText);
+		if (byExactId) return byExactId.id;
+		const matches = matchPracticesByName(nameText, catalog);
+		if (matches.length === 1) return matches[0];
+		if (matches.length > 1) throw new RowProblem(msg.ambiguousPracticeName(nameText, matches));
+		if (allowUnknown) return nameText;
+	}
+	if (practiceIdText === "" && nameText === "") throw new RowProblem(msg.newRowMissingPractice);
+	throw new RowProblem(msg.unknownCatalogPractice(practiceIdText || nameText));
+}
+function detectDelimiter(text) {
+	let commas = 0;
+	let semicolons = 0;
+	let quoted = false;
+	for (const c of text) if (c === "\"") quoted = !quoted;
+	else if (quoted) continue;
+	else if (c === ",") commas++;
+	else if (c === ";") semicolons++;
+	else if (c === "\r" || c === "\n") break;
+	return semicolons > commas ? ";" : ",";
+}
+function splitRecords(text, delimiter) {
+	const records = [];
+	let fields = [];
+	let field = "";
+	let fieldStart = true;
+	let quoted = false;
+	let line = 1;
+	let recordLine = 1;
+	const endRecord = (unterminated) => {
+		fields.push(field);
+		records.push({
+			line: recordLine,
+			fields,
+			unterminated
+		});
+		fields = [];
+		field = "";
+		fieldStart = true;
+	};
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charAt(i);
+		if (quoted) {
+			if (c === "\"") {
+				if (text.charAt(i + 1) === "\"") {
+					field += "\"";
+					i++;
+				} else quoted = false;
+				continue;
+			}
+			if (c === "\n" || c === "\r" && text.charAt(i + 1) !== "\n") line++;
+			field += c;
+			continue;
+		}
+		if (c === "\"" && fieldStart) {
+			quoted = true;
+			fieldStart = false;
+		} else if (c === delimiter) {
+			fields.push(field);
+			field = "";
+			fieldStart = true;
+		} else if (c === "\r" || c === "\n") {
+			if (c === "\r" && text.charAt(i + 1) === "\n") i++;
+			endRecord(false);
+			line++;
+			recordLine = line;
+		} else {
+			field += c;
+			fieldStart = false;
+		}
+	}
+	if (quoted) endRecord(true);
+	else if (field !== "" || fields.length > 0) endRecord(false);
+	return records;
+}
+/**
+* Decodes an imported file's bytes line by line. Each line is strict UTF-8 when it can be,
+* and Windows-1252 otherwise, which Excel's plain "CSV (Comma delimited)" save produces.
+* A leading byte-order mark is dropped. `windows1252Lines` lists the 1-based lines that needed the fallback.
+*/
+function decodeFileBytes(bytes) {
+	const body = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191 ? bytes.subarray(3) : bytes;
+	const parts = [];
+	const windows1252Lines = [];
+	for (let start = 0, line = 1; start < body.length; line++) {
+		let stop = body.length;
+		for (let i = start; i < body.length; i++) {
+			const b = body[i];
+			if (b === 10) {
+				stop = i + 1;
+				break;
+			}
+			if (b === 13) {
+				stop = body[i + 1] === 10 ? i + 2 : i + 1;
+				break;
+			}
+		}
+		const chunk = body.subarray(start, stop);
+		try {
+			parts.push(decodeUtf8Fatal(chunk));
+		} catch {
+			parts.push(decodeWindows1252(chunk));
+			windows1252Lines.push(line);
+		}
+		start = stop;
+	}
+	return {
+		text: parts.join(""),
+		encoding: windows1252Lines.length > 0 ? "windows-1252" : "utf-8",
+		windows1252Lines
+	};
 }
 // packages/core/src/store/config-file.ts
 /** Pretty-printed JSON, stable key order. */
 function encodeConfigJson(config) {
-	return `${JSON.stringify(configJson(config), null, 2)}\n`;
+	return `${JSON.stringify(configToJsonObject(config), null, 2)}\n`;
 }
-var configJson = (c) => ({
+var configToJsonObject = (c) => ({
 	v: c.v,
 	catalog: catalogJson(c.catalog),
 	routines: c.routines.map(routineJson)
@@ -3294,20 +4771,28 @@ var routineJson = (r) => ({
 */
 function parseConfigJson(text, current, locale = "en") {
 	const msg = getMessages(locale).configImport;
+	let raw;
+	try {
+		raw = JSON.parse(text);
+	} catch (e) {
+		return {
+			ok: false,
+			errors: [msg.invalidJson(e instanceof Error ? e.message : String(e))]
+		};
+	}
+	return validateConfigObject(raw, current, locale);
+}
+/** Validates an already-parsed Config JSON object against the schema, preserving append-only measureKeys. */
+function validateConfigObject(raw, current, locale = "en") {
+	const msg = getMessages(locale).configImport;
 	const show = (x) => x === void 0 ? msg.nothing : JSON.stringify(x);
 	const fail = (errors) => ({
 		ok: false,
 		errors
 	});
-	let raw;
-	try {
-		raw = JSON.parse(text);
-	} catch (e) {
-		return fail([msg.invalidJson(e instanceof Error ? e.message : String(e))]);
-	}
-	if (!isObj(raw)) return fail([msg.expectedRootObject]);
+	if (!isObj$1(raw)) return fail([msg.expectedRootObject]);
 	if (raw.v !== 1) return fail([msg.unsupportedVersion(show(raw.v))]);
-	if (!isObj(raw.catalog)) return fail([msg.missingCatalog]);
+	if (!isObj$1(raw.catalog)) return fail([msg.missingCatalog]);
 	const errors = [];
 	const groups = parseList(raw.catalog.groups, "catalog.groups", errors, msg, (g, i) => parseGroup(g, i, errors, msg));
 	uniqueIds(groups, (id) => msg.duplicateGroup(id), errors);
@@ -3342,7 +4827,7 @@ function parseConfigJson(text, current, locale = "en") {
 		}
 	};
 }
-var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+var isObj$1 = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 var showVal = (x, msg) => x === void 0 ? msg.nothing : JSON.stringify(x);
 var isFiniteNumber = (x) => typeof x === "number" && Number.isFinite(x);
 var isNonNegativeNumber = (x) => isFiniteNumber(x) && x >= 0;
@@ -3382,7 +4867,7 @@ function uniqueIds(items, message, errors) {
 /** `Practice "sck"` when the item has a usable id, else `Practice 3`. */
 function itemLabel(kind, x, i, msg) {
 	const label = msg.kindLabel(kind);
-	return isObj(x) && typeof x.id === "string" && x.id !== "" ? `${label} "${x.id}"` : `${label} ${i + 1}`;
+	return isObj$1(x) && typeof x.id === "string" && x.id !== "" ? `${label} "${x.id}"` : `${label} ${i + 1}`;
 }
 /** Reads an object item's id and name. Ids may not contain `/`, which separates MeasureKey parts. */
 function readIdAndName(o, where, errors, msg) {
@@ -3408,7 +4893,7 @@ function readHidden(o, where, errors, msg) {
 }
 function parseGroup(x, i, errors, msg) {
 	const where = itemLabel("Group", x, i, msg);
-	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	if (!isObj$1(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
 	const idName = readIdAndName(x, where, errors, msg);
 	const hidden = readHidden(x, where, errors, msg);
 	if (!idName || !hidden) return void 0;
@@ -3420,7 +4905,7 @@ function parseGroup(x, i, errors, msg) {
 }
 function parsePractice(x, i, groupIds, errors, msg) {
 	const where = itemLabel("Practice", x, i, msg);
-	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	if (!isObj$1(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
 	const idName = readIdAndName(x, where, errors, msg);
 	const hidden = readHidden(x, where, errors, msg);
 	let groupOk = true;
@@ -3447,7 +4932,7 @@ function parsePractice(x, i, groupIds, errors, msg) {
 }
 function parseStep(x, i, practiceWhere, errors, msg) {
 	const where = `${practiceWhere} ${itemLabel("Step", x, i, msg)}`;
-	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	if (!isObj$1(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
 	const idName = readIdAndName(x, where, errors, msg);
 	const hidden = readHidden(x, where, errors, msg);
 	let hintOk = true;
@@ -3482,7 +4967,7 @@ function parseMeasures(x, ownerWhere, ownerKind, errors, msg) {
 	return errors.length === before ? ok : void 0;
 }
 function parseMeasure(x, where, errors, msg) {
-	if (!isObj(x)) return void errors.push(msg.measureMustBeObject(where, showVal(x, msg)));
+	if (!isObj$1(x)) return void errors.push(msg.measureMustBeObject(where, showVal(x, msg)));
 	if (typeof x.id !== "string" || x.id.trim() === "" || x.id !== x.id.trim() || x.id.includes("/")) {
 		errors.push(msg.invalidMeasureId(where, showVal(x.id, msg)));
 		return;
@@ -3527,7 +5012,7 @@ var isLocalDate = (x) => {
 };
 function parseRoutine(x, i, practiceIds, errors, msg) {
 	const where = itemLabel("Routine", x, i, msg);
-	if (!isObj(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
+	if (!isObj$1(x)) return void errors.push(msg.expectedObject(where, showVal(x, msg)));
 	const before = errors.length;
 	if (typeof x.id !== "string" || x.id.trim() === "" || x.id !== x.id.trim()) errors.push(msg.invalidRoutineId(where, showVal(x.id, msg)));
 	if (typeof x.practiceId !== "string" || !practiceIds.has(x.practiceId)) errors.push(msg.unknownPractice(where, showVal(x.practiceId, msg)));
@@ -3539,7 +5024,7 @@ function parseRoutine(x, i, practiceIds, errors, msg) {
 	}
 	let mandala;
 	if (x.mandala !== void 0) {
-		if (!isObj(x.mandala)) errors.push(msg.invalidMandalaObject(where, showVal(x.mandala, msg)));
+		if (!isObj$1(x.mandala)) errors.push(msg.invalidMandalaObject(where, showVal(x.mandala, msg)));
 		else {
 			const { startDate, days } = x.mandala;
 			if (!isLocalDate(startDate)) errors.push(msg.invalidMandalaStartDate(where, showVal(startDate, msg)));
@@ -3559,6 +5044,19 @@ function parseRoutine(x, i, practiceIds, errors, msg) {
 		...x.until !== void 0 ? { until: x.until } : {},
 		...mandala ? { mandala } : {}
 	};
+}
+/** Exact structural equality between two Configs, including ordered lists such as Steps and Routines. */
+function configsEqual(before, after) {
+	return JSON.stringify(configToJsonObject(before)) === JSON.stringify(configToJsonObject(after));
+}
+function orderChanged(beforeIds, afterIds) {
+	const afterSet = new Set(afterIds);
+	const sharedBefore = beforeIds.filter((id) => afterSet.has(id));
+	const beforeSet = new Set(sharedBefore);
+	const sharedAfter = afterIds.filter((id) => beforeSet.has(id));
+	if (sharedBefore.length !== sharedAfter.length) return false;
+	for (let i = 0; i < sharedBefore.length; i++) if (sharedBefore[i] !== sharedAfter[i]) return true;
+	return false;
 }
 /** Human-readable lines for the import preview, such as "Rename Practice sck: X → Y". */
 function diffConfig(before, after, locale = "en") {
@@ -3583,6 +5081,7 @@ function diffConfig(before, after, locale = "en") {
 	}
 	const newGroups = byId(after.catalog.groups);
 	for (const g of before.catalog.groups) if (!newGroups.has(g.id)) lines.push(d.removeGroup(displayGroupName(g, locale)));
+	if (orderChanged(before.catalog.groups.map((g) => g.id), after.catalog.groups.map((g) => g.id))) lines.push(d.reorderGroups);
 	const groupName = (id) => {
 		var _newGroups$get;
 		const found = (_newGroups$get = newGroups.get(id)) !== null && _newGroups$get !== void 0 ? _newGroups$get : oldGroups.get(id);
@@ -3619,9 +5118,11 @@ function diffConfig(before, after, locale = "en") {
 		}
 		const newSteps = byId(p.steps);
 		for (const s of old.steps) if (!newSteps.has(s.id)) lines.push(d.removeStep(displayStepName(p.id, s, locale), pName));
+		if (orderChanged(old.steps.map((s) => s.id), p.steps.map((s) => s.id))) lines.push(d.reorderSteps(pName));
 	}
 	const newPractices = byId(after.catalog.practices);
 	for (const p of before.catalog.practices) if (!newPractices.has(p.id)) lines.push(d.removePractice(displayPracticeName(p, locale)));
+	if (orderChanged(before.catalog.practices.map((p) => p.id), after.catalog.practices.map((p) => p.id))) lines.push(d.reorderPractices);
 	const practiceName = (id) => {
 		var _newPractices$get;
 		const found = (_newPractices$get = newPractices.get(id)) !== null && _newPractices$get !== void 0 ? _newPractices$get : oldPractices.get(id);
@@ -3641,6 +5142,7 @@ function diffConfig(before, after, locale = "en") {
 	}
 	const newRoutines = byId(after.routines);
 	for (const r of before.routines) if (!newRoutines.has(r.id)) lines.push(d.removeRoutine(describeRoutine(r, practiceName(r.practiceId), locale)));
+	if (orderChanged(before.routines.map((r) => r.id), after.routines.map((r) => r.id))) lines.push(d.reorderRoutines);
 	return lines;
 }
 var MEASURE_FIELDS = [
@@ -3708,6 +5210,240 @@ function routineChanges(old, now, practiceName, locale) {
 	if (old.since !== now.since) changes.push(d.routineSinceChange(old.since, now.since));
 	if (mandalaDesc(old.mandala, locale) !== mandalaDesc(now.mandala, locale)) changes.push(`${mandalaDesc(old.mandala, locale)} → ${mandalaDesc(now.mandala, locale)}`);
 	return changes;
+}
+// packages/core/src/log/sync-file.ts
+var BOM = "﻿";
+/**
+* Encodes one Revision as a compact single-line JSON string.
+* Omits default/empty fields (`v: 1`, `parentRevisionId: null`, `deleted: false`,
+* `note: ""`, `pairedWith: null`, empty `values`) to shrink file size by ~25% while keeping
+* standard JSON readable by any tool.
+*/
+function encodeRevisionLine(r) {
+	const obj = {
+		revisionId: r.revisionId,
+		entryId: r.entryId,
+		recordedAt: r.recordedAt,
+		device: r.device,
+		deviceId: r.deviceId,
+		practiceId: r.practiceId,
+		performedAt: r.performedAt
+	};
+	if (r.parentRevisionId !== null) obj.parentRevisionId = r.parentRevisionId;
+	if (r.deleted) obj.deleted = true;
+	if (Object.keys(r.values).length > 0) obj.values = r.values;
+	const note = normalizeNote(r.note);
+	if (note !== "") obj.note = note;
+	if (r.pairedWith !== null) obj.pairedWith = r.pairedWith;
+	return JSON.stringify(obj);
+}
+/**
+* Encodes a complete or delta Sync `.jsonl` file containing Config + Revisions.
+*/
+function encodeSyncJsonl(revisions, config, options = {}) {
+	var _options$mode;
+	const { since, exportedAt, device, deviceId } = options;
+	const mode = (_options$mode = options.mode) !== null && _options$mode !== void 0 ? _options$mode : since ? "delta" : "full";
+	const sorted = [...options.mode === void 0 && since ? revisions.filter((r) => r.recordedAt > since) : revisions].sort((a, b) => a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : a.revisionId < b.revisionId ? -1 : a.revisionId > b.revisionId ? 1 : 0);
+	const meta = {
+		type: "meta",
+		v: 2,
+		mode,
+		...since ? { since } : {},
+		...exportedAt ? { exportedAt } : {},
+		...device ? { device } : {},
+		...deviceId ? { deviceId } : {},
+		config: configToJsonObject(config)
+	};
+	const lines = [JSON.stringify(meta)];
+	for (const r of sorted) lines.push(encodeRevisionLine(r));
+	return lines.join("\n") + "\n";
+}
+var LineProblem = class extends Error {};
+var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+/** Validates a parsed JSON object into a canonical Revision, or throws on invalid fields. */
+function parseRevisionObject(raw, msg) {
+	if (!isObj(raw)) throw new LineProblem(msg.invalidJsonLine("expected object"));
+	if (raw.v !== void 0 && raw.v !== 1) throw new LineProblem(msg.unsupportedVersion(String(raw.v)));
+	const revisionIdText = typeof raw.revisionId === "string" ? raw.revisionId.trim() : "";
+	if (!isRevisionId(revisionIdText)) throw new LineProblem(msg.invalidRevisionId("revisionId", revisionIdText));
+	const entryIdText = typeof raw.entryId === "string" ? raw.entryId.trim() : "";
+	if (!isEntryId(entryIdText)) throw new LineProblem(msg.invalidEntryId("entryId", entryIdText));
+	let parentRevisionId = null;
+	if (raw.parentRevisionId !== void 0 && raw.parentRevisionId !== null && raw.parentRevisionId !== "") {
+		const p = typeof raw.parentRevisionId === "string" ? raw.parentRevisionId.trim() : String(raw.parentRevisionId);
+		if (!isRevisionId(p)) throw new LineProblem(msg.invalidRevisionId("parentRevisionId", p));
+		parentRevisionId = p;
+	}
+	const recordedAtText = typeof raw.recordedAt === "string" ? raw.recordedAt.trim() : "";
+	const recordedAt = parseRecordedAt(recordedAtText);
+	if (!recordedAt) throw new LineProblem(msg.recordedAtInvalid(recordedAtText));
+	const device = typeof raw.device === "string" ? raw.device : "";
+	const deviceIdText = typeof raw.deviceId === "string" ? raw.deviceId.trim() : "";
+	if (deviceIdText === "") throw new LineProblem(msg.deviceIdBlank);
+	if (!isDeviceId(deviceIdText)) throw new LineProblem(msg.invalidDeviceId(deviceIdText));
+	let deleted = false;
+	if (raw.deleted !== void 0) {
+		if (typeof raw.deleted !== "boolean") throw new LineProblem(msg.invalidFlag("deleted", String(raw.deleted)));
+		deleted = raw.deleted;
+	}
+	const practiceIdText = typeof raw.practiceId === "string" ? raw.practiceId.trim() : "";
+	if (practiceIdText === "") throw new LineProblem(msg.practiceIdBlank);
+	const performedAtText = typeof raw.performedAt === "string" ? raw.performedAt.trim() : "";
+	if (performedAtText === "") throw new LineProblem(msg.performedAtBlank);
+	const performedAt = parsePerformedAt(performedAtText);
+	if (!performedAt) throw new LineProblem(msg.performedAtInvalid(performedAtText));
+	const values = {};
+	if (raw.values !== void 0) {
+		if (!isObj(raw.values)) throw new LineProblem(msg.invalidJsonLine("values must be an object"));
+		for (const [k, v] of Object.entries(raw.values)) {
+			if (typeof v !== "number" || !Number.isFinite(v)) throw new LineProblem(msg.measureNotNumber(k, String(v)));
+			values[k] = v;
+		}
+	}
+	const note = raw.note === void 0 ? "" : typeof raw.note === "string" ? normalizeNote(raw.note) : (() => {
+		throw new LineProblem(msg.invalidJsonLine("note must be a string"));
+	})();
+	let pairedWith = null;
+	if (raw.pairedWith !== void 0 && raw.pairedWith !== null && raw.pairedWith !== "") {
+		const pw = typeof raw.pairedWith === "string" ? raw.pairedWith.trim() : String(raw.pairedWith);
+		if (!isEntryId(pw)) throw new LineProblem(msg.invalidEntryId("pairedWith", pw));
+		pairedWith = pw;
+	}
+	return {
+		v: 1,
+		revisionId: revisionIdText,
+		entryId: entryIdText,
+		parentRevisionId,
+		recordedAt,
+		device,
+		deviceId: deviceIdText,
+		deleted,
+		practiceId: practiceIdText,
+		performedAt,
+		values,
+		note,
+		pairedWith
+	};
+}
+/**
+* Parses a Sync `.jsonl` file synchronously line by line.
+* Line 1 may be a `{"type":"meta","v":2,...}` header (with optional embedded `config`).
+* Every subsequent line is a compact JSON Revision. Invalid lines become RowErrors and do not stop the rest.
+*/
+function parseSyncJsonl(text, currentConfig, locale = "en") {
+	const msg = getMessages(locale).logImport;
+	const body = text.startsWith(BOM) ? text.slice(1) : text;
+	const rows = [];
+	const errors = [];
+	let meta = null;
+	let config = null;
+	let configErrors = [];
+	let pos = 0;
+	let lineNum = 0;
+	let firstNonEmptySeen = false;
+	const len = body.length;
+	while (pos < len) {
+		let nextNl = body.indexOf("\n", pos);
+		if (nextNl === -1) nextNl = len;
+		let end = nextNl;
+		if (end > pos && body.charCodeAt(end - 1) === 13) end--;
+		lineNum++;
+		const lineText = body.slice(pos, end).trim();
+		pos = nextNl + 1;
+		if (lineText === "") continue;
+		let parsed;
+		try {
+			parsed = JSON.parse(lineText);
+		} catch (e) {
+			errors.push({
+				line: lineNum,
+				message: msg.invalidJsonLine(e instanceof Error ? e.message : String(e))
+			});
+			firstNonEmptySeen = true;
+			continue;
+		}
+		if (!firstNonEmptySeen && isObj(parsed) && parsed.type === "meta") {
+			var _parseRecordedAt, _parseRecordedAt2;
+			firstNonEmptySeen = true;
+			if (parsed.v !== 2) {
+				errors.push({
+					line: lineNum,
+					message: msg.unsupportedSyncVersion(String(parsed.v))
+				});
+				continue;
+			}
+			const mode = parsed.mode === "delta" ? "delta" : "full";
+			const since = typeof parsed.since === "string" ? (_parseRecordedAt = parseRecordedAt(parsed.since)) !== null && _parseRecordedAt !== void 0 ? _parseRecordedAt : void 0 : void 0;
+			const exportedAt = typeof parsed.exportedAt === "string" ? (_parseRecordedAt2 = parseRecordedAt(parsed.exportedAt)) !== null && _parseRecordedAt2 !== void 0 ? _parseRecordedAt2 : void 0 : void 0;
+			const device = typeof parsed.device === "string" ? parsed.device : void 0;
+			const deviceId = typeof parsed.deviceId === "string" && isDeviceId(parsed.deviceId) ? parsed.deviceId : void 0;
+			meta = {
+				v: 2,
+				mode,
+				...since ? { since } : {},
+				...exportedAt ? { exportedAt } : {},
+				...device ? { device } : {},
+				...deviceId ? { deviceId } : {}
+			};
+			if (parsed.config !== void 0) {
+				const cfgRes = validateConfigObject(parsed.config, currentConfig, locale);
+				if (cfgRes.ok) config = cfgRes.config;
+				else configErrors = cfgRes.errors;
+			}
+			continue;
+		}
+		firstNonEmptySeen = true;
+		try {
+			const revision = parseRevisionObject(parsed, msg);
+			rows.push({
+				kind: "intact",
+				line: lineNum,
+				revision
+			});
+		} catch (e) {
+			if (e instanceof LineProblem) errors.push({
+				line: lineNum,
+				message: e.message
+			});
+			else throw e;
+		}
+	}
+	return {
+		meta,
+		config,
+		configErrors,
+		rows,
+		errors
+	};
+}
+/**
+* Detects whether raw file text is a Sync NDJSON file (`.jsonl`), a standalone Config JSON file, or a Spreadsheet CSV file.
+*/
+function detectImportFormat(fileName, text) {
+	const stripped = (text.startsWith(BOM) ? text.slice(1) : text).trimStart();
+	const lower = fileName.toLowerCase();
+	if (stripped.startsWith("{")) {
+		const firstNl = stripped.indexOf("\n");
+		const firstLine = (firstNl === -1 ? stripped : stripped.slice(0, firstNl)).trim();
+		try {
+			const obj = JSON.parse(firstLine);
+			if (isObj(obj)) {
+				if (obj.type === "meta" || typeof obj.revisionId === "string") return "sync-jsonl";
+				if ("catalog" in obj || obj.v === 1) return "config-json";
+			}
+		} catch {
+			try {
+				const full = JSON.parse(stripped);
+				if (isObj(full) && ("catalog" in full || full.v === 1)) return "config-json";
+			} catch {}
+		}
+		if (lower.endsWith(".json") && !lower.endsWith(".jsonl")) return "config-json";
+		return "sync-jsonl";
+	}
+	if (lower.endsWith(".jsonl") || lower.endsWith(".ndjson")) return "sync-jsonl";
+	if (lower.endsWith(".json")) return "config-json";
+	return "csv";
 }
 // packages/core/src/app/catalog-edit.ts
 /**
@@ -3925,356 +5661,6 @@ function catalogProblems(catalog, locale = "en") {
 	}
 	return problems;
 }
-// packages/core/src/app/format.ts
-var DAY_MS = 864e5;
-function utcDate(day) {
-	const [y, m, d] = day.split("-").map(Number);
-	return new Date(Date.UTC(y, m - 1, d));
-}
-function fromUtcDate(date) {
-	return date.toISOString().slice(0, 10);
-}
-function addDays(day, n) {
-	return fromUtcDate(new Date(utcDate(day).getTime() + n * DAY_MS));
-}
-/** Whole calendar days from `a` to `b`. Positive when `b` is later. */
-function daysBetween(a, b) {
-	return Math.round((utcDate(b).getTime() - utcDate(a).getTime()) / DAY_MS);
-}
-/** 0 for Monday through 6 for Sunday. */
-function weekdayIndex(day) {
-	return (utcDate(day).getUTCDay() + 6) % 7;
-}
-/** The Monday on or before `day`. */
-function weekStart(day) {
-	return addDays(day, -weekdayIndex(day));
-}
-/** True when `value` is a valid `YYYY-MM-DD` calendar date. */
-function isValidLocalDate(value) {
-	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-	if (!m) return false;
-	const y = Number(m[1]);
-	const mo = Number(m[2]);
-	const d = Number(m[3]);
-	const dt = new Date(Date.UTC(y, mo - 1, d));
-	return !Number.isNaN(dt.getTime()) && dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
-}
-/** Shifts `(year, monthIndex0)` by `delta` months across year boundaries. */
-function monthShift(year, monthIndex0, delta) {
-	const dt = new Date(Date.UTC(year, monthIndex0 + delta, 1));
-	return {
-		year: dt.getUTCFullYear(),
-		monthIndex0: dt.getUTCMonth()
-	};
-}
-/** Formats a month and year, such as "December 2026" or "2026年12月". */
-function formatMonthYear(year, monthIndex0, locale = "en") {
-	return getMessages(locale).format.formatMonthPeriod(String(year), monthIndex0);
-}
-/** Relative label compared to `nowDay`, or null when `day === nowDay`. */
-function relativeDayLabel(day, nowDay, locale = "en") {
-	const diff = daysBetween(day, nowDay);
-	const m = getMessages(locale);
-	if (diff === 0) return null;
-	if (diff === 1) return m.history.yesterday;
-	if (diff > 1) return m.format.daysAgo(diff);
-	return m.format.inDays(-diff);
-}
-function formatMinutesHHMM(totalMinutes) {
-	const clamped = Math.max(0, Math.min(1439, totalMinutes));
-	return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
-}
-/** First wall-clock minute on `day` at or after `startMinutes` that exists in local time (skipping DST spring-forward gaps), or earlier on `day` if none follow. */
-function firstValidTimeOnDay(day, startMinutes) {
-	const clamped = Math.max(0, Math.min(1439, startMinutes));
-	for (let m = clamped; m <= 1439; m++) {
-		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
-		if (dt) return dt;
-	}
-	for (let m = clamped - 1; m >= 0; m--) {
-		const dt = fromDateAndTime(day, formatMinutesHHMM(m));
-		if (dt) return dt;
-	}
-	return null;
-}
-/**
-* Sensible time pre-fill when logging on `day`: now when `day` is today,
-* `07:00` when the day has no Entries yet, or 5 minutes after the day's latest Entry.
-* Always stays on `day`, skipping non-existent DST spring-forward local times.
-*/
-function suggestedTimeForDay(day, existingEntries, now = /* @__PURE__ */ new Date()) {
-	var _firstValidTimeOnDay;
-	if (day === today(now)) return toLocalDateTime(now);
-	let maxMinutes = -1;
-	for (const e of existingEntries) {
-		if (localDate(e.performedAt) !== day) continue;
-		const parts = e.performedAt.slice(11, 16).split(":");
-		const hh = Number(parts[0]);
-		const mm = Number(parts[1]);
-		if (Number.isFinite(hh) && Number.isFinite(mm)) maxMinutes = Math.max(maxMinutes, hh * 60 + mm);
-	}
-	return (_firstValidTimeOnDay = firstValidTimeOnDay(day, maxMinutes < 0 ? 420 : Math.min(1439, maxMinutes + 5))) !== null && _firstValidTimeOnDay !== void 0 ? _firstValidTimeOnDay : toLocalDateTime(now);
-}
-/** Shifts a `YYYY-MM-DDTHH:MM` input string's time by `deltaMinutes`, clamped to that date (`00:00`–`23:59`). */
-function bumpInputTime(value, deltaMinutes) {
-	const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(value);
-	if (!m) return value;
-	const h = Number(m[2]);
-	const mi = Number(m[3]);
-	if (h < 0 || h > 23 || mi < 0 || mi > 59) return value;
-	const total = Math.max(0, Math.min(1439, h * 60 + mi + deltaMinutes));
-	return `${m[1]}T${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
-}
-/** Total timed minutes across a list of Entries, or null when none record time. */
-function dayTotalMinutes(entries, catalog) {
-	let total = null;
-	for (const e of entries) {
-		var _total;
-		const min = entryMinutes(e, catalog);
-		if (min !== null) total = ((_total = total) !== null && _total !== void 0 ? _total : 0) + min;
-	}
-	return total;
-}
-/** Short summary of a Practice's Defaults for Settings summaries. */
-function practiceDefaultSummary(practice, locale = "en") {
-	const visibleSteps = practice.steps.filter((s) => !s.hidden);
-	if (visibleSteps.length > 0) return getMessages(locale).settings.stepsCount(visibleSteps.length);
-	return summarizeValues(practice, defaultValues(practice), locale);
-}
-/** "Tue 8 Dec" (en) or "12月8日 周二" (zh-CN). */
-function formatDay(day, locale = "en") {
-	const d = utcDate(day);
-	return getMessages(locale).format.formatDay(d.getUTCDay(), d.getUTCDate(), d.getUTCMonth());
-}
-/** "Tuesday" and "8 December" (en), or "星期二" and "12月8日" (zh-CN). */
-function formatLongDay(day, locale = "en") {
-	const d = utcDate(day);
-	return getMessages(locale).format.formatLongDay(d.getUTCDay(), d.getUTCDate(), d.getUTCMonth());
-}
-/** "8 Dec 2026" (en) or "2026年12月8日" (zh-CN). */
-function formatDate(day, locale = "en") {
-	const d = utcDate(day);
-	return getMessages(locale).format.formatDate(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-}
-/** "Today", "Yesterday", or formatted day for History headings. */
-function dayLabel(day, now, locale = "en") {
-	const m = getMessages(locale);
-	if (day === now) return m.history.today;
-	if (day === addDays(now, -1)) return m.history.yesterday;
-	return formatDay(day, locale);
-}
-/** "06:10", the wall-clock time the Entry recorded. */
-function formatTime(t) {
-	return t.slice(11, 16);
-}
-/** "Tue 8 Dec 06:10" (en) or "12月8日 周二 06:10" (zh-CN). */
-function formatDateTime(t, locale = "en") {
-	return `${formatDay(localDate(t), locale)} ${formatTime(t)}`;
-}
-/** A UTC time shown in this device's offset, to the second. */
-function formatRecordedAt(t, locale = "en") {
-	const local = toLocalDateTime(new Date(t));
-	return `${formatDay(localDate(local), locale)} ${local.slice(11, 19)}`;
-}
-/** "2026-W50" as "Week 50, 2026" / "2026年 第 50 周"; "2026-12" as "December 2026" / "2026年12月". */
-function formatPeriod(period, locale = "en") {
-	const f = getMessages(locale).format;
-	const week = /^(\d{4})-W(\d{2})$/.exec(period);
-	if (week) return f.formatWeekPeriod(week[1], Number(week[2]));
-	const month = /^(\d{4})-(\d{2})$/.exec(period);
-	if (month) return f.formatMonthPeriod(month[1], Number(month[2]) - 1);
-	return period;
-}
-/** Formats total minutes for the EntryForm summary, such as "16 min 15 s" or "16 分 15 秒". */
-function formatMinutes(minutes, locale = "en") {
-	const totalSeconds = Math.round(minutes * 60);
-	const sign = totalSeconds < 0 ? "-" : "";
-	const abs = Math.abs(totalSeconds);
-	const whole = Math.floor(abs / 60);
-	const seconds = abs % 60;
-	return `${sign}${getMessages(locale).format.formatMinutes(whole, seconds)}`;
-}
-/** The value for an `<input type="datetime-local">`: the Entry's own wall-clock time. */
-function toInputValue(t) {
-	return t.slice(0, 16);
-}
-/** Splits a LocalDateTime into date (`YYYY-MM-DD`) and time (`HH:MM`) for Mini Program pickers. */
-function toDateAndTime(t) {
-	return {
-		date: t.slice(0, 10),
-		time: t.slice(11, 16)
-	};
-}
-/** Combines `YYYY-MM-DD` and `HH:MM` into a LocalDateTime in the runtime's local offset. */
-function fromDateAndTime(date, time) {
-	return fromInputValue(`${date}T${time}`);
-}
-/** Reads an `<input type="datetime-local">` value as this device's local time. Null when blank or invalid. */
-function fromInputValue(value) {
-	var _m$;
-	const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
-	if (!m) return null;
-	const y = Number(m[1]);
-	const mo = Number(m[2]);
-	const d = Number(m[3]);
-	const h = Number(m[4]);
-	const mi = Number(m[5]);
-	const s = Number((_m$ = m[6]) !== null && _m$ !== void 0 ? _m$ : 0);
-	const date = new Date(y, mo - 1, d, h, mi, s);
-	if (Number.isNaN(date.getTime()) || date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d || date.getHours() !== h || date.getMinutes() !== mi) return null;
-	return toLocalDateTime(date);
-}
-var EXPORT_DUE_DAYS = 7;
-function exportStatus(lastExportedAt, entryCount, now, locale = "en") {
-	const f = getMessages(locale).format;
-	if (lastExportedAt === null) return {
-		text: f.neverExported,
-		due: entryCount > 0
-	};
-	const days = Math.max(0, daysBetween(localDate(toLocalDateTime(new Date(lastExportedAt))), localDate(toLocalDateTime(now))));
-	return {
-		text: days === 0 ? f.lastExportedToday : f.lastExportedDaysAgo(days),
-		due: days >= 7
-	};
-}
-/** A device name made safe for a file name: "Anu's Phone" becomes "anu-s-phone". */
-function fileSlug(name) {
-	return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "device";
-}
-function logFileName(deviceName, day) {
-	return `practice-log-${fileSlug(deviceName)}-${day}.csv`;
-}
-function configFileName(day) {
-	return `practice-config-${day}.json`;
-}
-function plural(n, word, pluralWord = `${word}s`) {
-	return `${n} ${n === 1 ? word : pluralWord}`;
-}
-var UNIT_LABELS = getMessages("en").format.unitLabels;
-var ALL_UNITS = [
-	"cycles",
-	"repetitions",
-	"times",
-	"minutes",
-	"seconds",
-	"postures"
-];
-function unitLabel(unit, locale = "en") {
-	return getMessages(locale).format.unitLabels[unit];
-}
-function unitAmount(n, unit, locale = "en") {
-	return getMessages(locale).format.unitAmount(n, unit);
-}
-/** Finds the Catalog definitions a MeasureKey names. Undefined for a key the Catalog lacks. */
-function resolveMeasure(catalog, key) {
-	const parts = key.split("/");
-	const practice = findPractice(catalog, parts[0]);
-	if (!practice) return void 0;
-	if (parts.length === 2) {
-		const measure = practice.measures.find((m) => m.id === parts[1]);
-		return measure && {
-			practice,
-			step: void 0,
-			measure
-		};
-	}
-	if (parts.length === 3) {
-		const step = practice.steps.find((s) => s.id === parts[1]);
-		const measure = step === null || step === void 0 ? void 0 : step.measures.find((m) => m.id === parts[2]);
-		return measure && {
-			practice,
-			step,
-			measure
-		};
-	}
-}
-/** What a measure is called in words: "Naga Kriya", "Surya Kriya cycles", "Yogasanas seconds". */
-function measureLabel(catalog, key, locale = "en") {
-	const ref = resolveMeasure(catalog, key);
-	if (!ref) return key;
-	const { practice, step, measure } = ref;
-	const m = getMessages(locale);
-	const what = measure.kind === "done" ? m.common.done.toLowerCase() : unitLabel(measure.unit, locale).toLowerCase();
-	if (step) {
-		const stepName = displayStepName(practice.id, step, locale);
-		return step.measures.length > 1 ? `${stepName} ${what}` : stepName;
-	}
-	return `${displayPracticeName(practice, locale)} ${what}`;
-}
-/** A one-line summary of an Entry's values, such as "Slow 3 · Fast 6" or "65 postures · 15 s each". */
-function summarizeValues(practice, values, locale = "en") {
-	const m = getMessages(locale);
-	const parts = [];
-	for (const def of practice.measures) {
-		const v = values[measureKey(practice.id, def.id)];
-		if (v === void 0) continue;
-		if (def.kind === "done") parts.push(v ? m.common.done.toLowerCase() : m.common.notDone);
-		else {
-			const amt = unitAmount(v, def.unit, locale);
-			parts.push(def.multiplies ? m.format.unitEach(amt) : amt);
-		}
-	}
-	let doneCount = 0;
-	let doneTotal = 0;
-	for (const s of practice.steps) {
-		const stepName = displayStepName(practice.id, s, locale);
-		for (const def of s.measures) {
-			const v = values[measureKey(practice.id, def.id, s.id)];
-			if (v === void 0) continue;
-			if (def.kind === "done") {
-				doneTotal++;
-				if (v) doneCount++;
-			} else parts.push(s.measures.length > 1 ? `${stepName} ${unitAmount(v, def.unit, locale)}` : `${stepName} ${v}`);
-		}
-	}
-	if (doneTotal > 0) parts.push(m.format.stepsDoneSummary(doneCount, doneTotal));
-	return parts.join(" · ");
-}
-/**
-* `summarizeValues` for a Practice in the Catalog. A Practice this device's Catalog lacks
-* shows each value under its MeasureKey, so its Entries never look empty.
-*/
-function summarizeEntry(catalog, practiceId, values, locale = "en") {
-	const practice = findPractice(catalog, practiceId);
-	if (practice) return summarizeValues(practice, values, locale);
-	return Object.entries(values).map(([key, value]) => `${key} ${value}`).join(" · ");
-}
-function formatValue(catalog, field, value, locale) {
-	const m = getMessages(locale);
-	if (field === "practiceId") return displayPracticeNameById(catalog, value, locale);
-	if (field === "performedAt") return formatDateTime(value, locale);
-	if (field === "note") return `"${String(value)}"`;
-	if (field === "deleted") return value ? m.common.deleted.toLowerCase() : m.common.live;
-	const ref = resolveMeasure(catalog, field);
-	if ((ref === null || ref === void 0 ? void 0 : ref.measure.kind) === "done") return value ? m.common.done.toLowerCase() : m.common.notDone;
-	return String(value);
-}
-/** One FieldChange in words, using Catalog names: "Naga Kriya 8 → 6". */
-function describeChange(change, catalog, locale = "en") {
-	const m = getMessages(locale);
-	const { field, before, after } = change;
-	if (field === "deleted") return after ? m.common.deleted : m.common.restored;
-	const label = field === "performedAt" ? m.format.fieldTime : field === "note" ? m.format.fieldNote : field === "practiceId" ? m.format.fieldPractice : measureLabel(catalog, field, locale);
-	if (field === "note") {
-		if (!before) return after ? m.format.noteAdded(String(after)) : m.format.noteUnchanged;
-		if (!after) return m.format.noteRemoved;
-	}
-	if (before === null) return after === null ? m.format.fieldCleared(label) : `${label} ${formatValue(catalog, field, after, locale)}`;
-	if (after === null) return m.format.fieldRemoved(label);
-	return `${label} ${formatValue(catalog, field, before, locale)} → ${formatValue(catalog, field, after, locale)}`;
-}
-/**
-* The Mandala line on Stats, such as "Day 12 of 40" or "第 12 / 40 天". The day count never passes the
-* Mandala's length: an attempt that ran out of days with fewer met days says how many are left.
-*/
-function mandalaText(progress, locale = "en") {
-	const f = getMessages(locale).format;
-	if (progress.day === 0) return f.mandalaStarts(formatDate(progress.attemptStart, locale));
-	if (progress.complete) return f.mandalaComplete(progress.days);
-	if (progress.day <= progress.days) return f.mandalaDayOf(progress.day, progress.days, progress.restarts);
-	const left = progress.days - progress.met;
-	return f.mandalaPassed(progress.days, progress.met, left, progress.restarts);
-}
 // packages/core/src/app/ui-helpers.ts
 var HEATMAP_WEEKS = 26;
 /** Decimal places of `n` as written, such as 2 for 15.25 and 7 for 1e-7. */
@@ -4335,12 +5721,20 @@ function measureTotalAmount(catalog, key, sum, locale = "en") {
 	return unitAmount(sum, ref.measure.unit, locale);
 }
 /** Builds a Monday-first calendar grid covering the full weeks of `(year, monthIndex0)`. */
-function buildMonthCalendar(year, monthIndex0, todayDay, practiceEntries) {
-	const counts = /* @__PURE__ */ new Map();
-	for (const e of practiceEntries) {
-		var _counts$get;
-		const d = localDate(e.performedAt);
-		counts.set(d, ((_counts$get = counts.get(d)) !== null && _counts$get !== void 0 ? _counts$get : 0) + 1);
+function buildMonthCalendar(year, monthIndex0, todayDay, practiceEntriesOrCount) {
+	let getCount;
+	if (typeof practiceEntriesOrCount === "function") getCount = practiceEntriesOrCount;
+	else {
+		const counts = /* @__PURE__ */ new Map();
+		for (const e of practiceEntriesOrCount) {
+			var _counts$get;
+			const d = localDate(e.performedAt);
+			counts.set(d, ((_counts$get = counts.get(d)) !== null && _counts$get !== void 0 ? _counts$get : 0) + 1);
+		}
+		getCount = (day) => {
+			var _counts$get2;
+			return (_counts$get2 = counts.get(day)) !== null && _counts$get2 !== void 0 ? _counts$get2 : 0;
+		};
 	}
 	const pad2 = (n) => String(n).padStart(2, "0");
 	const firstOfMonth = `${year}-${pad2(monthIndex0 + 1)}-01`;
@@ -4350,7 +5744,6 @@ function buildMonthCalendar(year, monthIndex0, todayDay, practiceEntries) {
 	const totalDays = daysBetween(gridStart, addDays(weekStart(lastOfMonth), 6)) + 1;
 	const out = [];
 	for (let i = 0; i < totalDays; i++) {
-		var _counts$get2;
 		const day = addDays(gridStart, i);
 		const cellYear = Number(day.slice(0, 4));
 		const cellMonth = Number(day.slice(5, 7));
@@ -4360,7 +5753,7 @@ function buildMonthCalendar(year, monthIndex0, todayDay, practiceEntries) {
 			inMonth: cellYear === year && cellMonth === monthIndex0 + 1,
 			isToday: day === todayDay,
 			isFuture: day > todayDay,
-			existingCount: (_counts$get2 = counts.get(day)) !== null && _counts$get2 !== void 0 ? _counts$get2 : 0
+			existingCount: getCount(day)
 		});
 	}
 	return out;
@@ -4374,10 +5767,11 @@ function daysInRange(from, to, maxDays = 366) {
 	return out;
 }
 /** Days in `[from, to]` where `practiceId` has fewer than `targetPerDay` Entries. */
-function missedDaysInRange(from, to, practiceId, entries, targetPerDay = 1) {
+function missedDaysInRange(from, to, practiceId, entriesOrCount, targetPerDay = 1) {
 	const target = Math.max(1, targetPerDay);
+	if (typeof entriesOrCount === "function") return daysInRange(from, to).filter((d) => entriesOrCount(d) < target);
 	const counts = /* @__PURE__ */ new Map();
-	for (const e of entries) {
+	for (const e of entriesOrCount) {
 		var _counts$get3;
 		if (e.practiceId !== practiceId) continue;
 		const d = localDate(e.performedAt);
@@ -4423,57 +5817,83 @@ function firstWarmupWarning(drafts, existing, locale = "en") {
 }
 // packages/core/src/app/controller.ts
 async function loadSnapshot(store, defaultLocale) {
-	const [revisions, config, device, storedLocale] = await Promise.all([
+	const [revisions, config, device, storedLocale, cursor] = await Promise.all([
 		store.allRevisions(),
 		store.getConfig(),
 		store.getDevice(),
-		store.getLocale()
+		store.getLocale(),
+		store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)
 	]);
+	const index = buildLogIndex(revisions, config.catalog);
 	return {
 		store,
-		revisions,
+		index,
+		revisionVersion: index.version,
+		syncCursor: cursor !== null && cursor !== void 0 ? cursor : revisions.length,
 		config,
 		device,
 		locale: storedLocale !== null && storedLocale !== void 0 ? storedLocale : defaultLocale
 	};
 }
-function createPracticeController(data, set, io) {
-	const { store, revisions, config, device, locale } = data;
+function createPracticeController(data, set, io, getSnapshot) {
+	const { store, index, config, device, locale } = data;
+	const latestSnapshot = () => getSnapshot ? getSnapshot() : data;
 	const ctxFor = (d) => {
+		var _d$lastSyncAt;
 		if (!d) throw new Error("Name this device before logging.");
+		const lastTs = (_d$lastSyncAt = d.lastSyncAt) !== null && _d$lastSyncAt !== void 0 ? _d$lastSyncAt : d.lastExportedAt;
+		const minMs = lastTs ? Date.parse(lastTs) + 1 : 0;
 		return {
-			now: /* @__PURE__ */ new Date(),
+			now: new Date(Math.max(Date.now(), minMs)),
 			device: d.deviceName,
 			deviceId: d.deviceId
 		};
 	};
-	const history = (entryId) => revisions.filter((r) => r.entryId === entryId);
-	const winners = winningRevisions(revisions);
-	const liveEntries = entriesFromWinners(winners);
-	const conflicts = findConflicts(revisions);
+	const reloadIndex = async (catalog = latestSnapshot().config.catalog) => {
+		const [revisions, cursor] = await Promise.all([store.allRevisions(), store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)]);
+		const fresh = buildLogIndex(revisions, catalog);
+		set({
+			index: fresh,
+			revisionVersion: fresh.version,
+			syncCursor: cursor !== null && cursor !== void 0 ? cursor : revisions.length
+		});
+		return fresh;
+	};
 	const reviseEntries = async (entryIds, build) => {
 		var _await$store$getDevic;
 		const latestDevice = (_await$store$getDevic = await store.getDevice()) !== null && _await$store$getDevic !== void 0 ? _await$store$getDevic : device;
-		const writeCtx = ctxFor(latestDevice);
+		if (!latestDevice) throw new Error("Name this device before logging.");
+		const cursorBefore = latestSnapshot().syncCursor;
 		let result;
 		try {
-			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, writeCtx));
+			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, ctxFor(latestDevice)));
 		} catch (err) {
 			try {
-				set({ revisions: await store.allRevisions() });
+				await reloadIndex();
 			} catch {}
 			throw err;
 		}
+		const delta = store.revisionsSinceCursor ? await store.revisionsSinceCursor(cursorBefore) : null;
+		const live = latestSnapshot();
+		if (delta && delta.revisions.length > 0) live.index.applyRevisions(delta.revisions);
+		live.index.applyRevisions(result);
+		const nextCursor = delta ? Math.max(live.syncCursor, delta.cursor) : live.index.revisionCount;
 		set({
-			revisions: await store.allRevisions(),
-			...latestDevice && latestDevice !== device ? { device: latestDevice } : {}
+			index: live.index,
+			revisionVersion: live.index.version,
+			syncCursor: nextCursor,
+			...latestDevice !== device ? { device: latestDevice } : {}
 		});
 		return result;
 	};
 	const reviseEntry = async (entryIds, build) => (await reviseEntries(entryIds, (historyOf, writeCtx) => [build(historyOf, writeCtx)]))[0];
 	const saveConfig = async (next) => {
 		await store.setConfig(next);
-		set({ config: next });
+		if (next.catalog !== index.catalog) index.setCatalog(next.catalog);
+		set({
+			config: next,
+			revisionVersion: index.version
+		});
 	};
 	const setDevice = async (next) => {
 		await store.setDevice(next);
@@ -4483,17 +5903,48 @@ function createPracticeController(data, set, io) {
 		await store.setLocale(next);
 		set({ locale: next });
 	};
+	const planConfigImportText = (fileName, text, baseConfig = config) => {
+		const result = parseConfigJson(text, baseConfig, locale);
+		return result.ok ? {
+			ok: true,
+			fileName,
+			config: result.config,
+			lines: diffConfig(baseConfig, result.config, locale)
+		} : {
+			ok: false,
+			fileName,
+			errors: result.errors
+		};
+	};
 	return {
-		revisions,
+		index,
+		get revisions() {
+			return index.revisions;
+		},
 		config,
 		device,
 		locale,
-		currentEntries: liveEntries,
-		winners,
-		conflicts,
-		openConflicts: conflicts.filter((c) => c.losing.length > 0),
-		duplicates: findDuplicates(revisions, liveEntries),
-		history,
+		get currentEntries() {
+			return index.currentEntries;
+		},
+		get winners() {
+			return index.winners;
+		},
+		get conflicts() {
+			return index.conflicts;
+		},
+		get openConflicts() {
+			return index.openConflicts;
+		},
+		get duplicates() {
+			return index.duplicates;
+		},
+		get pendingDeltaCount() {
+			if (!(device === null || device === void 0 ? void 0 : device.lastSyncAt)) return 0;
+			if (device.lastSyncCursor !== void 0 && device.lastSyncCursor !== null) return Math.max(0, data.syncCursor - device.lastSyncCursor);
+			return index.countRevisionsSince(device.lastSyncAt);
+		},
+		history: (entryId) => index.history(entryId),
 		logEntry: (draft) => reviseEntry([], (_historyOf, writeCtx) => createEntry(draft, writeCtx)),
 		logEntries: async (drafts) => {
 			if (drafts.length === 0) return [];
@@ -4532,34 +5983,90 @@ function createPracticeController(data, set, io) {
 			await setDevice({
 				deviceName: trimmed,
 				deviceId: (_latest$deviceId = latest === null || latest === void 0 ? void 0 : latest.deviceId) !== null && _latest$deviceId !== void 0 ? _latest$deviceId : newDeviceId(),
-				lastExportedAt: (_latest$lastExportedA = latest === null || latest === void 0 ? void 0 : latest.lastExportedAt) !== null && _latest$lastExportedA !== void 0 ? _latest$lastExportedA : null
+				lastExportedAt: (_latest$lastExportedA = latest === null || latest === void 0 ? void 0 : latest.lastExportedAt) !== null && _latest$lastExportedA !== void 0 ? _latest$lastExportedA : null,
+				...(latest === null || latest === void 0 ? void 0 : latest.lastSyncAt) !== void 0 ? { lastSyncAt: latest.lastSyncAt } : {},
+				...(latest === null || latest === void 0 ? void 0 : latest.lastSyncCursor) !== void 0 ? { lastSyncCursor: latest.lastSyncCursor } : {}
 			});
 		},
 		setLocale,
-		exportLog: async () => {
+		exportSync: async (options = {}) => {
 			var _activeDevice$deviceN;
+			const now = /* @__PURE__ */ new Date();
+			const exportedAt = now.toISOString();
+			const [latestConfig, latestDevice] = await Promise.all([store.getConfig(), store.getDevice()]);
+			const activeDevice = latestDevice !== null && latestDevice !== void 0 ? latestDevice : device;
+			const hasV2Cursor = Boolean(activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.lastSyncAt);
+			const useDelta = options.mode === "delta" && hasV2Cursor;
+			const sinceAt = useDelta ? activeDevice.lastSyncAt : void 0;
+			const sinceCursor = useDelta ? activeDevice.lastSyncCursor : void 0;
+			let revisionsToExport;
+			let exportedCursor;
+			if (store.snapshotForSync) {
+				const snap = await store.snapshotForSync(useDelta ? sinceCursor : void 0);
+				revisionsToExport = snap.revisions;
+				exportedCursor = snap.cursor;
+			} else if (sinceAt) {
+				const all = await store.allRevisions();
+				revisionsToExport = all.filter((r) => r.recordedAt > sinceAt);
+				exportedCursor = all.length;
+			} else {
+				revisionsToExport = await store.allRevisions();
+				exportedCursor = revisionsToExport.length;
+			}
+			const mode = useDelta ? "delta" : "full";
+			const content = encodeSyncJsonl(revisionsToExport, latestConfig, {
+				mode,
+				exportedAt,
+				...activeDevice ? {
+					device: activeDevice.deviceName,
+					deviceId: activeDevice.deviceId
+				} : {},
+				...sinceAt ? { since: sinceAt } : {}
+			});
+			const payload = {
+				fileName: syncFileName((_activeDevice$deviceN = activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.deviceName) !== null && _activeDevice$deviceN !== void 0 ? _activeDevice$deviceN : "", today(now), mode === "delta"),
+				content,
+				mimeType: "application/x-ndjson;charset=utf-8",
+				mode,
+				revisionCount: revisionsToExport.length
+			};
+			await io.saveFile(payload);
+			if (activeDevice) {
+				const updated = {
+					...activeDevice,
+					lastExportedAt: exportedAt,
+					lastSyncAt: exportedAt,
+					lastSyncCursor: exportedCursor
+				};
+				await store.setDevice(updated);
+				set({
+					device: updated,
+					syncCursor: Math.max(latestSnapshot().syncCursor, exportedCursor)
+				});
+			}
+			return payload;
+		},
+		exportLog: async (options = {}) => {
+			var _activeDevice$deviceN2;
 			const now = /* @__PURE__ */ new Date();
 			const [latestRevisions, latestConfig, latestDevice] = await Promise.all([
 				store.allRevisions(),
 				store.getConfig(),
 				store.getDevice()
 			]);
+			const live = latestSnapshot();
+			if (latestRevisions.length !== live.index.revisionCount) {
+				live.index.applyRevisions(latestRevisions);
+				set({ revisionVersion: live.index.version });
+			}
 			const activeDevice = latestDevice !== null && latestDevice !== void 0 ? latestDevice : device;
-			const csv = await encodeLogCsv(latestRevisions, latestConfig.catalog, locale);
+			const csv = encodeLogCsv(live.index.entriesInDateRange(options.from, options.to), latestConfig.catalog, locale);
 			const payload = {
-				fileName: logFileName((_activeDevice$deviceN = activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.deviceName) !== null && _activeDevice$deviceN !== void 0 ? _activeDevice$deviceN : "", today(now)),
+				fileName: logFileName((_activeDevice$deviceN2 = activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.deviceName) !== null && _activeDevice$deviceN2 !== void 0 ? _activeDevice$deviceN2 : "", today(now)),
 				content: csv,
 				mimeType: "text/csv;charset=utf-8"
 			};
 			await io.saveFile(payload);
-			if (activeDevice) {
-				const updated = {
-					...activeDevice,
-					lastExportedAt: now.toISOString()
-				};
-				await store.setDevice(updated);
-				set({ device: updated });
-			}
 			return payload;
 		},
 		exportConfig: async () => {
@@ -4572,16 +6079,55 @@ function createPracticeController(data, set, io) {
 			await io.saveFile(payload);
 			return payload;
 		},
-		planLogImportBytes: async (fileName, bytes) => {
+		planImportBytes: async (fileName, bytes) => {
 			const { text, windows1252Lines } = decodeFileBytes(bytes);
-			const [local, latestConfig, latestDevice] = await Promise.all([
+			const format = detectImportFormat(fileName, text);
+			if (format === "config-json") {
+				const latestConfig = await store.getConfig();
+				return {
+					kind: "config",
+					preview: planConfigImportText(fileName, text, latestConfig)
+				};
+			}
+			const [local, latestConfig, latestDevice, cursor] = await Promise.all([
 				store.allRevisions(),
 				store.getConfig(),
-				store.getDevice()
+				store.getDevice(),
+				store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)
 			]);
-			const parsed = await parseLogCsv(text, latestConfig.catalog, locale);
+			const live = latestSnapshot();
+			if (local.length !== live.index.revisionCount) {
+				live.index.applyRevisions(local);
+				set({
+					revisionVersion: live.index.version,
+					syncCursor: cursor !== null && cursor !== void 0 ? cursor : local.length
+				});
+			}
 			const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
+			if (format === "sync-jsonl") {
+				var _parsed$config$catalo, _parsed$config;
+				const parsed = parseSyncJsonl(text, latestConfig, locale);
+				const plan = planImport(local, parsed, (_parsed$config$catalo = (_parsed$config = parsed.config) === null || _parsed$config === void 0 ? void 0 : _parsed$config.catalog) !== null && _parsed$config$catalo !== void 0 ? _parsed$config$catalo : latestConfig.catalog, writeCtx, locale);
+				const hasConfigDiff = parsed.config !== null && !configsEqual(latestConfig, parsed.config);
+				const configLines = parsed.config ? diffConfig(latestConfig, parsed.config, locale) : [];
+				return {
+					kind: "sync",
+					fileName,
+					meta: parsed.meta,
+					parsed,
+					plan,
+					config: parsed.config,
+					configLines,
+					hasConfigDiff,
+					configBasis: JSON.stringify(configToJsonObject(latestConfig)),
+					configErrors: parsed.configErrors,
+					errors: parsed.errors,
+					basis: local.length
+				};
+			}
+			const parsed = parseLogCsv(text, latestConfig.catalog, locale);
 			return {
+				kind: "csv",
 				fileName,
 				windows1252Lines,
 				parsed,
@@ -4590,46 +6136,105 @@ function createPracticeController(data, set, io) {
 				basis: local.length
 			};
 		},
-		applyLogImport: async (preview) => {
-			const saved = await store.addRevisionsIfUnchanged(preview.basis, [...preview.plan.incoming, ...preview.plan.spreadsheetEdits]);
-			const [local, latestConfig, latestDevice] = await Promise.all([
-				store.allRevisions(),
-				store.getConfig(),
-				store.getDevice()
-			]);
+		applyLogImport: async (preview, options = {}) => {
+			var _nextCursor;
+			const toAdd = [...preview.plan.incoming, ...preview.plan.spreadsheetEdits];
+			const wantsConfig = Boolean(preview.kind === "sync" && options.applyConfig && preview.config && preview.hasConfigDiff);
+			const replan = async () => {
+				const [local, latestConfig, latestDevice, cursor] = await Promise.all([
+					store.allRevisions(),
+					store.getConfig(),
+					store.getDevice(),
+					store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)
+				]);
+				const freshIndex = buildLogIndex(local, latestConfig.catalog);
+				set({
+					index: freshIndex,
+					revisionVersion: freshIndex.version,
+					syncCursor: cursor !== null && cursor !== void 0 ? cursor : local.length,
+					config: latestConfig,
+					...latestDevice ? { device: latestDevice } : {}
+				});
+				const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
+				if (preview.kind === "sync") {
+					var _preview$config$catal, _preview$config;
+					const effectiveCatalog = (_preview$config$catal = (_preview$config = preview.config) === null || _preview$config === void 0 ? void 0 : _preview$config.catalog) !== null && _preview$config$catal !== void 0 ? _preview$config$catal : latestConfig.catalog;
+					const hasConfigDiff = preview.config !== null && !configsEqual(latestConfig, preview.config);
+					const configLines = preview.config ? diffConfig(latestConfig, preview.config, locale) : [];
+					return { replanned: {
+						...preview,
+						configLines,
+						hasConfigDiff,
+						configBasis: JSON.stringify(configToJsonObject(latestConfig)),
+						plan: planImport(local, preview.parsed, effectiveCatalog, writeCtx, locale),
+						basis: local.length
+					} };
+				}
+				return { replanned: {
+					...preview,
+					plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
+					basis: local.length
+				} };
+			};
+			let saved = 0;
+			let configUpdated = false;
+			let nextCursor;
+			if (toAdd.length > 0 || wantsConfig) {
+				if (store.commitImport) {
+					const commitRes = await store.commitImport({
+						basis: preview.basis,
+						revisions: toAdd,
+						...wantsConfig && preview.kind === "sync" && preview.config ? { configUpdate: {
+							expectedConfigJson: preview.configBasis,
+							nextConfig: preview.config
+						} } : {}
+					});
+					if (!commitRes.ok) return replan();
+					saved = commitRes.saved;
+					configUpdated = commitRes.configUpdated;
+					nextCursor = commitRes.cursor;
+				} else {
+					if (wantsConfig && preview.kind === "sync") {
+						const latestConfig = await store.getConfig();
+						if (JSON.stringify(configToJsonObject(latestConfig)) !== preview.configBasis) return replan();
+					}
+					if (toAdd.length > 0) {
+						const res = await store.addRevisionsIfUnchanged(preview.basis, toAdd);
+						if (res === null) return replan();
+						saved = res;
+					}
+					if (wantsConfig && preview.kind === "sync" && preview.config) {
+						await store.setConfig(preview.config);
+						configUpdated = true;
+					}
+				}
+			}
+			const live = latestSnapshot();
+			if (toAdd.length > 0) live.index.applyRevisions(toAdd);
+			if (configUpdated && preview.kind === "sync" && preview.config) {
+				if (preview.config.catalog !== live.index.catalog) live.index.setCatalog(preview.config.catalog);
+			}
 			set({
-				revisions: local,
-				config: latestConfig,
-				...latestDevice ? { device: latestDevice } : {}
+				index: live.index,
+				revisionVersion: live.index.version,
+				syncCursor: (_nextCursor = nextCursor) !== null && _nextCursor !== void 0 ? _nextCursor : live.index.revisionCount,
+				...configUpdated && preview.kind === "sync" && preview.config ? { config: preview.config } : {}
 			});
-			if (saved !== null) return { saved };
-			const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
-			return { replanned: {
-				...preview,
-				plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
-				basis: local.length
-			} };
-		},
-		planConfigImportText: (fileName, text) => {
-			const result = parseConfigJson(text, config, locale);
-			return result.ok ? {
-				ok: true,
-				fileName,
-				config: result.config,
-				lines: diffConfig(config, result.config, locale)
-			} : {
-				ok: false,
-				fileName,
-				errors: result.errors
+			return {
+				saved,
+				configUpdated
 			};
 		},
+		planConfigImportText: (fileName, text) => planConfigImportText(fileName, text, config),
 		applyConfigImport: saveConfig
 	};
 }
 exports.ALL_UNITS = ALL_UNITS;
+exports.CSV_COLUMNS = CSV_COLUMNS;
 exports.EN_MESSAGES = EN_MESSAGES;
 exports.EXPORT_DUE_DAYS = EXPORT_DUE_DAYS;
 exports.HEATMAP_WEEKS = HEATMAP_WEEKS;
+exports.LogIndex = LogIndex;
 exports.SEED_CATALOG = SEED_CATALOG;
 exports.SEED_CONFIG = SEED_CONFIG;
 exports.SUPPORTED_LOCALES = SUPPORTED_LOCALES;
@@ -4643,12 +6248,16 @@ exports.answerDuplicate = answerDuplicate;
 exports.base32 = base32;
 exports.beats = beats;
 exports.buildHeatmapMonthLabels = buildHeatmapMonthLabels;
+exports.buildLogIndex = buildLogIndex;
 exports.buildMonthCalendar = buildMonthCalendar;
 exports.bumpInputTime = bumpInputTime;
 exports.canAddStep = canAddStep;
 exports.canTurnBackOn = canTurnBackOn;
 exports.catalogProblems = catalogProblems;
 exports.configFileName = configFileName;
+exports.configToJsonObject = configToJsonObject;
+exports.configsEqual = configsEqual;
+exports.conflictsForEntry = conflictsForEntry;
 exports.createEntry = createEntry;
 exports.createPracticeController = createPracticeController;
 exports.currentEntries = currentEntries;
@@ -4664,6 +6273,7 @@ exports.defaultValues = defaultValues;
 exports.deleteEntry = deleteEntry;
 exports.describeChange = describeChange;
 exports.describeHeatmapCell = describeHeatmapCell;
+exports.detectImportFormat = detectImportFormat;
 exports.diffConfig = diffConfig;
 exports.displayGroupName = displayGroupName;
 exports.displayPracticeName = displayPracticeName;
@@ -4673,12 +6283,15 @@ exports.displayStepName = displayStepName;
 exports.editEntry = editEntry;
 exports.encodeConfigJson = encodeConfigJson;
 exports.encodeLogCsv = encodeLogCsv;
+exports.encodeRevisionLine = encodeRevisionLine;
+exports.encodeSyncJsonl = encodeSyncJsonl;
 exports.encodeUtf8 = encodeUtf8;
 exports.endRoutine = endRoutine;
 exports.entriesByDay = entriesByDay;
 exports.entriesFromWinners = entriesFromWinners;
 exports.entryIdFromText = entryIdFromText;
 exports.entryMinutes = entryMinutes;
+exports.entryMinutesForPractice = entryMinutesForPractice;
 exports.exportStatus = exportStatus;
 exports.fileSlug = fileSlug;
 exports.findConflicts = findConflicts;
@@ -4694,6 +6307,7 @@ exports.formatMonthYear = formatMonthYear;
 exports.formatPeriod = formatPeriod;
 exports.formatRecordedAt = formatRecordedAt;
 exports.formatTime = formatTime;
+exports.formatValuesCell = formatValuesCell;
 exports.fromDateAndTime = fromDateAndTime;
 exports.fromInputValue = fromInputValue;
 exports.getMessages = getMessages;
@@ -4716,6 +6330,7 @@ exports.localizeCatalog = localizeCatalog;
 exports.logFileName = logFileName;
 exports.mandalaProgress = mandalaProgress;
 exports.mandalaText = mandalaText;
+exports.matchPracticesByName = matchPracticesByName;
 exports.matchSeedPracticeByName = matchSeedPracticeByName;
 exports.measureKey = measureKey;
 exports.measureLabel = measureLabel;
@@ -4732,6 +6347,10 @@ exports.normalizeNote = normalizeNote;
 exports.parseAllowed = parseAllowed;
 exports.parseConfigJson = parseConfigJson;
 exports.parseLogCsv = parseLogCsv;
+exports.parsePerformedAt = parsePerformedAt;
+exports.parseRecordedAt = parseRecordedAt;
+exports.parseRevisionObject = parseRevisionObject;
+exports.parseSyncJsonl = parseSyncJsonl;
 exports.pickablePractices = pickablePractices;
 exports.planBackfillDrafts = planBackfillDrafts;
 exports.planImport = planImport;
@@ -4743,7 +6362,6 @@ exports.randomBytes = randomBytes;
 exports.relativeDayLabel = relativeDayLabel;
 exports.resolveMeasure = resolveMeasure;
 exports.restoreRevision = restoreRevision;
-exports.revisionChecksum = revisionChecksum;
 exports.routinesOnDay = routinesOnDay;
 exports.sameContent = sameContent;
 exports.seedGroupDefaultName = seedGroupDefaultName;
@@ -4756,6 +6374,7 @@ exports.streak = streak;
 exports.suggestedTimeForDay = suggestedTimeForDay;
 exports.summarizeEntry = summarizeEntry;
 exports.summarizeValues = summarizeValues;
+exports.syncFileName = syncFileName;
 exports.toDateAndTime = toDateAndTime;
 exports.toInputValue = toInputValue;
 exports.toLocalDateTime = toLocalDateTime;
@@ -4769,6 +6388,7 @@ exports.updateGroup = updateGroup;
 exports.updateMeasure = updateMeasure;
 exports.updatePractice = updatePractice;
 exports.updateStep = updateStep;
+exports.validateConfigObject = validateConfigObject;
 exports.warmupWarning = warmupWarning;
 exports.weekStart = weekStart;
 exports.weekdayIndex = weekdayIndex;

@@ -2,7 +2,6 @@ import { useState } from 'react'
 import {
 	addDays,
 	buildHeatmapMonthLabels,
-	dayTotalMinutes,
 	describeHeatmapCell,
 	displayPracticeName,
 	displayPracticeNameById,
@@ -10,20 +9,15 @@ import {
 	formatDate,
 	formatDay,
 	formatPeriod,
-	heatmap,
 	HEATMAP_WEEKS,
 	heatmapLevel,
 	isCurrentOn,
 	isoWeek,
-	localDate,
-	mandalaProgress,
 	mandalaText,
 	measureTotalAmount,
 	measureTotalName,
 	practiceMeasureKeys,
-	streak,
 	today,
-	totals,
 	weekStart,
 	type Catalog,
 	type HeatmapCell,
@@ -37,25 +31,30 @@ import { useApp } from '../state'
 import { useNow } from '../clock'
 
 export function Stats() {
-	const { config, currentEntries, locale, messages } = useApp()
+	const { config, index, locale, messages } = useApp()
 	const day = today(useNow())
-	const practicesWithEntries = config.catalog.practices.filter((p) => currentEntries.some((e) => e.practiceId === p.id))
+	const practicesWithEntries = config.catalog.practices.filter((p) => index.practiceCount(p.id) > 0)
 	const streaks = practicesWithEntries
-		.map((p) => ({ practice: p, days: streak(currentEntries, p.id, day) }))
+		.map((p) => ({ practice: p, days: index.streak(p.id, day) }))
 		.sort((a, b) => b.days - a.days)
 	const mandalas = config.routines.filter((r) => isCurrentOn(r, day) && r.mandala)
 
-	const activeDayCount = new Set(currentEntries.map((e) => localDate(e.performedAt))).size
-	const totalMinutesAll = dayTotalMinutes(currentEntries, config.catalog)
+	const weekly = index.totals('week')
+	const monthly = index.totals('month')
+	const activeDayCount = index.dayCount
+	let totalMinutesAll: number | null = null
+	for (const row of monthly) {
+		if (row.minutes !== null) totalMinutesAll = (totalMinutesAll ?? 0) + row.minutes
+	}
 
 	return (
 		<div className="screen" data-testid="screen-stats">
 			<ScreenHeader title={messages.stats.title} />
 
-			{currentEntries.length > 0 && (
+			{index.liveCount > 0 && (
 				<div className="kpi-grid" data-testid="stats-kpis">
 					<div className="kpi-card">
-						<span className="kpi-val">{currentEntries.length}</span>
+						<span className="kpi-val">{index.liveCount}</span>
 						<span className="kpi-label">{messages.stats.overviewEntries}</span>
 					</div>
 					<div className="kpi-card">
@@ -82,7 +81,7 @@ export function Stats() {
 				<Section title={messages.stats.mandalasSection}>
 					<ul className="mandala-list">
 						{mandalas.map((routine) => {
-							const progress = mandalaProgress(currentEntries, routine, day)
+							const progress = index.mandalaProgress(routine, day)
 							if (!progress) return null
 							const name = displayPracticeNameById(config.catalog, routine.practiceId, locale)
 							const text = mandalaText(progress, locale)
@@ -136,16 +135,10 @@ export function Stats() {
 			</Section>
 
 			<Section title={messages.stats.lastWeeksSection(HEATMAP_WEEKS)}>
-				<Heatmap cells={heatmap(currentEntries, config.routines, addDays(weekStart(day), -7 * (HEATMAP_WEEKS - 1)), day)} today={day} />
+				<Heatmap cells={index.heatmap(config.routines, addDays(weekStart(day), -7 * (HEATMAP_WEEKS - 1)), day)} today={day} />
 			</Section>
 
-			<Totals
-				catalog={config.catalog}
-				entriesExist={currentEntries.length > 0}
-				weekly={totals(currentEntries, config.catalog, 'week')}
-				monthly={totals(currentEntries, config.catalog, 'month')}
-				day={day}
-			/>
+			<Totals catalog={config.catalog} entriesExist={index.liveCount > 0} weekly={weekly} monthly={monthly} day={day} />
 		</div>
 	)
 }

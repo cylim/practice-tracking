@@ -269,8 +269,12 @@ export function fileSlug(name: string): string {
 	return slug || 'device'
 }
 
+export function syncFileName(deviceName: string, day: LocalDate, delta = false): string {
+	return `practice-sync-${fileSlug(deviceName)}-${day}${delta ? '-delta' : ''}.jsonl`
+}
+
 export function logFileName(deviceName: string, day: LocalDate): string {
-	return `practice-log-${fileSlug(deviceName)}-${day}.csv`
+	return `practice-entries-${fileSlug(deviceName)}-${day}.csv`
 }
 
 export function configFileName(day: LocalDate): string {

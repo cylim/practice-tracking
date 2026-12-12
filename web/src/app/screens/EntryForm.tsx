@@ -12,7 +12,6 @@ import {
 	displayStepName,
 	entryMinutes,
 	findPractice,
-	firstWarmupWarning,
 	formatDate,
 	formatDateTime,
 	formatDay,
@@ -34,7 +33,6 @@ import {
 	toInputValue,
 	toLocalDateTime,
 	unitLabel,
-	warmupWarning,
 	type Entry,
 	type EntryDraft,
 	type LocalDate,
@@ -66,8 +64,9 @@ import { useToast } from '../toast'
 type FormRoute = Extract<Route, { screen: 'new-entry' | 'edit-entry' }>
 
 export function EntryForm({ route }: { route: FormRoute }) {
-	const { config, currentEntries, messages } = useApp()
-	const entry = route.screen === 'edit-entry' ? currentEntries.find((e) => e.entryId === route.entryId) : undefined
+	const { config, index, messages } = useApp()
+	const winner = route.screen === 'edit-entry' ? index.winners.get(route.entryId) : undefined
+	const entry = winner && !winner.deleted ? (winner as Entry) : undefined
 	const todayDay = today()
 	const defaultPracticeId =
 		config.routines.find((r) => isCurrentOn(r, todayDay) && pickablePractices(config.catalog).some((p) => p.id === r.practiceId))?.practiceId ??
@@ -196,7 +195,7 @@ function EntryFormBody({
 	const [mode, setMode] = useState<NewEntryMode>(entry ? 'single' : initialMode)
 	const [originalTime] = useState<LocalDateTime>(() => {
 		if (entry) return entry.performedAt
-		if (initialDay) return suggestedTimeForDay(initialDay, app.currentEntries)
+		if (initialDay) return suggestedTimeForDay(initialDay, app.index.dayEntries(initialDay))
 		return toLocalDateTime(new Date())
 	})
 	const [practiceId, setPracticeId] = useState<PracticeId>(initialPractice.id)
@@ -245,15 +244,14 @@ function EntryFormBody({
 			? messages.entryForm.batchInvalidTimesError(batchInvalid.length, `${formatDate(batchInvalid[0]!.day, locale)} ${batchInvalid[0]!.time}`)
 			: null
 	const singleDraft: EntryDraft | null = performedAt ? { practiceId, performedAt, values, note: note.trim() } : null
-	const others = entry ? app.currentEntries.filter((e) => e.entryId !== entry.entryId) : app.currentEntries
-	const warning = mode === 'batch' ? firstWarmupWarning(batchDrafts, others, locale) : singleDraft ? warmupWarning(singleDraft, others, locale) : null
+	const batchWarning = mode === 'batch' ? batchDrafts.reduce<string | null>((w, d) => w ?? app.index.warmupWarning(d, locale), null) : null
+	const warning = mode === 'batch' ? batchWarning : singleDraft ? app.index.warmupWarning(singleDraft, locale, entry?.entryId) : null
 	const minutes = entryMinutes({ practiceId, values }, catalog)
 
-	const practiceEntries = app.currentEntries.filter((e) => e.practiceId === practiceId)
-	const existingDaySet = new Set(practiceEntries.map((e) => localDate(e.performedAt)))
-	const overlapCount = sortedSelectedDays.filter((d) => existingDaySet.has(d)).length
-	const calendarCells = buildMonthCalendar(calMonth.year, calMonth.monthIndex0, todayDay, practiceEntries)
-	const singleCalendarCells = openPicker === 'date' ? buildMonthCalendar(singleCalMonth.year, singleCalMonth.monthIndex0, todayDay, practiceEntries) : []
+	const practiceDayCount = (day: LocalDate) => app.index.dayCountForPractice(practiceId, day)
+	const overlapCount = sortedSelectedDays.filter((d) => practiceDayCount(d) > 0).length
+	const calendarCells = buildMonthCalendar(calMonth.year, calMonth.monthIndex0, todayDay, practiceDayCount)
+	const singleCalendarCells = openPicker === 'date' ? buildMonthCalendar(singleCalMonth.year, singleCalMonth.monthIndex0, todayDay, practiceDayCount) : []
 	const currentMonthStart = initialMonth(undefined, todayDay)
 	const canNextMonth = calMonth.year < currentMonthStart.year || (calMonth.year === currentMonthStart.year && calMonth.monthIndex0 < currentMonthStart.monthIndex0)
 	const canNextSingleMonth =
@@ -364,7 +362,7 @@ function EntryFormBody({
 		const resolvedTime = resolvedWhen === toInputValue(originalTime) ? originalTime : fromInputValue(resolvedWhen)
 		if (!resolvedTime) return null
 		const draft: EntryDraft = { practiceId, performedAt: resolvedTime, values, note: note.trim() }
-		return { draft, warning: warmupWarning(draft, others, locale) }
+		return { draft, warning: app.index.warmupWarning(draft, locale, entry?.entryId) }
 	}
 
 	const save = async (e: FormEvent) => {
@@ -902,7 +900,7 @@ function EntryFormBody({
 									type="button"
 									className="chip"
 									onClick={() =>
-										applyBatchSelection(missedDaysInRange(addDays(todayDay, -6), todayDay, practiceId, app.currentEntries, routineTarget(practiceId)))
+										applyBatchSelection(missedDaysInRange(addDays(todayDay, -6), todayDay, practiceId, practiceDayCount, routineTarget(practiceId)))
 									}
 									data-testid="batch-quick-missed-7"
 								>

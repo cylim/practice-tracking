@@ -91,15 +91,25 @@
 			<text class="section-title">{{t.exportSection}}</text>
 		</view>
 		<view class="export-status {{exportDue ? 'due' : ''}}">{{exportStatusText}}</view>
-		<view class="button-row">
-			<button class="btn btn-primary btn-ico-row" bindtap="onExportLog">
+		<view class="button-stack">
+			<button wx:if="{{showDeltaButton}}" class="btn btn-primary btn-block btn-ico-row" bindtap="onExportSyncDelta">
 				<view class="ico ico-sm ico-download"></view>
-				<text>{{t.exportLogCsv}}</text>
+				<text>{{deltaButtonLabel}}</text>
 			</button>
-			<button class="btn btn-ico-row" bindtap="onExportConfig">
+			<button class="btn {{showDeltaButton ? '' : 'btn-primary'}} btn-block btn-ico-row" bindtap="onExportSyncFull">
 				<view class="ico ico-sm ico-download"></view>
-				<text>{{t.exportConfigJson}}</text>
+				<text>{{t.exportSyncFull}}</text>
 			</button>
+			<view class="button-row">
+				<button class="btn btn-ico-row" bindtap="onExportLog">
+					<view class="ico ico-sm ico-download"></view>
+					<text>{{t.exportLogCsv}}</text>
+				</button>
+				<button class="btn btn-ico-row" bindtap="onExportConfig">
+					<view class="ico ico-sm ico-download"></view>
+					<text>{{t.exportConfigJson}}</text>
+				</button>
+			</view>
 		</view>
 		<view class="fine">{{t.exportHint}}</view>
 	</view>
@@ -109,19 +119,19 @@
 			<text class="section-title">{{t.importSection}}</text>
 		</view>
 
-		<view wx:if="{{!logPreview}}" class="import-actions">
+		<view wx:if="{{!logPreview && !configPreview}}" class="import-actions">
 			<view class="button-row">
-				<button class="btn btn-ico-row" bindtap="onPickLogFile">
+				<button class="btn btn-ico-row" bindtap="onPickImportFile">
 					<view class="ico ico-sm ico-upload"></view>
-					<text>{{t.importLogCsv}}</text>
+					<text>{{t.importFile}}</text>
 				</button>
-				<button class="btn btn-small" bindtap="onTogglePasteCsv">{{t.pasteLogCsv}}</button>
+				<button class="btn btn-small" bindtap="onTogglePaste">{{t.pasteImport}}</button>
 			</view>
-			<view wx:if="{{showPasteCsv}}" class="paste-box">
-				<textarea class="textarea-input" value="{{pasteCsvText}}" placeholder="{{t.pastePlaceholderCsv}}" maxlength="-1" bindinput="onPasteCsvInput" />
+			<view wx:if="{{showPaste}}" class="paste-box">
+				<textarea class="textarea-input" value="{{pasteText}}" placeholder="{{t.pastePlaceholderAny}}" maxlength="-1" bindinput="onPasteInput" />
 				<view class="button-row" style="margin-top: 16rpx;">
-					<button class="btn btn-small" bindtap="onTogglePasteCsv">{{t.cancel}}</button>
-					<button class="btn btn-small btn-primary" bindtap="onParsePasteCsv">{{t.parsePasteButton}}</button>
+					<button class="btn btn-small" bindtap="onTogglePaste">{{t.cancel}}</button>
+					<button class="btn btn-small btn-primary" bindtap="onParsePaste">{{t.parsePasteButton}}</button>
 				</view>
 			</view>
 		</view>
@@ -130,6 +140,7 @@
 
 		<view wx:if="{{logPreview}}" class="preview-card">
 			<view class="preview-title">{{logPreview.fileName}}</view>
+			<view wx:if="{{logPreview.deltaBadge}}" class="fine">{{logPreview.deltaBadge}}</view>
 			<view wx:if="{{logReplanned}}" class="note-warn">{{t.replannedWarning}}</view>
 			<view wx:if="{{logPreview.windows1252Warning}}" class="note-warn">{{logPreview.windows1252Warning}}</view>
 			<view wx:for="{{logPreview.counts}}" wx:key="label" class="count-row {{item.n === 0 ? 'zero' : ''}}">
@@ -148,6 +159,21 @@
 					</view>
 					<view wx:for="{{item.lines}}" wx:for-item="line" wx:key="index" class="change-line">{{line}}</view>
 				</view>
+				<button wx:if="{{logPreview.showMoreChangesLabel}}" class="btn btn-small btn-block" style="margin-top: 16rpx;" bindtap="onShowMoreChanges">{{logPreview.showMoreChangesLabel}}</button>
+			</view>
+
+			<view wx:if="{{logPreview.configErrors.length > 0}}">
+				<view class="form-error">{{t.configCannotImport}}</view>
+				<view wx:for="{{logPreview.configErrors}}" wx:key="index" class="line-item line-err">• {{item}}</view>
+			</view>
+
+			<view wx:if="{{logPreview.hasConfigDiff}}" style="margin-top: 20rpx;">
+				<view class="preview-heading">{{t.configChangesHeading}}</view>
+				<view class="check-row">
+					<switch checked="{{logPreview.applyConfig}}" bindchange="onSwitchApplySyncConfig" />
+					<text bindtap="onToggleApplySyncConfig">{{t.applyConfigLabel}}</text>
+				</view>
+				<view wx:for="{{logPreview.configLines}}" wx:key="index" class="line-item">• {{item}}</view>
 			</view>
 
 			<view wx:if="{{logPreview.warnings.length > 0}}">
@@ -171,22 +197,6 @@
 				<button class="btn btn-primary" disabled="{{savingLogImport}}" bindtap="onConfirmLogImport">{{logPreview.confirmLabel}}</button>
 			</view>
 		</view>
-
-		<view wx:if="{{!configPreview}}" class="import-actions" style="margin-top: 24rpx;">
-			<view class="button-row">
-				<button class="btn" bindtap="onPickConfigFile">{{t.importConfigJson}}</button>
-				<button class="btn btn-small" bindtap="onTogglePasteConfig">{{t.pasteConfigJson}}</button>
-			</view>
-			<view wx:if="{{showPasteConfig}}" class="paste-box">
-				<textarea class="textarea-input" value="{{pasteConfigText}}" placeholder="{{t.pastePlaceholderJson}}" maxlength="-1" bindinput="onPasteConfigInput" />
-				<view class="button-row" style="margin-top: 16rpx;">
-					<button class="btn btn-small" bindtap="onTogglePasteConfig">{{t.cancel}}</button>
-					<button class="btn btn-small btn-primary" bindtap="onParsePasteConfig">{{t.parsePasteButton}}</button>
-				</view>
-			</view>
-		</view>
-
-		<view wx:if="{{configError}}" class="form-error">{{configError}}</view>
 
 		<view wx:if="{{configPreview}}" class="preview-card">
 			<view class="preview-title">{{configPreview.fileName}}</view>

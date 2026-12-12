@@ -25,6 +25,7 @@ import {
 	relativeDayLabel,
 	suggestedTimeForDay,
 	summarizeValues,
+	syncFileName,
 	weekStart,
 } from './format'
 import type { Entry } from '../domain/types'
@@ -88,8 +89,10 @@ describe('exportStatus', () => {
 })
 
 describe('file names', () => {
-	it('names the Log CSV after the device and the day', () => {
-		expect(logFileName("Anu's Phone", day('2026-12-08'))).toBe('practice-log-anu-s-phone-2026-12-08.csv')
+	it('names the Sync JSONL, Spreadsheet CSV, and Config JSON after the device and the day', () => {
+		expect(syncFileName("Anu's Phone", day('2026-12-08'))).toBe('practice-sync-anu-s-phone-2026-12-08.jsonl')
+		expect(syncFileName("Anu's Phone", day('2026-12-08'), true)).toBe('practice-sync-anu-s-phone-2026-12-08-delta.jsonl')
+		expect(logFileName("Anu's Phone", day('2026-12-08'))).toBe('practice-entries-anu-s-phone-2026-12-08.csv')
 		expect(configFileName(day('2026-12-08'))).toBe('practice-config-2026-12-08.json')
 	})
 	it('keeps non-Latin letters and falls back when nothing is left', () => {

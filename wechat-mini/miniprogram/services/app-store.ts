@@ -110,6 +110,7 @@ export class MiniAppStore {
 				this.applySnapshot({ ...this.snapshotData, ...changes })
 			},
 			this.io,
+			() => this.snapshotData ?? next,
 		)
 		this.error = null
 		if (localeChanged) {

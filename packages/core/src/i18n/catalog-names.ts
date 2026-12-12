@@ -158,16 +158,22 @@ export function localizeCatalog(catalog: Catalog, locale: Locale = 'en'): Catalo
 	}
 }
 
-/** Resolves a Practice name in either English or Chinese to its PracticeId, when it exists in `catalog`. */
-export function matchSeedPracticeByName(nameText: string, catalog: Catalog): PracticeId | undefined {
+/** Returns every PracticeId in `catalog` whose stored, English, or Chinese display name matches `nameText`. */
+export function matchPracticesByName(nameText: string, catalog: Catalog): PracticeId[] {
 	const target = nameText.trim().toLowerCase()
-	if (!target) return undefined
+	if (!target) return []
+	const out: PracticeId[] = []
 	for (const p of catalog.practices) {
 		const enName = displayPracticeName(p, 'en').toLowerCase()
 		const zhName = displayPracticeName(p, 'zh-CN').toLowerCase()
-		if (p.name.toLowerCase() === target || enName === target || zhName === target) return p.id
+		if (p.name.toLowerCase() === target || enName === target || zhName === target) out.push(p.id)
 	}
-	return undefined
+	return out
+}
+
+/** Resolves a Practice name in either English or Chinese to its PracticeId, when it exists in `catalog`. */
+export function matchSeedPracticeByName(nameText: string, catalog: Catalog): PracticeId | undefined {
+	return matchPracticesByName(nameText, catalog)[0]
 }
 
 export function stepSeedKey(practiceId: PracticeId, stepId: StepId): string {

@@ -1,11 +1,11 @@
 // Stats and rules computed from the Log. Every function is pure and recomputes from Entries,
 // so backfilled and merged Entries always count.
 // Use isoWeek and localDate from ./entries and entryMinutes from ./catalog.
-import { entryMinutes } from './catalog'
+import { entryMinutesForPractice } from './catalog'
 import { instant, isoWeek, localDate } from './entries'
 import { measureKey } from './ids'
 import { isCurrentOn } from './routines'
-import type { Catalog, Entry, EntryDraft, LocalDate, MeasureDef, MeasureKey, PracticeId, Routine } from './types'
+import type { Catalog, Entry, EntryDraft, LocalDate, MeasureDef, MeasureKey, PracticeDef, PracticeId, Routine } from './types'
 import { getMessages, type Locale } from '../i18n/index'
 
 const DAY_MS = 86_400_000
@@ -113,11 +113,13 @@ export function totals(entries: readonly Entry[], catalog: Catalog, by: 'week' |
 	// The summed measures of each Practice. An Entry counts only its own Practice's measures,
 	// so a value under another Practice's MeasureKey stays in the Revision but adds to no total.
 	const kinds = new Map<PracticeId, Map<MeasureKey, MeasureDef['kind']>>()
+	const practiceMap = new Map<PracticeId, PracticeDef>()
 	const order = new Map<PracticeId, number>()
 	// A hold time per Posture is the same in every Entry, so it never adds up. `minutes` counts it.
 	const summed = (m: MeasureDef) => !(m.kind === 'count' && m.multiplies)
 	catalog.practices.forEach((p, i) => {
 		order.set(p.id, i)
+		practiceMap.set(p.id, p)
 		const own = new Map<MeasureKey, MeasureDef['kind']>()
 		for (const m of p.measures) if (summed(m)) own.set(measureKey(p.id, m.id), m.kind)
 		for (const s of p.steps) for (const m of s.measures) if (summed(m)) own.set(measureKey(p.id, m.id, s.id), m.kind)
@@ -148,7 +150,8 @@ export function totals(entries: readonly Entry[], catalog: Catalog, by: 'week' |
 			if (kind === 'count') g.sums[key] = (g.sums[key] ?? 0) + value
 			else if (kind === 'done') g.sums[key] = (g.sums[key] ?? 0) + (value !== 0 ? 1 : 0)
 		}
-		const minutes = entryMinutes(e, catalog)
+		const p = practiceMap.get(e.practiceId)
+		const minutes = p ? entryMinutesForPractice(e.values, p) : null
 		if (minutes !== null) g.minutes = (g.minutes ?? 0) + minutes
 	}
 

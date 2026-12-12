@@ -17,7 +17,7 @@ import {
 	type Revision,
 } from '@practice-tracking/core'
 import { DownloadIcon, Empty, ScreenHeader, Section, UploadIcon, WarningNote } from '../components'
-import { useApp, type ConfigImportPreview, type LogImportPreview } from '../state'
+import { useApp, type ConfigImportPreview, type LogImportPreview, type UnifiedImportPreview } from '../state'
 import { useToast } from '../toast'
 import { useNow } from '../clock'
 
@@ -25,24 +25,21 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 export function Sync() {
 	const app = useApp()
-	const { locale, messages } = app
+	const { index, locale, messages } = app
 	const toast = useToast()
 	const now = useNow()
-	const status = exportStatus(app.device?.lastExportedAt ?? null, app.currentEntries.length, now, locale)
+	const status = exportStatus(app.device?.lastExportedAt ?? null, index.liveCount, now, locale)
 	const resolved = app.conflicts.filter((c) => !app.openConflicts.includes(c))
 	const hasAlerts = app.openConflicts.length > 0 || app.duplicates.length > 0
-	const logPlanRef = useRef<((file: File) => void) | null>(null)
-	const configPlanRef = useRef<((file: File) => void) | null>(null)
+	const showDelta = Boolean(app.device?.lastSyncAt && app.pendingDeltaCount > 0)
+	const importPlanRef = useRef<((file: File) => void) | null>(null)
 	const [dragging, setDragging] = useState(false)
 
 	const handleDrop = (e: DragEvent<HTMLDivElement>) => {
 		e.preventDefault()
 		setDragging(false)
 		const file = e.dataTransfer.files[0]
-		if (!file) return
-		const lower = file.name.toLowerCase()
-		if (lower.endsWith('.json') || file.type === 'application/json') configPlanRef.current?.(file)
-		else logPlanRef.current?.(file)
+		if (file) importPlanRef.current?.(file)
 	}
 
 	const conflictsSection = (
@@ -99,9 +96,39 @@ export function Sync() {
 						<span>{status.text}</span>
 					</p>
 					<div className="button-stack">
+						{showDelta && (
+							<button
+								type="button"
+								className="btn btn-primary"
+								data-testid="export-sync-delta"
+								onClick={() =>
+									app
+										.exportSync({ mode: 'delta' })
+										.then((res) => toast({ message: messages.sync.exportedDeltaToast(res.revisionCount) }))
+										.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
+								}
+							>
+								<DownloadIcon size={17} />
+								<span>{messages.sync.exportSyncDelta(app.pendingDeltaCount)}</span>
+							</button>
+						)}
 						<button
 							type="button"
-							className="btn btn-primary"
+							className={showDelta ? 'btn' : 'btn btn-primary'}
+							data-testid="export-sync"
+							onClick={() =>
+								app
+									.exportSync({ mode: 'full' })
+									.then(() => toast({ message: messages.sync.exportedSyncToast }))
+									.catch((e: unknown) => toast({ message: messages.common.exportFailed, detail: message(e) }))
+							}
+						>
+							<DownloadIcon size={17} />
+							<span>{messages.sync.exportSyncFull}</span>
+						</button>
+						<button
+							type="button"
+							className="btn"
 							data-testid="export-log"
 							onClick={() =>
 								app
@@ -144,8 +171,7 @@ export function Sync() {
 					}}
 					onDrop={handleDrop}
 				>
-					<LogImport planRef={logPlanRef} />
-					<ConfigImport planRef={configPlanRef} />
+					<UnifiedImport planRef={importPlanRef} />
 				</div>
 			</Section>
 
@@ -155,7 +181,7 @@ export function Sync() {
 	)
 }
 
-// ---- Log import ----
+// ---- Unified import (.jsonl sync, .csv spreadsheet, .json config) ----
 
 function FilePicker({ label, accept, testId, onFile }: { label: string; accept: string; testId: string; onFile: (file: File) => void }) {
 	const input = useRef<HTMLInputElement>(null)
@@ -175,27 +201,32 @@ function FilePicker({ label, accept, testId, onFile }: { label: string; accept: 
 	)
 }
 
-function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => void) | null> }) {
+function UnifiedImport({ planRef }: { planRef: MutableRefObject<((file: File) => void) | null> }) {
 	const app = useApp()
-	const { messages } = app
+	const { locale, messages } = app
 	const toast = useToast()
-	const [preview, setPreview] = useState<LogImportPreview | null>(null)
+	const [preview, setPreview] = useState<UnifiedImportPreview | null>(null)
+	const [applyConfig, setApplyConfig] = useState(true)
 	const [replanned, setReplanned] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [saving, setSaving] = useState(false)
 	const savingRef = useRef(false)
 	const opRef = useRef(0)
 
-	const show = (p: LogImportPreview | null, again = false) => {
+	const show = (p: UnifiedImportPreview | null, again = false) => {
 		setPreview(p)
 		setReplanned(again)
+		if (!again && p && p.kind === 'sync') {
+			setApplyConfig(p.config !== null && p.hasConfigDiff)
+		}
 	}
+
 	const plan = (file: File) => {
 		if (savingRef.current) return
 		const op = ++opRef.current
 		setError(null)
 		show(null)
-		app.planLogImport(file).then(
+		app.planImport(file).then(
 			(next) => {
 				if (op === opRef.current) show(next)
 			},
@@ -204,6 +235,7 @@ function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => voi
 			},
 		)
 	}
+
 	useEffect(() => {
 		planRef.current = plan
 		return () => {
@@ -211,17 +243,23 @@ function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => voi
 		}
 	})
 
-	const confirm = async (p: LogImportPreview) => {
+	const confirmLogOrSync = async (p: LogImportPreview) => {
 		if (savingRef.current) return
 		savingRef.current = true
 		setSaving(true)
 		const op = ++opRef.current
 		try {
-			const result = await app.applyLogImport(p)
+			const withConfig = p.kind === 'sync' && applyConfig && p.config !== null && p.hasConfigDiff
+			const result = await app.applyLogImport(p, { applyConfig: withConfig })
 			if (op !== opRef.current) return
 			if ('replanned' in result) show(result.replanned, true)
 			else {
-				toast({ message: messages.sync.importedRevisionsToast(result.saved) })
+				toast({
+					message:
+						p.kind === 'sync'
+							? messages.sync.importedSyncToast(result.saved, result.configUpdated)
+							: messages.sync.importedRevisionsToast(result.saved),
+				})
 				show(null)
 			}
 		} catch (e) {
@@ -232,63 +270,198 @@ function LogImport({ planRef }: { planRef: MutableRefObject<((file: File) => voi
 		}
 	}
 
-	const rowErrors = preview ? [...preview.errors, ...preview.plan.errors].sort((x, y) => x.line - y.line) : []
+	const confirmConfig = async (cfg: Extract<ConfigImportPreview, { ok: true }>['config']) => {
+		if (savingRef.current) return
+		savingRef.current = true
+		setSaving(true)
+		const op = ++opRef.current
+		try {
+			await app.applyConfigImport(cfg)
+			if (op !== opRef.current) return
+			toast({ message: messages.sync.configReplacedToast })
+			show(null)
+		} catch (e) {
+			if (op === opRef.current) setError(message(e))
+		} finally {
+			savingRef.current = false
+			setSaving(false)
+		}
+	}
+
+	if (!preview) {
+		return (
+			<div className="import-block">
+				<FilePicker
+					label={messages.sync.importFile}
+					accept=".jsonl,.ndjson,.csv,.json,text/csv,application/json,text/plain"
+					testId="import-log"
+					onFile={plan}
+				/>
+				{error && (
+					<p className="form-error" role="alert">
+						{error}
+					</p>
+				)}
+			</div>
+		)
+	}
+
+	if (preview.kind === 'config') {
+		const cp = preview.preview
+		return (
+			<div className="import-block">
+				{error && (
+					<p className="form-error" role="alert">
+						{error}
+					</p>
+				)}
+				<div className="preview" data-testid="import-config-preview">
+					<h3 className="preview-title">{cp.fileName}</h3>
+					{cp.ok ? (
+						<>
+							<p className="fine">{messages.sync.configImportHint}</p>
+							{cp.lines.length === 0 ? (
+								<p className="fine">{messages.sync.configMatchesLocal}</p>
+							) : (
+								<ul className="line-list" data-testid="import-config-lines">
+									{cp.lines.map((line, i) => (
+										<li key={i}>{line}</li>
+									))}
+								</ul>
+							)}
+							<PreviewActions
+								confirmLabel={messages.sync.replaceConfigButton}
+								disabled={saving}
+								onConfirm={() => void confirmConfig(cp.config)}
+								onCancel={() => {
+									opRef.current++
+									show(null)
+								}}
+								testId="import-config"
+							/>
+						</>
+					) : (
+						<>
+							<p className="form-error">{messages.sync.configCannotImport}</p>
+							<ul className="line-list error-list" data-testid="import-config-errors">
+								{cp.errors.map((e, i) => (
+									<li key={i}>{e}</li>
+								))}
+							</ul>
+							<div className="preview-actions">
+								<button type="button" className="btn" onClick={() => show(null)} data-testid="import-config-cancel">
+									{messages.common.close}
+								</button>
+							</div>
+						</>
+					)}
+				</div>
+			</div>
+		)
+	}
+
+	const rowErrors = [...preview.errors, ...preview.plan.errors].sort((x, y) => x.line - y.line)
+	const revTotal = importTotal(preview.plan)
+	const hasConfigDiff = preview.kind === 'sync' && preview.config !== null && preview.hasConfigDiff
+	const willApplyConfig = hasConfigDiff && applyConfig
+	const effectiveCatalog = willApplyConfig && preview.kind === 'sync' && preview.config ? preview.config.catalog : app.config.catalog
+	const nothingToDo = revTotal === 0 && !willApplyConfig
 
 	return (
 		<div className="import-block">
-			{!preview && <FilePicker label={messages.sync.importLogCsv} accept=".csv,text/csv" testId="import-log" onFile={plan} />}
 			{error && (
 				<p className="form-error" role="alert">
 					{error}
 				</p>
 			)}
-			{preview && (
-				<div className="preview" data-testid="import-log-preview">
-					<h3 className="preview-title">{preview.fileName}</h3>
-					{replanned && <WarningNote testId="import-log-replanned">{messages.sync.replannedWarning}</WarningNote>}
-					{preview.windows1252Lines.length > 0 && (
-						<WarningNote>
-							{messages.sync.windows1252Warning(
-								preview.windows1252Lines.length,
-								preview.windows1252Lines.length <= 10 ? preview.windows1252Lines.join(', ') : '',
-							)}
-						</WarningNote>
-					)}
-					<PlanCounts plan={preview.plan} errorCount={rowErrors.length} />
-					<ChangeList changes={preview.plan.changes} catalog={app.config.catalog} />
-					{preview.plan.warnings.length > 0 && (
-						<div className="preview-group">
-							<h4 className="preview-heading">{messages.sync.checkTheseHeading}</h4>
-							<ul className="line-list warn-list" data-testid="import-warnings">
-								{preview.plan.warnings.map((w, i) => (
-									<li key={i}>
-										<span className="line-no">{messages.sync.lineNumber(w.line)}</span> {w.message}
-									</li>
-								))}
-							</ul>
-						</div>
-					)}
-					{rowErrors.length > 0 && (
-						<div className="preview-group">
-							<h4 className="preview-heading">{messages.sync.skippedRowsHeading}</h4>
-							<ul className="line-list error-list" data-testid="import-errors">
-								{rowErrors.map((e, i) => (
-									<li key={i}>
-										<span className="line-no">{messages.sync.lineNumber(e.line)}</span> {e.message}
-									</li>
-								))}
-							</ul>
-						</div>
-					)}
-					<PreviewActions
-						confirmLabel={importTotal(preview.plan) === 0 ? messages.sync.nothingToImport : messages.sync.importRevisionsButton(importTotal(preview.plan))}
-						disabled={saving}
-						onConfirm={() => (importTotal(preview.plan) === 0 ? show(null) : void confirm(preview))}
-						onCancel={() => show(null)}
-						testId="import-log"
-					/>
-				</div>
-			)}
+			<div className="preview" data-testid="import-log-preview">
+				<h3 className="preview-title">{preview.fileName}</h3>
+				{preview.kind === 'sync' && preview.meta?.mode === 'delta' && preview.meta.since && (
+					<p className="fine" data-testid="import-delta-badge">
+						{messages.sync.deltaBadge(formatRecordedAt(preview.meta.since, locale))}
+					</p>
+				)}
+				{replanned && <WarningNote testId="import-log-replanned">{messages.sync.replannedWarning}</WarningNote>}
+				{preview.kind === 'csv' && preview.windows1252Lines.length > 0 && (
+					<WarningNote>
+						{messages.sync.windows1252Warning(
+							preview.windows1252Lines.length,
+							preview.windows1252Lines.length <= 10 ? preview.windows1252Lines.join(', ') : '',
+						)}
+					</WarningNote>
+				)}
+				<PlanCounts plan={preview.plan} errorCount={rowErrors.length} />
+				<ChangeList changes={preview.plan.changes} catalog={effectiveCatalog} />
+
+				{preview.kind === 'sync' && preview.configErrors.length > 0 && (
+					<div className="preview-group">
+						<p className="form-error">{messages.sync.configCannotImport}</p>
+						<ul className="line-list error-list" data-testid="import-config-errors">
+							{preview.configErrors.map((e, i) => (
+								<li key={i}>{e}</li>
+							))}
+						</ul>
+					</div>
+				)}
+
+				{hasConfigDiff && (
+					<div className="preview-group" data-testid="import-sync-config">
+						<h4 className="preview-heading">{messages.sync.configChangesHeading}</h4>
+						<label className="check-row">
+							<input
+								type="checkbox"
+								checked={applyConfig}
+								onChange={(e) => setApplyConfig(e.currentTarget.checked)}
+								data-testid="import-sync-apply-config"
+							/>
+							<span>{messages.sync.applyConfigLabel}</span>
+						</label>
+						<ul className="line-list" data-testid="import-config-lines">
+							{preview.configLines.map((line, i) => (
+								<li key={i}>{line}</li>
+							))}
+						</ul>
+					</div>
+				)}
+
+				{preview.plan.warnings.length > 0 && (
+					<div className="preview-group">
+						<h4 className="preview-heading">{messages.sync.checkTheseHeading}</h4>
+						<ul className="line-list warn-list" data-testid="import-warnings">
+							{preview.plan.warnings.map((w, i) => (
+								<li key={i}>
+									<span className="line-no">{messages.sync.lineNumber(w.line)}</span> {w.message}
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+				{rowErrors.length > 0 && (
+					<div className="preview-group">
+						<h4 className="preview-heading">{messages.sync.skippedRowsHeading}</h4>
+						<ul className="line-list error-list" data-testid="import-errors">
+							{rowErrors.map((e, i) => (
+								<li key={i}>
+									<span className="line-no">{messages.sync.lineNumber(e.line)}</span> {e.message}
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+				<PreviewActions
+					confirmLabel={
+						preview.kind === 'sync'
+							? messages.sync.importSyncButton(revTotal, willApplyConfig)
+							: revTotal === 0
+								? messages.sync.nothingToImport
+								: messages.sync.importRevisionsButton(revTotal)
+					}
+					disabled={saving}
+					onConfirm={() => (nothingToDo ? show(null) : void confirmLogOrSync(preview))}
+					onCancel={() => show(null)}
+					testId="import-log"
+				/>
+			</div>
 		</div>
 	)
 }
@@ -319,17 +492,23 @@ function PlanCounts({ plan, errorCount }: { plan: ImportPlan; errorCount: number
 
 function ChangeList({ changes, catalog }: { changes: readonly FieldChange[]; catalog: Catalog }) {
 	const { winners, locale, messages } = useApp()
+	const [limit, setLimit] = useState(100)
 	if (changes.length === 0) return <p className="fine">{messages.sync.noEntryChanges}</p>
 	const groups = new Map<EntryId, FieldChange[]>()
-	for (const c of changes) groups.set(c.entryId, [...(groups.get(c.entryId) ?? []), c])
+	for (const c of changes) {
+		const list = groups.get(c.entryId)
+		if (list) list.push(c)
+		else groups.set(c.entryId, [c])
+	}
+	const entries = [...groups]
+	const shown = entries.slice(0, limit)
 	return (
 		<div className="preview-group">
 			<h4 className="preview-heading">{messages.sync.entriesChangeHeading(groups.size)}</h4>
 			<ul className="change-list" data-testid="import-changes">
-				{[...groups].map(([entryId, list]) => {
+				{shown.map(([entryId, list]) => {
 					const first = list[0]
 					if (!first) return null
-					// An Entry this device holds, even deleted, is not new: its changes list "Restored" and each field.
 					const existing = winners.get(entryId)
 					const isNew = !existing
 					const time = list.find((c) => c.field === 'performedAt')?.after ?? existing?.performedAt
@@ -353,11 +532,20 @@ function ChangeList({ changes, catalog }: { changes: readonly FieldChange[]; cat
 					)
 				})}
 			</ul>
+			{shown.length < entries.length && (
+				<button
+					type="button"
+					className="btn btn-small section-more"
+					onClick={() => setLimit((n) => n + 100)}
+					data-testid="import-changes-more"
+				>
+					{messages.sync.showMoreChanges(shown.length, entries.length)}
+				</button>
+			)}
 		</div>
 	)
 }
 
-/** A new Entry in one line: its values and note, since every field is new. */
 function NewEntrySummary({ changes, catalog }: { changes: readonly FieldChange[]; catalog: Catalog }) {
 	const { locale } = useApp()
 	const first = changes[0]
@@ -365,7 +553,6 @@ function NewEntrySummary({ changes, catalog }: { changes: readonly FieldChange[]
 	let note = ''
 	for (const c of changes) {
 		if (c.field === 'note') note = typeof c.after === 'string' ? c.after : ''
-		// The other named fields never carry a number, so a number belongs to a MeasureKey.
 		else if (typeof c.after === 'number') values[c.field as MeasureKey] = c.after
 	}
 	return (
@@ -398,113 +585,6 @@ function PreviewActions({
 			<button type="button" className="btn btn-primary" onClick={onConfirm} disabled={disabled} data-testid={`${testId}-confirm`}>
 				{confirmLabel}
 			</button>
-		</div>
-	)
-}
-
-// ---- Config import ----
-
-function ConfigImport({ planRef }: { planRef: MutableRefObject<((file: File) => void) | null> }) {
-	const app = useApp()
-	const { messages } = app
-	const toast = useToast()
-	const [preview, setPreview] = useState<ConfigImportPreview | null>(null)
-	const [error, setError] = useState<string | null>(null)
-
-	const [saving, setSaving] = useState(false)
-	const savingRef = useRef(false)
-	const opRef = useRef(0)
-
-	const plan = (file: File) => {
-		if (savingRef.current) return
-		const op = ++opRef.current
-		setError(null)
-		setPreview(null)
-		app.planConfigImport(file).then(
-			(next) => {
-				if (op === opRef.current) setPreview(next)
-			},
-			(e: unknown) => {
-				if (op === opRef.current) setError(messages.sync.couldNotReadFile(file.name, message(e)))
-			},
-		)
-	}
-	useEffect(() => {
-		planRef.current = plan
-		return () => {
-			planRef.current = null
-		}
-	})
-
-	const confirmConfig = async (configToApply: NonNullable<Extract<ConfigImportPreview, { ok: true }>['config']>) => {
-		if (savingRef.current) return
-		savingRef.current = true
-		setSaving(true)
-		const op = ++opRef.current
-		try {
-			await app.applyConfigImport(configToApply)
-			if (op !== opRef.current) return
-			toast({ message: messages.sync.configReplacedToast })
-			setPreview(null)
-		} catch (e) {
-			if (op === opRef.current) setError(message(e))
-		} finally {
-			savingRef.current = false
-			setSaving(false)
-		}
-	}
-
-	return (
-		<div className="import-block">
-			{!preview && <FilePicker label={messages.sync.importConfigJson} accept=".json,application/json" testId="import-config" onFile={plan} />}
-			{error && (
-				<p className="form-error" role="alert">
-					{error}
-				</p>
-			)}
-			{preview && (
-				<div className="preview" data-testid="import-config-preview">
-					<h3 className="preview-title">{preview.fileName}</h3>
-					{preview.ok ? (
-						<>
-							<p className="fine">{messages.sync.configImportHint}</p>
-							{preview.lines.length === 0 ? (
-								<p className="fine">{messages.sync.configMatchesLocal}</p>
-							) : (
-								<ul className="line-list" data-testid="import-config-lines">
-									{preview.lines.map((line, i) => (
-										<li key={i}>{line}</li>
-									))}
-								</ul>
-							)}
-							<PreviewActions
-								confirmLabel={messages.sync.replaceConfigButton}
-								disabled={saving}
-								onConfirm={() => void confirmConfig(preview.config)}
-								onCancel={() => {
-									opRef.current++
-									setPreview(null)
-								}}
-								testId="import-config"
-							/>
-						</>
-					) : (
-						<>
-							<p className="form-error">{messages.sync.configCannotImport}</p>
-							<ul className="line-list error-list" data-testid="import-config-errors">
-								{preview.errors.map((e, i) => (
-									<li key={i}>{e}</li>
-								))}
-							</ul>
-							<div className="preview-actions">
-								<button type="button" className="btn" onClick={() => setPreview(null)} data-testid="import-config-cancel">
-									{messages.common.close}
-								</button>
-							</div>
-						</>
-					)}
-				</div>
-			)}
 		</div>
 	)
 }
@@ -553,8 +633,6 @@ function ConflictCard({ conflict, open }: { conflict: Conflict; open: boolean })
 			)
 			.finally(() => setBusy(false))
 	}
-	// An open card shows the current version and each losing branch, which is what the
-	// Practitioner chooses between. A settled card shows the sides as they were.
 	const shown = open && winner ? [winner, ...conflict.losing] : conflict.revisions
 	const restore = (r: Revision, done: string) => run(() => app.restoreRevision(r.entryId, r.revisionId), done)
 
@@ -602,10 +680,10 @@ function ConflictCard({ conflict, open }: { conflict: Conflict; open: boolean })
 
 function DuplicateCard({ pair }: { pair: DuplicatePair }) {
 	const app = useApp()
-	const { locale, messages } = app
+	const { index, locale, messages } = app
 	const toast = useToast()
 	const [busy, setBusy] = useState(false)
-	const firstDevice = (r: Revision) => app.history(r.entryId).find((x) => x.parentRevisionId === null)?.device ?? r.device
+	const firstDevice = (r: Revision) => index.firstDevice(r.entryId) ?? r.device
 
 	const answer = (kind: 'same-session' | 'different-sessions') => {
 		setBusy(true)

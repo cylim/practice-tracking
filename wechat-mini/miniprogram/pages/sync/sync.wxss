@@ -168,3 +168,18 @@
 	background: var(--surface);
 	border: 2rpx solid var(--line);
 }
+
+.button-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16rpx;
+}
+
+.check-row {
+	display: flex;
+	align-items: center;
+	gap: 16rpx;
+	margin: 12rpx 0 16rpx;
+	font-size: 26rpx;
+	color: var(--ink-2);
+}

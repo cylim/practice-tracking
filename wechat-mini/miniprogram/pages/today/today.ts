@@ -1,6 +1,5 @@
 import {
 	addDays,
-	dayTotalMinutes,
 	defaultValues,
 	displayGroupName,
 	displayPracticeName,
@@ -10,16 +9,13 @@ import {
 	formatDay,
 	formatLongDay,
 	formatTime,
-	instant,
 	isValidLocalDate,
 	localDate,
 	relativeDayLabel,
-	routinesOnDay,
 	suggestedTimeForDay,
 	summarizeEntry,
 	today,
 	toLocalDateTime,
-	warmupWarning,
 	type EntryDraft,
 	type LocalDate,
 	type Locale,
@@ -137,8 +133,8 @@ Page({
 		const isPast = selectedDay < todayDay
 		const heading = formatLongDay(selectedDay, app.locale)
 		const relLabel = relativeDayLabel(selectedDay, todayDay, app.locale) ?? ''
-		const status = exportStatus(app.device?.lastExportedAt ?? null, app.currentEntries.length, now, app.locale)
-		const routineDays = routinesOnDay(app.currentEntries, app.config.routines, selectedDay)
+		const status = exportStatus(app.device?.lastExportedAt ?? null, app.index.liveCount, now, app.locale)
+		const routineDays = app.index.routinesOnDay(app.config.routines, selectedDay)
 		const routines: RoutineVM[] = []
 		let metRoutines = 0
 		for (const item of routineDays) {
@@ -160,10 +156,8 @@ Page({
 			})
 		}
 
-		const rawDayEntries = app.currentEntries
-			.filter((e) => localDate(e.performedAt) === selectedDay)
-			.sort((a, b) => instant(b.performedAt) - instant(a.performedAt))
-		const dayMinutes = dayTotalMinutes(rawDayEntries, app.config.catalog)
+		const rawDayEntries = app.index.dayEntries(selectedDay)
+		const dayMinutes = app.index.dayTotalMinutes(selectedDay)
 		const loggedSet = new Set(rawDayEntries.map((e) => e.practiceId))
 		const shownEntries = this.showAllDayEntries ? rawDayEntries : rawDayEntries.slice(0, 4)
 		const dayEntries: DayEntryVM[] = shownEntries.map((e) => ({
@@ -228,7 +222,7 @@ Page({
 				startLogging: m.nameDevice.startLogging,
 				footerMini: m.nameDevice.footerMini,
 				exportPromptBody: m.today.exportPromptBodyMini,
-				exportLogCsv: m.today.exportLogCsv,
+				exportLogCsv: m.sync.exportSyncFull,
 				routinesSection: m.today.routinesSection,
 				emptyRoutinesBefore: hasAnyRoutines ? m.today.noRoutineTodayBefore : m.today.noRoutinesBefore,
 				emptyRoutinesLink: hasAnyRoutines ? m.today.turnBackOnOrAddLink : m.today.addRoutineLink,
@@ -357,7 +351,7 @@ Page({
 		const name = displayPracticeName(practice, app.locale)
 		const now = new Date()
 		const performedAt = this.data.isPast
-			? suggestedTimeForDay(this.data.selectedDay, app.currentEntries, now)
+			? suggestedTimeForDay(this.data.selectedDay, app.index.dayEntries(this.data.selectedDay), now)
 			: toLocalDateTime(now)
 		if (this.data.isPast && localDate(performedAt) !== this.data.selectedDay) {
 			appStore.showToast({
@@ -372,7 +366,7 @@ Page({
 			values: defaultValues(practice),
 			note: '',
 		}
-		const warning = warmupWarning(draft, app.currentEntries, app.locale)
+		const warning = app.index.warmupWarning(draft, app.locale)
 		this.setData({ busyPracticeId: practice.id })
 		try {
 			const rev = await app.logEntry(draft)
@@ -399,9 +393,9 @@ Page({
 		const app = state.controller
 		if (!app) return
 		try {
-			await app.exportLog()
+			await app.exportSync({ mode: 'full' })
 			appStore.showToast({
-				message: appStore.getLastExportOutcome() === 'copied' ? state.messages.sync.copiedToClipboardToast : state.messages.sync.exportedLogToast,
+				message: appStore.getLastExportOutcome() === 'copied' ? state.messages.sync.copiedToClipboardToast : state.messages.sync.exportedSyncToast,
 			})
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err)

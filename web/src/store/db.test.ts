@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
+import { openDB } from 'idb'
 import { describe, expect, it } from 'vitest'
-import { SEED_CONFIG, type Config, type DeviceSettings, type Revision, type Routine } from '@practice-tracking/core'
+import { configToJsonObject, SEED_CONFIG, type Config, type DeviceSettings, type Revision, type Routine } from '@practice-tracking/core'
 import { openStore } from './db'
 
 let dbCount = 0
@@ -145,5 +146,78 @@ describe('openStore', () => {
 		const second = await openStore(name)
 		expect(await second.getConfig()).toEqual(trimmed)
 		second.close()
+	})
+
+	it('queries Revisions strictly after a cursor via the recordedAt index', async () => {
+		const store = await openStore(freshName())
+		const a = rev('r0000000000000001', { recordedAt: '2026-12-07T22:00:00.000Z' as Revision['recordedAt'] })
+		const b = rev('r0000000000000002', { recordedAt: '2026-12-07T22:10:00.000Z' as Revision['recordedAt'] })
+		const c = rev('r0000000000000003', { recordedAt: '2026-12-07T22:20:00.000Z' as Revision['recordedAt'] })
+		await store.addRevisionsIfUnchanged(0, [a, b, c])
+		const delta = await store.revisionsSince!('2026-12-07T22:10:00.000Z' as Revision['recordedAt'])
+		expect(delta).toEqual([c])
+		store.close()
+	})
+
+	it('upgrades an existing v1 database to v2 by adding the recordedAt index without losing data', async () => {
+		const name = freshName()
+		const a = rev('r0000000000000001', { recordedAt: '2026-12-07T22:00:00.000Z' as Revision['recordedAt'] })
+		const b = rev('r0000000000000002', { entryId: 'e000000000002' as Revision['entryId'], recordedAt: '2026-12-07T22:30:00.000Z' as Revision['recordedAt'] })
+		const v1 = await openDB(name, 1, {
+			upgrade(db) {
+				const revStore = db.createObjectStore('revisions', { keyPath: 'revisionId' })
+				revStore.createIndex('entryId', 'entryId')
+				db.createObjectStore('settings')
+			},
+		})
+		await v1.add('revisions', a)
+		await v1.add('revisions', b)
+		v1.close()
+
+		const upgraded = await openStore(name)
+		expect((await upgraded.allRevisions()).sort(byId)).toEqual([a, b])
+		expect(await upgraded.revisionsSince!('2026-12-07T22:15:00.000Z' as Revision['recordedAt'])).toEqual([b])
+		upgraded.close()
+	})
+
+	it('tracks monotonic syncCursor across late imports and commits Revisions and Config atomically', async () => {
+		const name = freshName()
+		const store = await openStore(name)
+		const first = rev('r0000000000000001', { recordedAt: '2026-12-08T10:00:00.000Z' as Revision['recordedAt'] })
+		await store.addRevisionsIfUnchanged(0, [first])
+		const fullSnap = await store.snapshotForSync!()
+		expect(fullSnap.revisions).toEqual([first])
+		expect(fullSnap.cursor).toBe(1)
+
+		// Import a late Revision authored earlier than `first`, alongside a Config update.
+		const latePeerRev = rev('r0000000000000002', {
+			entryId: 'e000000000002' as Revision['entryId'],
+			recordedAt: '2026-12-07T01:00:00.000Z' as Revision['recordedAt'],
+		})
+		const nextConfig: Config = {
+			...SEED_CONFIG,
+			routines: [{ id: 'rt-atomic', practiceId: 'shambhavi', timesPerDay: 2, since: '2026-12-01' } as Routine],
+		}
+		const wrongConfigRes = await store.commitImport!({
+			basis: 1,
+			revisions: [latePeerRev],
+			configUpdate: { expectedConfigJson: '{"mismatch":true}', nextConfig },
+		})
+		expect(wrongConfigRes).toEqual({ ok: false })
+		expect(await store.allRevisions()).toEqual([first])
+
+		const okRes = await store.commitImport!({
+			basis: 1,
+			revisions: [latePeerRev],
+			configUpdate: { expectedConfigJson: JSON.stringify(configToJsonObject(SEED_CONFIG)), nextConfig },
+		})
+		expect(okRes).toEqual({ ok: true, saved: 1, configUpdated: true, cursor: 2 })
+		expect(await store.getConfig()).toEqual(nextConfig)
+
+		// Delta snapshot after cursor 1 includes the late-imported peer Revision despite its older recordedAt!
+		const deltaSnap = await store.snapshotForSync!(fullSnap.cursor)
+		expect(deltaSnap.revisions).toEqual([latePeerRev])
+		expect(deltaSnap.cursor).toBe(2)
+		store.close()
 	})
 })

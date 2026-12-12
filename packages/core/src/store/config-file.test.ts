@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SEED_CONFIG } from '../domain/catalog'
 import type { Config, MeasureKey, Routine } from '../domain/types'
-import { diffConfig, encodeConfigJson, parseConfigJson } from './config-file'
+import { configsEqual, diffConfig, encodeConfigJson, parseConfigJson } from './config-file'
 
 /**
  * The seed Config as JSON text with edits applied. A path walks object keys, list
@@ -268,6 +268,16 @@ describe('diffConfig', () => {
 
 		const defaultChanged = edited(['catalog.practices.shoonya.measures.0.default', 20])
 		expect(diffConfig(SEED_CONFIG, defaultChanged, 'zh-CN')).toEqual(['苏尼亚冥想 minutes：默认值 15 → 20'])
+
+		const reorderedSteps: Config = {
+			...SEED_CONFIG,
+			catalog: {
+				...SEED_CONFIG.catalog,
+				practices: SEED_CONFIG.catalog.practices.map((p) => (p.id === 'sck' ? { ...p, steps: [...p.steps].reverse() } : p)),
+			},
+		}
+		expect(configsEqual(SEED_CONFIG, reorderedSteps)).toBe(false)
+		expect(diffConfig(SEED_CONFIG, reorderedSteps)).toEqual(['Reorder Steps in Shakti Chalana Kriya'])
 	})
 })
 

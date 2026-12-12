@@ -1,7 +1,6 @@
 import { useRef, useState, type TouchEvent } from 'react'
 import {
 	addDays,
-	dayTotalMinutes,
 	defaultValues,
 	displayGroupName,
 	displayPracticeName,
@@ -11,16 +10,13 @@ import {
 	formatDay,
 	formatLongDay,
 	formatTime,
-	instant,
 	isValidLocalDate,
 	localDate,
 	relativeDayLabel,
-	routinesOnDay,
 	suggestedTimeForDay,
 	summarizeEntry,
 	today,
 	toLocalDateTime,
-	warmupWarning,
 	type EntryDraft,
 	type LocalDate,
 	type PracticeDef,
@@ -36,7 +32,7 @@ type TodayRoute = Extract<Route, { screen: 'today' }>
 
 export function Today({ route }: { route: TodayRoute }) {
 	const app = useApp()
-	const { config, currentEntries, device, openConflicts, duplicates, locale, messages } = app
+	const { config, index, device, openConflicts, duplicates, locale, messages } = app
 	const toast = useToast()
 	const [busy, setBusy] = useState<PracticeId | null>(null)
 	const [showAllDayEntries, setShowAllDayEntries] = useState(false)
@@ -49,15 +45,13 @@ export function Today({ route }: { route: TodayRoute }) {
 	const heading = formatLongDay(selectedDay, locale)
 	const relLabel = relativeDayLabel(selectedDay, todayDay, locale)
 
-	const routineDays = routinesOnDay(currentEntries, config.routines, selectedDay)
-	const dayEntries = currentEntries
-		.filter((e) => localDate(e.performedAt) === selectedDay)
-		.sort((a, b) => instant(b.performedAt) - instant(a.performedAt))
-	const dayMinutes = dayTotalMinutes(dayEntries, config.catalog)
+	const routineDays = index.routinesOnDay(config.routines, selectedDay)
+	const dayEntries = index.dayEntries(selectedDay)
+	const dayMinutes = index.dayTotalMinutes(selectedDay)
 	const metRoutines = routineDays.filter((r) => r.done >= r.target).length
 	const loggedPracticeIds = new Set(dayEntries.map((e) => e.practiceId))
 
-	const status = exportStatus(device?.lastExportedAt ?? null, currentEntries.length, now, locale)
+	const status = exportStatus(device?.lastExportedAt ?? null, index.liveCount, now, locale)
 	const visibleGroups = config.catalog.groups.filter((g) => !g.hidden)
 
 	const selectDay = (day: LocalDate) => {
@@ -67,13 +61,13 @@ export function Today({ route }: { route: TodayRoute }) {
 
 	const quickLog = async (practice: PracticeDef) => {
 		const name = displayPracticeName(practice, locale)
-		const performedAt = isPast ? suggestedTimeForDay(selectedDay, currentEntries, now) : toLocalDateTime(new Date())
+		const performedAt = isPast ? suggestedTimeForDay(selectedDay, dayEntries, now) : toLocalDateTime(new Date())
 		if (isPast && localDate(performedAt) !== selectedDay) {
 			toast({ message: messages.today.couldNotLogToast(name), detail: messages.entryForm.invalidDateError })
 			return
 		}
 		const draft: EntryDraft = { practiceId: practice.id, performedAt, values: defaultValues(practice), note: '' }
-		const warning = warmupWarning(draft, currentEntries, locale)
+		const warning = index.warmupWarning(draft, locale)
 		setBusy(practice.id)
 		try {
 			const revision = await app.logEntry(draft)
@@ -234,10 +228,13 @@ export function Today({ route }: { route: TodayRoute }) {
 						className="btn btn-primary"
 						data-testid="export-prompt-button"
 						onClick={() =>
-							app.exportLog().catch((error: unknown) => toast({ message: messages.common.exportFailed, detail: error instanceof Error ? error.message : String(error) }))
+							app
+								.exportSync({ mode: 'full' })
+								.then(() => toast({ message: messages.sync.exportedSyncToast }))
+								.catch((error: unknown) => toast({ message: messages.common.exportFailed, detail: error instanceof Error ? error.message : String(error) }))
 						}
 					>
-						{messages.today.exportLogCsv}
+						{messages.sync.exportSyncFull}
 					</button>
 				</div>
 			)}

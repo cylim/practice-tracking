@@ -186,6 +186,7 @@ export interface Messages {
 		readonly noFilterMatches: string
 		readonly clearFilters: string
 		readonly daysCount: (count: number) => string
+		readonly loadMore: (remaining: number) => string
 	}
 	readonly stats: {
 		readonly title: string
@@ -226,8 +227,12 @@ export interface Messages {
 		readonly title: string
 		readonly subtitle: string
 		readonly exportSection: string
+		readonly exportSyncFull: string
+		readonly exportSyncDelta: (count: number) => string
 		readonly exportLogCsv: string
 		readonly exportConfigJson: string
+		readonly exportedSyncToast: string
+		readonly exportedDeltaToast: (count: number) => string
 		readonly exportedLogToast: string
 		readonly exportedConfigToast: string
 		readonly copiedToClipboardToast: string
@@ -235,10 +240,13 @@ export interface Messages {
 		readonly exportHintWeb: string
 		readonly exportHintMini: string
 		readonly importSection: string
+		readonly importFile: string
 		readonly importLogCsv: string
 		readonly importConfigJson: string
+		readonly pasteImport: string
 		readonly pasteLogCsv: string
 		readonly pasteConfigJson: string
+		readonly pastePlaceholderAny: string
 		readonly pastePlaceholderCsv: string
 		readonly pastePlaceholderJson: string
 		readonly parsePasteButton: string
@@ -250,7 +258,12 @@ export interface Messages {
 		readonly lineNumber: (line: number) => string
 		readonly nothingToImport: string
 		readonly importRevisionsButton: (count: number) => string
+		readonly importSyncButton: (revCount: number, withConfig: boolean) => string
 		readonly importedRevisionsToast: (count: number) => string
+		readonly importedSyncToast: (revCount: number, withConfig: boolean) => string
+		readonly applyConfigLabel: string
+		readonly configChangesHeading: string
+		readonly deltaBadge: (since: string) => string
 		readonly countIncoming: string
 		readonly countSpreadsheetEdits: string
 		readonly countAlreadyPresent: string
@@ -259,6 +272,7 @@ export interface Messages {
 		readonly countRowErrors: string
 		readonly noEntryChanges: string
 		readonly entriesChangeHeading: (count: number) => string
+		readonly showMoreChanges: (shown: number, total: number) => string
 		readonly configImportHint: string
 		readonly configMatchesLocal: string
 		readonly replaceConfigButton: string
@@ -429,10 +443,23 @@ export interface Messages {
 		readonly describeRoutine: (practiceName: string, times: string, since: string, mandala?: string, until?: string) => string
 		readonly routinePracticeChange: (before: string, after: string) => string
 		readonly routineSinceChange: (before: string, after: string) => string
+		readonly reorderGroups: string
+		readonly reorderPractices: string
+		readonly reorderSteps: (practiceName: string) => string
+		readonly reorderRoutines: string
 	}
 	readonly logImport: {
+		readonly headerMissingDate: string
 		readonly headerMissingPerformedAt: string
 		readonly unterminatedQuote: string
+		readonly dateBlank: string
+		readonly dateInvalid: (text: string) => string
+		readonly timeBlank: string
+		readonly timeInvalid: (text: string) => string
+		readonly tzInvalid: (text: string) => string
+		readonly invalidValuesEntry: (part: string) => string
+		readonly invalidJsonLine: (reason: string) => string
+		readonly unsupportedSyncVersion: (version: string) => string
 		readonly performedAtBlank: string
 		readonly performedAtInvalid: (text: string) => string
 		readonly measureNotNumber: (column: string, raw: string) => string
@@ -448,6 +475,7 @@ export interface Messages {
 		readonly invalidRevisionId: (column: string, text: string) => string
 		readonly newRowMissingPractice: string
 		readonly unknownCatalogPractice: (nameOrId: string) => string
+		readonly ambiguousPracticeName: (name: string, ids: readonly string[]) => string
 		readonly unknownPracticeWarning: (practiceId: string) => string
 		readonly measureOutsideAllowed: (key: string, value: number, allowed: readonly number[]) => string
 		readonly noteLostNonAscii: (after: string, before: string) => string

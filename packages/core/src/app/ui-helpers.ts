@@ -80,12 +80,18 @@ export function buildMonthCalendar(
 	year: number,
 	monthIndex0: number,
 	todayDay: LocalDate,
-	practiceEntries: readonly Entry[],
+	practiceEntriesOrCount: readonly Entry[] | ((day: LocalDate) => number),
 ): CalendarDayCell[] {
-	const counts = new Map<LocalDate, number>()
-	for (const e of practiceEntries) {
-		const d = localDate(e.performedAt)
-		counts.set(d, (counts.get(d) ?? 0) + 1)
+	let getCount: (day: LocalDate) => number
+	if (typeof practiceEntriesOrCount === 'function') {
+		getCount = practiceEntriesOrCount
+	} else {
+		const counts = new Map<LocalDate, number>()
+		for (const e of practiceEntriesOrCount) {
+			const d = localDate(e.performedAt)
+			counts.set(d, (counts.get(d) ?? 0) + 1)
+		}
+		getCount = (day) => counts.get(day) ?? 0
 	}
 	const pad2 = (n: number) => String(n).padStart(2, '0')
 	const firstOfMonth = `${year}-${pad2(monthIndex0 + 1)}-01` as LocalDate
@@ -106,7 +112,7 @@ export function buildMonthCalendar(
 			inMonth: cellYear === year && cellMonth === monthIndex0 + 1,
 			isToday: day === todayDay,
 			isFuture: day > todayDay,
-			existingCount: counts.get(day) ?? 0,
+			existingCount: getCount(day),
 		})
 	}
 	return out
@@ -126,12 +132,15 @@ export function missedDaysInRange(
 	from: LocalDate,
 	to: LocalDate,
 	practiceId: PracticeId,
-	entries: readonly Entry[],
+	entriesOrCount: readonly Entry[] | ((day: LocalDate) => number),
 	targetPerDay = 1,
 ): LocalDate[] {
 	const target = Math.max(1, targetPerDay)
+	if (typeof entriesOrCount === 'function') {
+		return daysInRange(from, to).filter((d) => entriesOrCount(d) < target)
+	}
 	const counts = new Map<LocalDate, number>()
-	for (const e of entries) {
+	for (const e of entriesOrCount) {
 		if (e.practiceId !== practiceId) continue
 		const d = localDate(e.performedAt)
 		counts.set(d, (counts.get(d) ?? 0) + 1)
