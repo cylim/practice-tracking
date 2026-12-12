@@ -11,7 +11,6 @@ import {
 	displayStepName,
 	entryMinutes,
 	findPractice,
-	firstWarmupWarning,
 	formatDate,
 	formatDateTime,
 	formatMinutes,
@@ -35,7 +34,6 @@ import {
 	toDateAndTime,
 	toLocalDateTime,
 	unitLabel,
-	warmupWarning,
 	type BackfillPlan,
 	type Catalog,
 	type Entry,
@@ -170,7 +168,8 @@ Page({
 			const modeParam: 'single' | 'batch' = query.mode === 'batch' ? 'batch' : 'single'
 
 			if (entryIdParam) {
-				const entry = app.currentEntries.find((e) => e.entryId === entryIdParam)
+				const winner = app.index.winners.get(entryIdParam)
+				const entry = winner && !winner.deleted ? (winner as Entry) : undefined
 				if (!entry) {
 					appStore.setNavTitle(m.entryForm.entryTitle)
 					this.setData({ missingMessage: m.entryForm.missingEntry })
@@ -224,7 +223,7 @@ Page({
 				return
 			}
 			const validDay = dayParam && isValidLocalDate(dayParam) && dayParam <= todayDay ? dayParam : undefined
-			this.originalTime = validDay ? suggestedTimeForDay(validDay, app.currentEntries, now) : toLocalDateTime(now)
+			this.originalTime = validDay ? suggestedTimeForDay(validDay, app.index.dayEntries(validDay), now) : toLocalDateTime(now)
 			this.practiceId = practice.id
 			this.values = defaultValues(practice)
 			const refDay = validDay ?? todayDay
@@ -394,9 +393,8 @@ Page({
 		const pastBadgeText = relBadge && !isFutureSingle ? m.entryForm.pastDateBadge(relBadge) : ''
 
 		// Batch calendar view model
-		const practiceEntries = app.currentEntries.filter((e) => e.practiceId === this.practiceId)
-		const existingDays = new Set(practiceEntries.map((e) => localDate(e.performedAt)))
-		const calCells = buildMonthCalendar(this.calYear, this.calMonth0, todayDay, practiceEntries)
+		const practiceDayCount = (day: LocalDate) => app.index.dayCountForPractice(this.practiceId, day)
+		const calCells = buildMonthCalendar(this.calYear, this.calMonth0, todayDay, practiceDayCount)
 		const calDays: CalDayVM[] = calCells.map((c) => ({
 			day: c.day,
 			dayOfMonth: c.dayOfMonth,
@@ -417,7 +415,7 @@ Page({
 				? m.entryForm.batchInvalidTimesError(batchPlan.invalid.length, `${formatDate(batchPlan.invalid[0]!.day, app.locale)} ${batchPlan.invalid[0]!.time}`)
 				: ''
 		const sortedDays = [...this.selectedDays].sort()
-		const overlapCount = sortedDays.filter((d) => existingDays.has(d)).length
+		const overlapCount = sortedDays.filter((d) => practiceDayCount(d) > 0).length
 		const batchSummaryText =
 			!batchInvalidText && batchDrafts.length > 0 && sortedDays[0] && sortedDays[sortedDays.length - 1]
 				? m.entryForm.batchSummary(
@@ -430,12 +428,11 @@ Page({
 
 		const minutes = entryMinutes({ practiceId: this.practiceId, values: this.values }, catalog)
 		const singleDraft: EntryDraft | null = performedAt ? { practiceId: this.practiceId, performedAt, values: this.values, note: this.data.note.trim() } : null
-		const others = this.entryId ? app.currentEntries.filter((e) => e.entryId !== this.entryId) : app.currentEntries
 		const warning =
 			this.data.mode === 'batch'
-				? (firstWarmupWarning(batchDrafts, others, app.locale) ?? '')
+				? (batchDrafts.reduce<string | null>((w, d) => w ?? app.index.warmupWarning(d, app.locale), null) ?? '')
 				: singleDraft
-					? (warmupWarning(singleDraft, others, app.locale) ?? '')
+					? (app.index.warmupWarning(singleDraft, app.locale, this.entryId ?? undefined) ?? '')
 					: ''
 
 		const navTitle = this.data.isEdit
@@ -592,7 +589,13 @@ Page({
 			this.selectedDays = new Set(daysInRange(addDays(todayDay, -6), todayDay))
 		} else if (kind === 'missed' && app) {
 			this.selectedDays = new Set(
-				missedDaysInRange(addDays(todayDay, -6), todayDay, this.practiceId, app.currentEntries, this.routineTargetFor(this.practiceId, todayDay)),
+				missedDaysInRange(
+					addDays(todayDay, -6),
+					todayDay,
+					this.practiceId,
+					(d) => app.index.dayCountForPractice(this.practiceId, d),
+					this.routineTargetFor(this.practiceId, todayDay),
+				),
 			)
 		} else if (kind === '30') {
 			this.selectedDays = new Set(daysInRange(addDays(todayDay, -29), todayDay))
@@ -712,8 +715,7 @@ Page({
 			}
 			const drafts = plan.drafts
 			if (drafts.length === 0) return
-			const others = app.currentEntries
-			const warning = firstWarmupWarning(drafts, others, app.locale)
+			const warning = drafts.reduce<string | null>((w, d) => w ?? app.index.warmupWarning(d, app.locale), null)
 			this.setData({ saving: true, error: '' })
 			try {
 				const created = await app.logEntries(drafts)
@@ -737,8 +739,7 @@ Page({
 			return
 		}
 		const draft: EntryDraft = { practiceId: this.practiceId, performedAt, values: { ...this.values }, note: this.data.note.trim() }
-		const others = this.entryId ? app.currentEntries.filter((e) => e.entryId !== this.entryId) : app.currentEntries
-		const warning = warmupWarning(draft, others, app.locale)
+		const warning = app.index.warmupWarning(draft, app.locale, this.entryId ?? undefined)
 
 		this.setData({ saving: true, error: '' })
 		try {
@@ -778,7 +779,7 @@ Page({
 		const draft: EntryDraft = { practiceId: this.practiceId, performedAt, values: { ...this.values }, note: this.data.note.trim() }
 		const practice = findPractice(app.config.catalog, this.practiceId)
 		const practiceName = practice ? displayPracticeName(practice, app.locale) : this.practiceId
-		const warning = warmupWarning(draft, app.currentEntries, app.locale)
+		const warning = app.index.warmupWarning(draft, app.locale)
 
 		this.setData({ saving: true, error: '' })
 		try {

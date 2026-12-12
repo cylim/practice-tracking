@@ -74,6 +74,10 @@
 			</view>
 		</view>
 	</view>
+
+	<view wx:if="{{loadMoreLabel}}" class="section">
+		<button class="btn btn-block" bindtap="onLoadMore">{{loadMoreLabel}}</button>
+	</view>
 </view>
 
 <view wx:if="{{toast}}" class="toast-bar">

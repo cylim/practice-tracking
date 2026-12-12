@@ -2,13 +2,13 @@
 
 Practice tracking is an offline app for one Practitioner who logs the daily Isha yoga practices that Sadhguru teaches. It runs on the web and as a WeChat Mini Program with no server and no account. Both versions offer English and Simplified Chinese. The web app defaults to English. The WeChat Mini Program defaults to Simplified Chinese.
 
-On the web, the Log and the Config live in the browser's IndexedDB on each device. In the WeChat Mini Program, Revisions live in WeChat's local user file storage and the Config lives in local storage. You move them between devices by exporting a Log CSV and a Config JSON on one device and importing them on the other.
+On the web, the Log and the Config live in the browser's IndexedDB on each device. In the WeChat Mini Program, Revisions live in append-only `practice-revisions.jsonl` in WeChat's local user file storage and the Config lives in local storage. You move data between devices by exporting one Sync file (`.jsonl`, full or delta, containing both Revisions and Config) and importing it on the other device. You can also export a clean 8-column live CSV for spreadsheets.
 
 ## Repository layout
 
-- `packages/core`: Shared TypeScript code with no DOM or Node dependencies. It holds domain types, Catalog rules, CSV and Config codecs, merge and conflict logic, pure JS SHA-256 and UTF-8 or Windows-1252 codecs, English and Chinese translations, formatting helpers, and the application controller.
+- `packages/core`: Shared TypeScript code with no DOM or Node dependencies. It holds domain types, incremental `LogIndex`, Catalog rules, NDJSON Sync and 8-column CSV codecs, Config JSON validation, merge and conflict logic, pure JS UTF-8 and Windows-1252 codecs, English and Chinese translations, formatting helpers, and the application controller.
 - `web`: Static React PWA built with Vite and backed by IndexedDB (`web/src/store/db.ts`).
-- `wechat-mini`: Native WeChat Mini Program backed by WeChat local file storage (`wechat-mini/miniprogram/services/wx-store.ts`). It consumes the CommonJS bundle built from `packages/core`.
+- `wechat-mini`: Native WeChat Mini Program backed by append-only WeChat local file storage (`wechat-mini/miniprogram/services/wx-store.ts`). It consumes the CommonJS bundle built from `packages/core`.
 - `docs`: Architecture Decision Records.
 - `e2e`: End-to-end Playwright suite for the web build.
 - `scripts`: Build script for the WeChat core bundle and icon renderers.
@@ -16,8 +16,9 @@ On the web, the Log and the Config live in the browser's IndexedDB on each devic
 ## Where the spec lives
 
 - `GLOSSARY.md` defines every domain term: Practice, Step, Entry, Revision, Conflict, Routine, Mandala, and the rest. Code names and UI text use these terms.
-- `docs/adr/0001-append-only-csv-of-revisions.md` defines the Log CSV format, the merge rule, and how import treats rows edited in a spreadsheet.
+- `docs/adr/0001-append-only-csv-of-revisions.md` defines the revision model and merge rules.
 - `docs/adr/0002-no-backend-files-are-the-sync.md` records why exported files are the only sync.
+- `docs/adr/0003-ndjson-sync-and-live-csv.md` defines the v2 one-file NDJSON sync format, the 8-column live CSV format, and the incremental `LogIndex`.
 - The JSDoc on each exported function under `packages/core/src/domain`, `packages/core/src/log`, and `packages/core/src/store` is that function's contract.
 
 ## Run the web app

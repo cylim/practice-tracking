@@ -21,13 +21,13 @@ import { displayGroupName, displayPracticeName, displayStepHint, displayStepName
 
 /** Pretty-printed JSON, stable key order. */
 export function encodeConfigJson(config: Config): string {
-	return `${JSON.stringify(configJson(config), null, 2)}\n`
+	return `${JSON.stringify(configToJsonObject(config), null, 2)}\n`
 }
 
 // Each *Json function lists keys in the order the file writes them.
 // Optional fields appear only when set, and `hidden` only when true.
 
-const configJson = (c: Config) => ({ v: c.v, catalog: catalogJson(c.catalog), routines: c.routines.map(routineJson) })
+export const configToJsonObject = (c: Config) => ({ v: c.v, catalog: catalogJson(c.catalog), routines: c.routines.map(routineJson) })
 
 const catalogJson = (c: Catalog) => ({
 	groups: c.groups.map((g) => ({ id: g.id, name: g.name, ...(g.hidden ? { hidden: true } : {}) })),
@@ -84,14 +84,20 @@ export type ConfigParseResult = { readonly ok: true; readonly config: Config } |
  */
 export function parseConfigJson(text: string, current: Config, locale: Locale = 'en'): ConfigParseResult {
 	const msg = getMessages(locale).configImport
-	const show = (x: unknown): string => (x === undefined ? msg.nothing : JSON.stringify(x))
-	const fail = (errors: string[]): ConfigParseResult => ({ ok: false, errors })
 	let raw: unknown
 	try {
 		raw = JSON.parse(text)
 	} catch (e) {
-		return fail([msg.invalidJson(e instanceof Error ? e.message : String(e))])
+		return { ok: false, errors: [msg.invalidJson(e instanceof Error ? e.message : String(e))] }
 	}
+	return validateConfigObject(raw, current, locale)
+}
+
+/** Validates an already-parsed Config JSON object against the schema, preserving append-only measureKeys. */
+export function validateConfigObject(raw: unknown, current: Config, locale: Locale = 'en'): ConfigParseResult {
+	const msg = getMessages(locale).configImport
+	const show = (x: unknown): string => (x === undefined ? msg.nothing : JSON.stringify(x))
+	const fail = (errors: string[]): ConfigParseResult => ({ ok: false, errors })
 	if (!isObj(raw)) return fail([msg.expectedRootObject])
 	if (raw.v !== 1) return fail([msg.unsupportedVersion(show(raw.v))])
 	if (!isObj(raw.catalog)) return fail([msg.missingCatalog])

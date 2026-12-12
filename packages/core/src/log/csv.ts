@@ -1,23 +1,43 @@
-// Log CSV codec. Format spec: docs/adr/0001-append-only-csv-of-revisions.md.
-import { entryMinutes, findPractice } from '../domain/catalog'
-import { instant, isoWeek, localDate, normalizeNote, toLocalDateTime, winningRevisions } from '../domain/entries'
-import { base32, isDeviceId, isEntryId, isRevisionId } from '../domain/ids'
-import type { Catalog, DeviceId, EntryDraft, EntryId, LocalDateTime, MeasureKey, PracticeId, Revision, RevisionId, UtcDateTime } from '../domain/types'
+// Live 8-column Spreadsheet CSV codec (v2).
+// Columns: date,time,tz,practice,minutes,values,note,entryId
+// Exports live Entries only, synchronously, with zero per-row checksums.
+import { defaultValues, entryMinutesForPractice, findPractice, practiceMeasureKeys } from '../domain/catalog'
+import { instant, normalizeNote, toLocalDateTime } from '../domain/entries'
+import { isEntryId, measureKey } from '../domain/ids'
+import type {
+	Catalog,
+	Entry,
+	EntryDraft,
+	EntryId,
+	LocalDate,
+	LocalDateTime,
+	MeasureKey,
+	MeasureValues,
+	PracticeDef,
+	PracticeId,
+	Revision,
+	UtcDateTime,
+} from '../domain/types'
 import { displayPracticeName, getMessages, matchSeedPracticeByName, type Locale, type Messages } from '../i18n/index'
-import { sha256 } from '../platform/crypto'
-import { decodeUtf8Fatal, decodeWindows1252, encodeUtf8 } from '../platform/encoding'
+import { decodeUtf8Fatal, decodeWindows1252 } from '../platform/encoding'
 
 /**
- * One parsed CSV row.
- * - `intact`: the row's `sum` matches its parsed values. It is a Revision exactly as written.
- * - `edited`: the row has a `revisionId` but its `sum` does not match. The Practitioner
- *   changed it in a spreadsheet. `found` holds the values as they now read.
- * - `new`: the row has a blank `entryId`. The Practitioner added it in a spreadsheet.
+ * One parsed row from either a Sync NDJSON file or a Spreadsheet CSV file.
+ * - `intact`: a full Revision from a Sync `.jsonl` file.
+ * - `csv-entry`: an existing Entry row from Spreadsheet CSV (has `entryId`), diffed against the current winner.
+ * - `new`: a brand-new row typed in Spreadsheet CSV (blank `entryId`).
  */
 export type ParsedRow =
 	| { readonly kind: 'intact'; readonly line: number; readonly revision: Revision }
-	| { readonly kind: 'edited'; readonly line: number; readonly found: Revision }
-	| { readonly kind: 'new'; readonly line: number; readonly draft: EntryDraft; readonly deleted: boolean }
+	| {
+			readonly kind: 'csv-entry'
+			readonly line: number
+			readonly entryId: EntryId
+			readonly draft: EntryDraft
+			readonly timeHadSeconds: boolean
+			readonly tzExplicit: boolean
+	  }
+	| { readonly kind: 'new'; readonly line: number; readonly draft: EntryDraft }
 
 export interface RowError {
 	/** 1-based line number of the record's first line in the file. */
@@ -30,14 +50,17 @@ export interface ParsedLog {
 	readonly errors: readonly RowError[]
 }
 
-const READING_COLUMNS = ['live', 'day', 'week', 'month', 'practice', 'totalMinutes'] as const
-const TRAILING_COLUMNS = ['note', 'deleted', 'device', 'deviceId', 'entryId', 'revisionId', 'parentRevisionId', 'recordedAt', 'pairedWith', 'v', 'sum'] as const
-const MEASURE_PREFIX = 'm:'
-const BOM = '﻿'
-const UNIT_SEPARATOR = '\u001f'
+export interface ExportCsvOptions {
+	readonly from?: LocalDate
+	readonly to?: LocalDate
+}
+
+export const CSV_COLUMNS = ['date', 'time', 'tz', 'practice', 'minutes', 'values', 'note', 'entryId'] as const
+
+const BOM = '\uFEFF'
 /**
- * A text cell a person names (note, device, practice, practiceId) starting with one of these gets one
- * leading apostrophe, so a spreadsheet never runs it as a formula. Import removes it.
+ * A text cell starting with one of these gets one leading apostrophe,
+ * so Excel/Sheets never evaluates it as a formula. Import strips it.
  */
 const FORMULA_START = /^[=+\-@']/
 
@@ -45,59 +68,94 @@ const FORMULA_START = /^[=+\-@']/
 // Export
 
 /**
- * Writes the whole Log as CSV text: UTF-8 byte-order mark, CRLF record ends,
- * RFC 4180 quoting, one row per Revision sorted by performedAt then recordedAt.
- * Reading columns (`live`, `day`, `week`, `month`, `practice`, `totalMinutes`) are derived here.
- * Measure columns follow `catalog.measureKeys`, then any unknown keys found in Revisions, sorted.
+ * Writes live Entries as an 8-column UTF-8 CSV (with BOM and CRLF line ends):
+ * `date,time,tz,practice,minutes,values,note,entryId`.
+ * Sorted chronologically by `performedAt`. Optionally bounded to `[from, to]` inclusive.
  */
-export async function encodeLogCsv(revisions: readonly Revision[], catalog: Catalog, locale: Locale = 'en'): Promise<string> {
-	const known = new Set<string>(catalog.measureKeys)
-	const unknown = new Set<MeasureKey>()
-	for (const r of revisions) for (const key of Object.keys(r.values)) if (!known.has(key)) unknown.add(key as MeasureKey)
-	const measureKeys = [...catalog.measureKeys, ...[...unknown].sort()]
-
-	const winners = winningRevisions(revisions)
-	const sorted = [...revisions].sort(
-		(a, b) =>
-			instant(a.performedAt) - instant(b.performedAt) ||
-			compareText(a.recordedAt, b.recordedAt) ||
-			compareText(a.revisionId, b.revisionId),
-	)
-
-	const lines = [[...READING_COLUMNS, 'performedAt', 'practiceId', ...measureKeys.map((k) => MEASURE_PREFIX + k), ...TRAILING_COLUMNS].map(quoteField).join(',')]
-	for (const r of sorted) {
-		const day = localDate(r.performedAt)
-		const live = !r.deleted && winners.get(r.entryId)?.revisionId === r.revisionId
-		const minutes = entryMinutes(r, catalog)
-		const practiceDef = findPractice(catalog, r.practiceId)
-		const cells = [
-			live ? '1' : '0',
-			day,
-			isoWeek(day),
-			day.slice(0, 7),
-			guardText(practiceDef ? displayPracticeName(practiceDef, locale) : ''),
-			minutes === null ? '' : String(Math.round(minutes * 100) / 100),
-			r.performedAt,
-			guardText(r.practiceId),
-			...measureKeys.map((k) => {
-				const value = r.values[k]
-				return value === undefined ? '' : String(value)
-			}),
-			guardText(normalizeNote(r.note)),
-			r.deleted ? '1' : '0',
-			guardText(r.device),
-			r.deviceId,
-			r.entryId,
-			r.revisionId,
-			r.parentRevisionId ?? '',
-			r.recordedAt,
-			r.pairedWith ?? '',
-			String(r.v),
-			await revisionChecksum(r),
-		]
-		lines.push(cells.map(quoteField).join(','))
+export function encodeLogCsv(entries: readonly Entry[], catalog: Catalog, locale: Locale = 'en', options: ExportCsvOptions = {}): string {
+	const { from, to } = options
+	const filtered: Entry[] = []
+	let prevMs = -Infinity
+	let alreadySorted = true
+	for (const e of entries) {
+		if (from || to) {
+			const day = e.performedAt.slice(0, 10) as LocalDate
+			if (from && day < from) continue
+			if (to && day > to) continue
+		}
+		const ms = instant(e.performedAt)
+		if (ms < prevMs) alreadySorted = false
+		prevMs = ms
+		filtered.push(e)
 	}
-	return BOM + lines.map((l) => l + '\r\n').join('')
+	if (!alreadySorted) {
+		const keyed = filtered.map((e) => ({ e, ms: instant(e.performedAt) }))
+		keyed.sort((a, b) => a.ms - b.ms || compareText(a.e.recordedAt, b.e.recordedAt) || compareText(a.e.entryId, b.e.entryId))
+		for (let i = 0; i < keyed.length; i++) filtered[i] = keyed[i]!.e
+	}
+
+	const practiceMap = new Map<PracticeId, PracticeDef>()
+	const practiceNameMap = new Map<PracticeId, string>()
+	const practiceKeyOrder = new Map<PracticeId, readonly MeasureKey[]>()
+	for (const p of catalog.practices) {
+		practiceMap.set(p.id, p)
+		practiceNameMap.set(p.id, displayPracticeName(p, locale))
+		practiceKeyOrder.set(p.id, practiceMeasureKeys(p))
+	}
+
+	const lines: string[] = [CSV_COLUMNS.join(',')]
+	for (const e of filtered) {
+		const date = e.performedAt.slice(0, 10)
+		const sec = e.performedAt.slice(17, 19)
+		const time = sec === '00' ? e.performedAt.slice(11, 16) : e.performedAt.slice(11, 19)
+		const tz = guardText(e.performedAt.slice(19))
+		const p = practiceMap.get(e.practiceId)
+		const practiceName = guardText(practiceNameMap.get(e.practiceId) ?? e.practiceId)
+		const mins = p ? entryMinutesForPractice(e.values, p) : null
+		const minutes = mins === null ? '' : String(Math.round(mins * 100) / 100)
+		const values = formatValuesCell(e.practiceId, e.values, practiceKeyOrder.get(e.practiceId))
+		const note = guardText(normalizeNote(e.note))
+
+		lines.push(
+			[date, time, quoteField(tz), quoteField(practiceName), minutes, quoteField(values), quoteField(note), e.entryId].join(','),
+		)
+	}
+	return BOM + lines.join('\r\n') + '\r\n'
+}
+
+/**
+ * Formats an Entry's MeasureValues into a compact human-readable cell such as
+ * `cycles=1` or `slow/cycles=3; fast/cycles=6`.
+ * Strips the `<practiceId>/` prefix for the Practice's own keys; preserves foreign keys verbatim.
+ */
+export function formatValuesCell(practiceId: PracticeId, values: MeasureValues, preferredOrder?: readonly MeasureKey[]): string {
+	const prefix = `${practiceId}/`
+	const parts: string[] = []
+	const seen = new Set<string>()
+
+	if (preferredOrder) {
+		for (const key of preferredOrder) {
+			const val = values[key]
+			if (val === undefined) continue
+			seen.add(key)
+			const shortKey = key.startsWith(prefix) ? key.slice(prefix.length) : key
+			parts.push(`${shortKey}=${String(Number(val))}`)
+		}
+	}
+
+	const remaining: string[] = []
+	for (const key of Object.keys(values)) {
+		if (!seen.has(key)) remaining.push(key)
+	}
+	if (remaining.length > 1) remaining.sort(compareText)
+	for (const key of remaining) {
+		const val = values[key as MeasureKey]
+		if (val === undefined) continue
+		const shortKey = key.startsWith(prefix) ? key.slice(prefix.length) : key
+		parts.push(`${shortKey}=${String(Number(val))}`)
+	}
+
+	return parts.join('; ')
 }
 
 function compareText(a: string, b: string): number {
@@ -117,42 +175,7 @@ function unguardText(cell: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Checksum
-
-/**
- * The `sum` column: `s` plus 12 Crockford base32 characters of SHA-256 over the
- * Revision's canonical parsed values, so reformatting that keeps a value's meaning
- * keeps the checksum.
- */
-export async function revisionChecksum(revision: Revision): Promise<string> {
-	const digest = sha256(encodeUtf8(canonicalForm(revision)))
-	return 's' + base32(digest).slice(0, 12)
-}
-
-function canonicalForm(r: Revision): string {
-	const measures = Object.entries(r.values)
-		.map(([key, value]): [string, number] => [key, value])
-		.sort(([a], [b]) => compareText(a, b))
-		.map(([key, value]) => `${key}=${String(Number(value))}`)
-	return [
-		String(r.v),
-		r.revisionId,
-		r.entryId,
-		r.parentRevisionId ?? '',
-		parseRecordedAt(r.recordedAt) ?? r.recordedAt,
-		r.device,
-		r.deviceId,
-		r.deleted ? '1' : '0',
-		r.practiceId,
-		parsePerformedAt(r.performedAt) ?? r.performedAt,
-		normalizeNote(r.note),
-		r.pairedWith ?? '',
-		...measures,
-	].join(UNIT_SEPARATOR)
-}
-
-// ---------------------------------------------------------------------------
-// Timestamps
+// Timestamps (also reused by sync-file.ts)
 
 interface TimestampParts {
 	readonly year: number
@@ -167,8 +190,10 @@ interface TimestampParts {
 }
 
 const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i
+const DATE_ONLY = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/
+const TIME_ONLY = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/
+const TZ_ONLY = /^(?:UTC\s*)?(Z|[+-]\d{1,2}(?::?\d{2})?)$/i
 
-/** Reads `YYYY-MM-DDTHH:MM[:SS[.sss]]` with `T` or a space, and `Z`, `±HH:MM`, `±HHMM`, `±HH`, or no offset. */
 function parseTimestamp(text: string): TimestampParts | null {
 	const m = TIMESTAMP.exec(text.trim())
 	if (!m) return null
@@ -197,42 +222,82 @@ function parseTimestamp(text: string): TimestampParts | null {
 
 /** Minutes east of UTC; null when absent; undefined when out of range. */
 function parseOffset(zone: string | undefined): number | null | undefined {
-	if (zone === undefined) return null
-	if (zone.toUpperCase() === 'Z') return 0
-	const digits = zone.slice(1).replace(':', '')
-	const hours = Number(digits.slice(0, 2))
-	const minutes = Number(digits.slice(2) || 0)
-	if (hours > 14 || minutes > 59) return undefined
-	return (zone.startsWith('-') ? -1 : 1) * (hours * 60 + minutes)
+	if (zone === undefined || zone === '') return null
+	const upper = zone.trim().toUpperCase()
+	if (upper === 'Z' || upper === 'UTC') return 0
+	const m = TZ_ONLY.exec(upper)
+	if (!m) return undefined
+	const raw = m[1]!
+	if (raw === 'Z') return 0
+	const sign = raw.startsWith('-') ? -1 : 1
+	const body = raw.slice(1)
+	let hours: number
+	let minutes: number
+	if (body.includes(':')) {
+		const [h, mi] = body.split(':')
+		hours = Number(h)
+		minutes = Number(mi)
+	} else if (body.length <= 2) {
+		hours = Number(body)
+		minutes = 0
+	} else {
+		hours = Number(body.slice(0, 2))
+		minutes = Number(body.slice(2))
+	}
+	if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 14 || minutes > 59) return undefined
+	return sign * (hours * 60 + minutes)
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-/** Canonical LocalDateTime `YYYY-MM-DDTHH:MM:SS±HH:MM`. No offset means the runtime's offset at that time. */
-function parsePerformedAt(text: string): LocalDateTime | null {
-	const p = parseTimestamp(text)
-	if (!p) return null
-	if (p.offsetMinutes === null) {
-		const d = new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+function buildLocalDateTime(
+	year: number,
+	month: number,
+	day: number,
+	hour: number,
+	minute: number,
+	second: number,
+	offsetMinutes: number | null,
+): LocalDateTime | null {
+	const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+	if (
+		check.getUTCFullYear() !== year ||
+		check.getUTCMonth() !== month - 1 ||
+		check.getUTCDate() !== day ||
+		check.getUTCHours() !== hour ||
+		check.getUTCMinutes() !== minute ||
+		check.getUTCSeconds() !== second
+	) {
+		return null
+	}
+	if (offsetMinutes === null) {
+		const d = new Date(year, month - 1, day, hour, minute, second)
 		if (
-			d.getFullYear() !== p.year ||
-			d.getMonth() !== p.month - 1 ||
-			d.getDate() !== p.day ||
-			d.getHours() !== p.hour ||
-			d.getMinutes() !== p.minute ||
-			d.getSeconds() !== p.second
+			d.getFullYear() !== year ||
+			d.getMonth() !== month - 1 ||
+			d.getDate() !== day ||
+			d.getHours() !== hour ||
+			d.getMinutes() !== minute ||
+			d.getSeconds() !== second
 		) {
 			return null
 		}
 		return toLocalDateTime(d)
 	}
-	const abs = Math.abs(p.offsetMinutes)
-	const sign = p.offsetMinutes < 0 ? '-' : '+'
-	return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}${sign}${pad2(Math.trunc(abs / 60))}:${pad2(abs % 60)}` as LocalDateTime
+	const abs = Math.abs(offsetMinutes)
+	const sign = offsetMinutes < 0 ? '-' : '+'
+	return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}:${pad2(second)}${sign}${pad2(Math.trunc(abs / 60))}:${pad2(abs % 60)}` as LocalDateTime
+}
+
+/** Canonical LocalDateTime `YYYY-MM-DDTHH:MM:SS±HH:MM`. No offset means the runtime's offset at that time. */
+export function parsePerformedAt(text: string): LocalDateTime | null {
+	const p = parseTimestamp(text)
+	if (!p) return null
+	return buildLocalDateTime(p.year, p.month, p.day, p.hour, p.minute, p.second, p.offsetMinutes)
 }
 
 /** Canonical UtcDateTime `YYYY-MM-DDTHH:MM:SS.sssZ`. No offset means the runtime's offset at that time. */
-function parseRecordedAt(text: string): UtcDateTime | null {
+export function parseRecordedAt(text: string): UtcDateTime | null {
 	const p = parseTimestamp(text)
 	if (!p) return null
 	const ms =
@@ -245,7 +310,6 @@ function parseRecordedAt(text: string): UtcDateTime | null {
 // ---------------------------------------------------------------------------
 // Import
 
-/** A problem that turns one row into a RowError. */
 class RowProblem extends Error {}
 
 interface RawRecord {
@@ -255,11 +319,11 @@ interface RawRecord {
 }
 
 /**
- * Parses Log CSV text. Accepts a byte-order mark or none, CRLF or LF, columns in any order,
- * and unknown extra columns (ignored). A bad row becomes a RowError and does not stop the rest.
- * `catalog` resolves a Practice name to its id in `new` rows.
+ * Parses v2 Spreadsheet CSV text synchronously.
+ * Accepts a byte-order mark or none, comma or semicolon delimiter, CRLF/LF/CR,
+ * columns in any order, and extra columns (ignored).
  */
-export async function parseLogCsv(text: string, catalog: Catalog, locale: Locale = 'en'): Promise<ParsedLog> {
+export function parseLogCsv(text: string, catalog: Catalog, locale: Locale = 'en'): ParsedLog {
 	const msg = getMessages(locale).logImport
 	const body = text.startsWith(BOM) ? text.slice(1) : text
 	const delimiter = detectDelimiter(body)
@@ -272,8 +336,10 @@ export async function parseLogCsv(text: string, catalog: Catalog, locale: Locale
 		const trimmed = name.trim()
 		if (!columns.has(trimmed)) columns.set(trimmed, i)
 	})
-	if (!columns.has('performedAt')) return { rows: [], errors: [{ line: header.line, message: msg.headerMissingPerformedAt }] }
-	const measureColumns = [...columns].filter(([name]) => name.startsWith(MEASURE_PREFIX) && name.length > MEASURE_PREFIX.length)
+
+	if (!columns.has('date') || (!columns.has('practice') && !columns.has('practiceId'))) {
+		return { rows: [], errors: [{ line: header.line, message: msg.headerMissingDate }] }
+	}
 
 	const rows: ParsedRow[] = []
 	const errors: RowError[] = []
@@ -284,7 +350,7 @@ export async function parseLogCsv(text: string, catalog: Catalog, locale: Locale
 		}
 		try {
 			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote)
-			rows.push(await parseRow(record.line, cell, measureColumns, delimiter, catalog, msg))
+			rows.push(parseCsvRow(record.line, cell, delimiter, catalog, msg))
 		} catch (e) {
 			if (!(e instanceof RowProblem)) throw e
 			errors.push({ line: record.line, message: e.message })
@@ -293,71 +359,185 @@ export async function parseLogCsv(text: string, catalog: Catalog, locale: Locale
 	return { rows, errors }
 }
 
-async function parseRow(
+function parseCsvRow(
 	line: number,
 	cell: (name: string) => string,
-	measureColumns: readonly (readonly [string, number])[],
 	delimiter: string,
 	catalog: Catalog,
 	msg: Messages['logImport'],
-): Promise<ParsedRow> {
-	const performedAtText = cell('performedAt').trim()
-	if (performedAtText === '') throw new RowProblem(msg.performedAtBlank)
-	const performedAt = parsePerformedAt(performedAtText)
-	if (!performedAt) throw new RowProblem(msg.performedAtInvalid(performedAtText))
+): ParsedRow {
+	const dateRaw = cell('date').trim()
+	const timeRaw = cell('time').trim()
+	const tzRaw = unguardText(cell('tz').trim()).trim()
 
-	const values: Record<MeasureKey, number> = {}
-	for (const [name] of measureColumns) {
-		const raw = cell(name).trim()
-		if (raw === '') continue
-		const value = parseMeasure(raw, delimiter)
-		if (value === null) throw new RowProblem(msg.measureNotNumber(name, raw))
-		values[name.slice(MEASURE_PREFIX.length) as MeasureKey] = value
+	if (dateRaw === '') throw new RowProblem(msg.dateBlank)
+
+	let performedAt: LocalDateTime | null = null
+	let timeHadSeconds = false
+	let tzExplicit = tzRaw !== ''
+
+	// Allow combined date+time in `date` column if `time` is blank (e.g., hand-edited ISO timestamp).
+	const combined = timeRaw === '' ? parseTimestamp(dateRaw) : null
+	if (combined) {
+		const offset = tzRaw !== '' ? parseOffset(tzRaw) : combined.offsetMinutes
+		if (offset === undefined) throw new RowProblem(msg.tzInvalid(tzRaw))
+		performedAt = buildLocalDateTime(combined.year, combined.month, combined.day, combined.hour, combined.minute, combined.second, offset)
+		timeHadSeconds = /:\d{2}:\d{2}/.test(dateRaw)
+		tzExplicit = tzRaw !== '' || combined.offsetMinutes !== null
+	} else {
+		const dm = DATE_ONLY.exec(dateRaw)
+		if (!dm) throw new RowProblem(msg.dateInvalid(dateRaw))
+		if (timeRaw === '') throw new RowProblem(msg.timeBlank)
+		const tm = TIME_ONLY.exec(timeRaw)
+		if (!tm) throw new RowProblem(msg.timeInvalid(timeRaw))
+		const offset = parseOffset(tzRaw)
+		if (offset === undefined) throw new RowProblem(msg.tzInvalid(tzRaw))
+		timeHadSeconds = tm[3] !== undefined
+		performedAt = buildLocalDateTime(Number(dm[1]), Number(dm[2]), Number(dm[3]), Number(tm[1]), Number(tm[2]), Number(tm[3] ?? 0), offset)
+		if (!performedAt) {
+			// Check whether date or time was out of range.
+			const checkDate = new Date(Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])))
+			if (
+				checkDate.getUTCFullYear() !== Number(dm[1]) ||
+				checkDate.getUTCMonth() !== Number(dm[2]) - 1 ||
+				checkDate.getUTCDate() !== Number(dm[3])
+			) {
+				throw new RowProblem(msg.dateInvalid(dateRaw))
+			}
+			throw new RowProblem(msg.timeInvalid(timeRaw))
+		}
 	}
-	const note = normalizeNote(unguardText(cell('note')))
-	const deleted = parseFlag(cell('deleted'), 'deleted', msg)
-	const practiceIdText = unguardText(cell('practiceId').trim())
+
+	if (!performedAt) throw new RowProblem(msg.dateInvalid(dateRaw))
 
 	const entryIdText = cell('entryId').trim()
-	const revisionIdText = cell('revisionId').trim()
-	if (entryIdText === '') {
-		if (revisionIdText !== '') throw new RowProblem(msg.revisionWithoutEntryId(revisionIdText))
-		const practiceId = resolvePractice(practiceIdText, unguardText(cell('practice').trim()), catalog, msg)
-		return { kind: 'new', line, draft: { practiceId, performedAt, values, note }, deleted }
+	const isExisting = entryIdText !== ''
+	if (isExisting && !isEntryId(entryIdText)) {
+		throw new RowProblem(msg.invalidEntryId('entryId', entryIdText))
 	}
 
-	if (revisionIdText === '') throw new RowProblem(msg.entryMissingRevisionId(entryIdText))
-	if (practiceIdText === '') throw new RowProblem(msg.practiceIdBlank)
-	const recordedAtText = cell('recordedAt').trim()
-	const recordedAt = parseRecordedAt(recordedAtText)
-	if (!recordedAt) throw new RowProblem(msg.recordedAtInvalid(recordedAtText))
-	const vText = cell('v').trim()
-	if (vText !== '' && Number(vText) !== 1) throw new RowProblem(msg.unsupportedVersion(vText))
+	const practiceIdCell = unguardText(cell('practiceId').trim())
+	const practiceNameCell = unguardText(cell('practice').trim())
+	const practiceId = resolvePractice(practiceIdCell, practiceNameCell, catalog, isExisting, msg)
+	const practiceDef = findPractice(catalog, practiceId)
 
-	const revision: Revision = {
-		v: 1,
-		revisionId: parseRevisionId(revisionIdText, 'revisionId', msg),
-		entryId: parseEntryId(entryIdText, 'entryId', msg),
-		parentRevisionId: optional(cell('parentRevisionId'), (s) => parseRevisionId(s, 'parentRevisionId', msg)),
-		recordedAt,
-		device: unguardText(cell('device')),
-		deviceId: parseDeviceId(cell('deviceId').trim(), msg),
-		deleted,
-		practiceId: practiceIdText as PracticeId,
-		performedAt,
-		values,
-		note,
-		pairedWith: optional(cell('pairedWith'), (s) => parseEntryId(s, 'pairedWith', msg)),
+	const rawValues = unguardText(cell('values').trim()).trim()
+	const rawMinutes = cell('minutes').trim()
+	let values: Record<MeasureKey, number>
+	if (rawValues === '') {
+		if (!isExisting && practiceDef) {
+			const minVal = rawMinutes !== '' ? parseMeasure(rawMinutes, delimiter) : null
+			const singleMinMeasure =
+				practiceDef.steps.length === 0 &&
+				practiceDef.measures.length === 1 &&
+				practiceDef.measures[0]?.kind === 'count' &&
+				practiceDef.measures[0].unit === 'minutes'
+					? practiceDef.measures[0]
+					: null
+			if (minVal !== null && singleMinMeasure) {
+				values = { [measureKey(practiceDef.id, singleMinMeasure.id)]: minVal }
+			} else {
+				values = defaultValues(practiceDef)
+			}
+		} else {
+			values = {}
+		}
+	} else {
+		values = parseValuesCell(rawValues, practiceId, practiceDef, catalog, delimiter, msg)
 	}
-	const sum = cell('sum').trim().toLowerCase()
-	return sum !== '' && sum === (await revisionChecksum(revision))
-		? { kind: 'intact', line, revision }
-		: { kind: 'edited', line, found: revision }
+
+	const note = normalizeNote(unguardText(cell('note')))
+
+	if (!isExisting) {
+		return { kind: 'new', line, draft: { practiceId, performedAt, values, note } }
+	}
+	return {
+		kind: 'csv-entry',
+		line,
+		entryId: entryIdText as EntryId,
+		draft: { practiceId, performedAt, values, note },
+		timeHadSeconds,
+		tzExplicit,
+	}
+}
+
+/**
+ * Parses a compact `values` cell into full MeasureKeys:
+ * - `cycles=3` -> `<practiceId>/cycles: 3`
+ * - `slow/cycles=3; fast/cycles=6` -> `<practiceId>/slow/cycles: 3`, `<practiceId>/fast/cycles: 6`
+ * - `naga=8` (single-measure Step shorthand) -> `<practiceId>/naga/repetitions: 8`
+ * - `15` (bare number for a single-measure Practice) -> `<practiceId>/<measureId>: 15`
+ * - Full keys (`other/cycles=2` or `<practiceId>/slow/cycles=3`) are preserved directly.
+ */
+function parseValuesCell(
+	raw: string,
+	practiceId: PracticeId,
+	practice: PracticeDef | undefined,
+	catalog: Catalog,
+	delimiter: string,
+	msg: Messages['logImport'],
+): Record<MeasureKey, number> {
+	const out: Record<MeasureKey, number> = {}
+
+	// Bare number shorthand for a single-measure Practice.
+	if (!raw.includes('=') && !raw.includes(';')) {
+		const single = practice && practice.steps.length === 0 && practice.measures.length === 1 ? practice.measures[0] : undefined
+		const num = parseMeasure(raw, delimiter)
+		if (practice && single && num !== null) {
+			out[measureKey(practice.id, single.id)] = num
+			return out
+		}
+		throw new RowProblem(msg.invalidValuesEntry(raw))
+	}
+
+	const parts = raw.split(';')
+	for (const part of parts) {
+		const trimmed = part.trim()
+		if (trimmed === '') continue
+		const eq = trimmed.indexOf('=')
+		if (eq <= 0) throw new RowProblem(msg.invalidValuesEntry(trimmed))
+		const keyPart = trimmed.slice(0, eq).trim()
+		const valPart = trimmed.slice(eq + 1).trim()
+		if (keyPart === '' || valPart === '') throw new RowProblem(msg.invalidValuesEntry(trimmed))
+		const num = parseMeasure(valPart, delimiter)
+		if (num === null) throw new RowProblem(msg.measureNotNumber(keyPart, valPart))
+		const fullKey = expandShortKey(keyPart, practiceId, practice, catalog)
+		out[fullKey] = num
+	}
+	return out
+}
+
+function expandShortKey(keyPart: string, practiceId: PracticeId, practice: PracticeDef | undefined, catalog: Catalog): MeasureKey {
+	const prefix = `${practiceId}/`
+	if (keyPart.startsWith(prefix)) return keyPart as MeasureKey
+	const slashes = keyPart.split('/').length - 1
+	if (slashes >= 2) return keyPart as MeasureKey
+	if (slashes === 1) {
+		const [first] = keyPart.split('/')
+		if (practice && practice.steps.some((s) => s.id === first)) {
+			return `${practiceId}/${keyPart}` as MeasureKey
+		}
+		// Foreign MeasureKey belonging to another Practice (or Practice has no Steps).
+		if (findPractice(catalog, first as PracticeId) || (practice && practice.steps.length === 0)) {
+			return keyPart as MeasureKey
+		}
+		return `${practiceId}/${keyPart}` as MeasureKey
+	}
+	// 0 slashes: direct measure id or single-measure step shorthand (e.g. `naga=8` -> `sck/naga/repetitions`).
+	if (practice) {
+		if (practice.measures.some((m) => m.id === keyPart)) {
+			return `${practiceId}/${keyPart}` as MeasureKey
+		}
+		const step = practice.steps.find((s) => s.id === keyPart)
+		if (step && step.measures.length === 1) {
+			return `${practiceId}/${step.id}/${step.measures[0]!.id}` as MeasureKey
+		}
+	}
+	return `${practiceId}/${keyPart}` as MeasureKey
 }
 
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i
 
-/** A measure cell: a decimal number, TRUE or FALSE for a done Step, or `15,5` in a semicolon file. */
 function parseMeasure(raw: string, delimiter: string): number | null {
 	const upper = raw.toUpperCase()
 	if (upper === 'TRUE') return 1
@@ -368,48 +548,29 @@ function parseMeasure(raw: string, delimiter: string): number | null {
 	return Number.isFinite(n) ? n : null
 }
 
-function parseFlag(raw: string, column: string, msg: Messages['logImport']): boolean {
-	const text = raw.trim().toUpperCase()
-	if (text === '' || text === '0' || text === 'FALSE') return false
-	if (text === '1' || text === 'TRUE') return true
-	throw new RowProblem(msg.invalidFlag(column, raw.trim()))
+function resolvePractice(
+	practiceIdText: string,
+	nameText: string,
+	catalog: Catalog,
+	allowUnknown: boolean,
+	msg: Messages['logImport'],
+): PracticeId {
+	if (practiceIdText !== '') {
+		const byId = findPractice(catalog, practiceIdText as PracticeId)
+		if (byId) return byId.id
+		if (allowUnknown) return practiceIdText as PracticeId
+	}
+	if (nameText !== '') {
+		const byExactId = findPractice(catalog, nameText as PracticeId)
+		if (byExactId) return byExactId.id
+		const byName = matchSeedPracticeByName(nameText, catalog)
+		if (byName) return byName
+		if (allowUnknown) return nameText as PracticeId
+	}
+	if (practiceIdText === '' && nameText === '') throw new RowProblem(msg.newRowMissingPractice)
+	throw new RowProblem(msg.unknownCatalogPractice(practiceIdText || nameText))
 }
 
-function parseEntryId(text: string, column: string, msg: Messages['logImport']): EntryId {
-	if (!isEntryId(text)) throw new RowProblem(msg.invalidEntryId(column, text))
-	return text
-}
-
-function parseDeviceId(text: string, msg: Messages['logImport']): DeviceId {
-	if (text === '') throw new RowProblem(msg.deviceIdBlank)
-	if (!isDeviceId(text)) throw new RowProblem(msg.invalidDeviceId(text))
-	return text
-}
-
-function parseRevisionId(text: string, column: string, msg: Messages['logImport']): RevisionId {
-	if (!isRevisionId(text)) throw new RowProblem(msg.invalidRevisionId(column, text))
-	return text
-}
-
-function optional<T>(raw: string, parse: (text: string) => T): T | null {
-	const text = raw.trim()
-	return text === '' ? null : parse(text)
-}
-
-/** A `new` row names its Practice by id or by Catalog name (English or Chinese), case-insensitively. */
-function resolvePractice(practiceIdText: string, nameText: string, catalog: Catalog, msg: Messages['logImport']): PracticeId {
-	const byId = practiceIdText === '' ? undefined : findPractice(catalog, practiceIdText as PracticeId)
-	if (byId) return byId.id
-	const byName = matchSeedPracticeByName(nameText, catalog)
-	if (byName) return byName
-	if (practiceIdText === '' && nameText.trim() === '') throw new RowProblem(msg.newRowMissingPractice)
-	throw new RowProblem(msg.unknownCatalogPractice(practiceIdText || nameText.trim()))
-}
-
-/**
- * Comma, or semicolon when the header record has more semicolons than commas outside quotes, as Excel writes in some
- * locales. A quoted column name can hold either character and a line break, so only unquoted characters count.
- */
 function detectDelimiter(text: string): ',' | ';' {
 	let commas = 0
 	let semicolons = 0
@@ -424,7 +585,6 @@ function detectDelimiter(text: string): ',' | ';' {
 	return semicolons > commas ? ';' : ','
 }
 
-/** RFC 4180 records with the 1-based line each starts on. Accepts CRLF, LF, or CR record ends. */
 function splitRecords(text: string, delimiter: string): RawRecord[] {
 	const records: RawRecord[] = []
 	let fields: string[] = []
@@ -482,7 +642,6 @@ function splitRecords(text: string, delimiter: string): RawRecord[] {
 /**
  * Decodes an imported file's bytes line by line. Each line is strict UTF-8 when it can be,
  * and Windows-1252 otherwise, which Excel's plain "CSV (Comma delimited)" save produces.
- * Decoding per line keeps the UTF-8 rows of a file that an editor appended a Windows-1252 row to.
  * A leading byte-order mark is dropped. `windows1252Lines` lists the 1-based lines that needed the fallback.
  */
 export function decodeFileBytes(bytes: Uint8Array): {

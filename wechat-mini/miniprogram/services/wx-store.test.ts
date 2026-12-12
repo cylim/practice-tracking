@@ -1,22 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { SEED_CONFIG, type Config, type DeviceSettings, type EntryId, type Revision, type RevisionId } from '../core/index'
-import { createWxStore, type WxStorageAdapter } from './wx-store'
+import { createDefaultWxAdapter, createWxStore, REVISIONS_FILENAME, type WxStorageAdapter } from './wx-store'
 
-function memoryAdapter(withFs = true): WxStorageAdapter & { files: Map<string, string>; kv: Map<string, unknown> } {
+function memoryAdapter(withFs = true): WxStorageAdapter & { files: Map<string, string>; kv: Map<string, unknown>; appends: number } {
 	const kv = new Map<string, unknown>()
 	const files = new Map<string, string>()
-	return {
+	const adapter = {
 		kv,
 		files,
-		getStorageSync: (key) => kv.get(key),
-		setStorageSync: (key, val) => void kv.set(key, val),
+		appends: 0,
+		getStorageSync: (key: string) => kv.get(key),
+		setStorageSync: (key: string, val: unknown) => void kv.set(key, val),
 		...(withFs
 			? {
-					readFileText: (name) => files.get(name) ?? null,
-					writeFileText: (name, content) => void files.set(name, content),
+					readFileText: (name: string) => files.get(name) ?? null,
+					writeFileText: (name: string, content: string) => void files.set(name, content),
+					appendFileText: (name: string, chunk: string) => {
+						adapter.appends++
+						files.set(name, (files.get(name) ?? '') + chunk)
+					},
 				}
 			: {}),
 	}
+	return adapter
 }
 
 const rev = (revisionId: string, over: Partial<Revision> = {}): Revision =>
@@ -46,19 +52,22 @@ describe('createWxStore', () => {
 		expect(await store.allRevisions()).toEqual([])
 	})
 
-	it('stores revisions in FileSystemManager file and respects basis check', async () => {
+	it('stores revisions in append-only JSONL file and respects basis check', async () => {
 		const adapter = memoryAdapter(true)
 		const store = createWxStore(adapter)
 		const a = rev('r0000000000000001')
-		const b = rev('r0000000000000002', { entryId: 'e000000000002' as EntryId })
+		const b = rev('r0000000000000002', { entryId: 'e000000000002' as EntryId, recordedAt: '2026-12-07T22:20:00.000Z' as Revision['recordedAt'] })
 		expect(await store.addRevisionsIfUnchanged(0, [a])).toBe(1)
-		expect(adapter.files.has('practice-revisions.json')).toBe(true)
+		expect(adapter.files.has(REVISIONS_FILENAME)).toBe(true)
+		expect(adapter.appends).toBe(1)
 		// Stale basis returns null and writes nothing.
 		expect(await store.addRevisionsIfUnchanged(0, [b])).toBeNull()
 		expect(await store.allRevisions()).toEqual([a])
 		// Duplicate revisionId is skipped.
 		expect(await store.addRevisionsIfUnchanged(1, [a, b])).toBe(1)
+		expect(adapter.appends).toBe(2)
 		expect(await store.allRevisions()).toEqual([a, b])
+		expect(await store.revisionsSince!('2026-12-07T22:10:00.000Z' as Revision['recordedAt'])).toEqual([b])
 	})
 
 	it('falls back cleanly to wx storage when FileSystemManager is unavailable', async () => {
@@ -102,9 +111,9 @@ describe('createWxStore', () => {
 		expect(await second.getLocale()).toBe('en')
 	})
 
-	it('caches revisions in memory and surfaces a clear error on corrupted JSON', async () => {
+	it('caches revisions in memory and surfaces a clear error on corrupted JSONL', async () => {
 		let reads = 0
-		const files = new Map<string, string>()
+		const files = new Map<string, string>([[REVISIONS_FILENAME, '']])
 		const store = createWxStore({
 			getStorageSync: () => undefined,
 			setStorageSync: () => {},
@@ -114,6 +123,9 @@ describe('createWxStore', () => {
 			},
 			writeFileText: (name, content) => {
 				files.set(name, content)
+			},
+			appendFileText: (name, chunk) => {
+				files.set(name, (files.get(name) ?? '') + chunk)
 			},
 		})
 		const a = rev('r0000000000000001')
@@ -153,5 +165,43 @@ describe('createWxStore', () => {
 		const added = rev('r0000000000000002')
 		expect(await store.addRevisionsIfUnchanged(1, [added])).toBe(1)
 		expect(await store.allRevisions()).toEqual([existing, added])
+	})
+
+	it('preserves all revisions when WeChat FileSystemManager lacks appendFileSync', async () => {
+		const files = new Map<string, string>()
+		const kv = new Map<string, unknown>()
+		const prevWx = (globalThis as { wx?: unknown }).wx
+		;(globalThis as { wx?: unknown }).wx = {
+			env: { USER_DATA_PATH: '/user' },
+			getStorageSync: (k: string) => kv.get(k),
+			setStorageSync: (k: string, v: unknown) => void kv.set(k, v),
+			getFileSystemManager: () => ({
+				readFileSync: (path: string) => {
+					if (!files.has(path)) throw new Error('ENOENT: no such file')
+					return files.get(path)!
+				},
+				writeFileSync: (path: string, content: string) => {
+					files.set(path, content)
+				},
+				renameSync: (oldPath: string, newPath: string) => {
+					files.set(newPath, files.get(oldPath)!)
+					files.delete(oldPath)
+				},
+			}),
+		}
+		try {
+			const adapter = createDefaultWxAdapter()
+			expect(adapter.appendFileText).toBeUndefined()
+			const store = createWxStore(adapter)
+			const a = rev('r0000000000000001')
+			const b = rev('r0000000000000002', { entryId: 'e000000000002' as EntryId })
+			await store.addRevisionsIfUnchanged(0, [a])
+			await store.addRevisionsIfUnchanged(1, [b])
+			const reopened = createWxStore(createDefaultWxAdapter())
+			expect(await reopened.allRevisions()).toEqual([a, b])
+		} finally {
+			if (prevWx === undefined) delete (globalThis as { wx?: unknown }).wx
+			else (globalThis as { wx?: unknown }).wx = prevWx
+		}
 	})
 })

@@ -20,48 +20,8 @@ const TIMEZONE = 'Asia/Singapore'
 const START = new Date('2026-12-08T10:00:00+08:00')
 const MINUTE = 60_000
 
-/** The Log CSV header for the seed Catalog: reading columns, performedAt, practiceId, every seed MeasureKey in Catalog order, then the trailing columns. */
-const EXPECTED_HEADER = [
-	'live',
-	'day',
-	'week',
-	'month',
-	'practice',
-	'totalMinutes',
-	'performedAt',
-	'practiceId',
-	'm:upa-yoga/minutes',
-	'm:yoga-namaskar/cycles',
-	'm:surya-kriya/cycles',
-	'm:surya-shakti/slow/cycles',
-	'm:surya-shakti/fast/cycles',
-	'm:angamardana/minutes',
-	'm:yogasanas/postures',
-	'm:yogasanas/seconds',
-	'm:bhuta-shuddhi/times',
-	'm:shambhavi/times',
-	'm:sck/nadha/done',
-	'm:sck/mudra/done',
-	'm:sck/sukha-pranayama/done',
-	'm:sck/mahath-prana/repetitions',
-	'm:sck/swana/repetitions',
-	'm:sck/kaka/repetitions',
-	'm:sck/naga/repetitions',
-	'm:sck/pancha-sahitha/done',
-	'm:shoonya/minutes',
-	'm:isha-kriya/times',
-	'note',
-	'deleted',
-	'device',
-	'deviceId',
-	'entryId',
-	'revisionId',
-	'parentRevisionId',
-	'recordedAt',
-	'pairedWith',
-	'v',
-	'sum',
-].join(',')
+/** The v2 Spreadsheet CSV header: 8 fixed columns for live Entries. */
+const EXPECTED_HEADER = ['date', 'time', 'tz', 'practice', 'minutes', 'values', 'note', 'entryId'].join(',')
 
 // ---- Assertions ----
 
@@ -194,13 +154,19 @@ async function download(device, testId) {
 
 async function exportLog(device) {
 	await openTab(device, 'sync')
+	return download(device, 'export-sync')
+}
+
+async function exportCsv(device) {
+	await openTab(device, 'sync')
 	return download(device, 'export-log')
 }
 
 /** Picks the file on the Sync screen and waits for the preview. Returns the preview locator. */
 async function previewLogImport(device, file) {
 	await openTab(device, 'sync')
-	await byTestId(device, 'import-log-input').setInputFiles({ name: file.name, mimeType: 'text/csv', buffer: file.buffer })
+	const mimeType = file.name.endsWith('.jsonl') ? 'application/x-ndjson' : file.name.endsWith('.json') ? 'application/json' : 'text/csv'
+	await byTestId(device, 'import-log-input').setInputFiles({ name: file.name, mimeType, buffer: file.buffer })
 	const preview = byTestId(device, 'import-log-preview')
 	await preview.waitFor()
 	return preview
@@ -211,9 +177,13 @@ async function confirmLogImport(device) {
 	await byTestId(device, 'import-log-preview').waitFor({ state: 'detached' })
 }
 
-async function syncLog(from, to) {
+async function syncLog(from, to, { applyConfig = false } = {}) {
 	const file = await exportLog(from)
 	await previewLogImport(to, file)
+	const cfgToggle = byTestId(to, 'import-sync-apply-config')
+	if (!applyConfig && (await cfgToggle.count()) > 0 && (await cfgToggle.isChecked())) {
+		await cfgToggle.uncheck()
+	}
 	await confirmLogImport(to)
 }
 
@@ -402,12 +372,21 @@ async function runScenarios(browser) {
 		await shot(phone, 'history')
 	})
 
-	await scenario('d', 'Phone exports the Log CSV; laptop imports it and shows the same Entries', async () => {
+	await scenario('d', 'Phone exports Sync (.jsonl) and 8-column CSV; laptop imports Sync and shows the same Entries', async () => {
 		const phone = devices.phone
+		const csvFile = await exportCsv(phone)
+		assertEqual([...csvFile.buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'CSV UTF-8 byte-order mark')
+		const csvText = csvFile.buffer.subarray(3).toString('utf8')
+		assertEqual(csvText.split('\r\n')[0], EXPECTED_HEADER, 'v2 8-column CSV header line')
+
 		const file = await exportLog(phone)
-		assertEqual([...file.buffer.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 byte-order mark')
-		const text = file.buffer.subarray(3).toString('utf8')
-		assertEqual(text.split('\r\n')[0], EXPECTED_HEADER, 'Log CSV header line')
+		assert(file.name.endsWith('.jsonl'), `Sync file name ${file.name}`)
+		const syncLines = file.buffer.toString('utf8').trim().split('\n')
+		const meta = JSON.parse(syncLines[0])
+		assertEqual(meta.type, 'meta', 'Sync line 1 meta type')
+		assertEqual(meta.v, 2, 'Sync format version 2')
+		assertEqual(meta.mode, 'full', 'First sync export is full')
+		assert(Boolean(meta.config?.catalog), 'Sync meta bundles Config')
 		await shot(phone, 'sync-after-export')
 
 		const laptop = (devices.laptop = await newDevice(browser, 'laptop'))
@@ -512,30 +491,17 @@ async function runScenarios(browser) {
 
 	await scenario('g', 'Spreadsheet edit: a changed cell and a new row import once, and a second import changes nothing', async () => {
 		const { phone, laptop } = devices
-		const exported = await exportLog(phone)
+		const exported = await exportCsv(phone)
 		const text = exported.buffer.subarray(3).toString('utf8')
 		const lines = text.split('\r\n')
 		assertEqual(lines.at(-1), '', 'the file ends with CRLF')
-		const header = lines[0].split(',')
-		const col = (name) => {
-			const i = header.indexOf(name)
-			assert(i >= 0, `column ${name} in the header`)
-			return i
-		}
-		const fast = col('m:surya-shakti/fast/cycles')
-		const target = lines.findIndex((l, i) => i > 0 && !l.includes('"') && l.split(',')[col('practiceId')] === 'surya-shakti' && l.split(',')[col('live')] === '1')
-		assert(target > 0, 'a live Surya Shakti row in the export')
-		const cells = lines[target].split(',')
-		assertEqual(cells[fast], '12', 'Surya Shakti fast cell before the edit')
-		cells[fast] = '21'
-		lines[target] = cells.join(',')
+		assertEqual(lines[0], EXPECTED_HEADER, 'v2 8-column CSV header')
+		const target = lines.findIndex((l, i) => i > 0 && l.includes(',Surya Shakti,') && l.includes('fast/cycles=12'))
+		assert(target > 0, 'a live Surya Shakti row with fast/cycles=12 in the CSV export')
+		lines[target] = lines[target].replace('fast/cycles=12', 'fast/cycles=21')
 
-		const added = header.map(() => '')
-		added[col('practice')] = 'Shoonya Meditation'
-		added[col('performedAt')] = '2026-12-08T06:15:00+08:00'
-		added[col('m:shoonya/minutes')] = '17'
-		lines.splice(lines.length - 1, 0, added.join(','))
-		const edited = { name: 'practice-log-edited.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
+		lines.splice(lines.length - 1, 0, "2026-12-08,06:15,'+08:00,Shoonya Meditation,17,minutes=17,,")
+		const edited = { name: 'practice-entries-edited.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
 		await writeFile(join(FILES, edited.name), edited.buffer)
 
 		const preview = await previewLogImport(laptop, edited)
@@ -583,7 +549,7 @@ async function runScenarios(browser) {
 		assert(config.name.endsWith('.json'), `Config file name ${config.name}`)
 
 		await openTab(laptop, 'sync')
-		await byTestId(laptop, 'import-config-input').setInputFiles({ name: config.name, mimeType: 'application/json', buffer: config.buffer })
+		await byTestId(laptop, 'import-log-input').setInputFiles({ name: config.name, mimeType: 'application/json', buffer: config.buffer })
 		await byTestId(laptop, 'import-config-preview').waitFor()
 		const lines = await byTestId(laptop, 'import-config-lines').locator('li').allTextContents()
 		assertEqual(lines, ['Rename Practice shoonya: Shoonya Meditation → Shoonya'], 'Config preview lines')
@@ -679,16 +645,12 @@ async function runScenarios(browser) {
 
 	await scenario('n', 'A Log import confirmed after another tab changed the Log plans again, and the confirmed edit wins', async () => {
 		const laptop = devices.laptop
-		const exported = await exportLog(laptop)
+		const exported = await exportCsv(laptop)
 		const lines = exported.buffer.subarray(3).toString('utf8').split('\r\n')
-		const header = lines[0].split(',')
-		const col = (name) => header.indexOf(name)
-		const target = lines.findIndex((l, i) => i > 0 && !l.includes('"') && l.split(',')[col('live')] === '1' && l.split(',')[col('m:shoonya/minutes')] === '17')
-		assert(target > 0, 'a live 17-minute Shoonya row in the laptop export')
-		const cells = lines[target].split(',')
-		cells[col('m:shoonya/minutes')] = '20'
-		lines[target] = cells.join(',')
-		const edited = { name: 'practice-log-shoonya-20.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
+		const target = lines.findIndex((l, i) => i > 0 && l.includes('minutes=17'))
+		assert(target > 0, 'a live 17-minute Shoonya row in the laptop CSV export')
+		lines[target] = lines[target].replace('minutes=17', 'minutes=20')
+		const edited = { name: 'practice-entries-shoonya-20.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
 		const preview = await previewLogImport(laptop, edited)
 		assert(/17\s*→\s*20/.test((await preview.locator('[data-testid="import-changes"]').innerText()) ?? ''), 'the first preview shows Shoonya 17 → 20')
 
@@ -734,7 +696,11 @@ async function runScenarios(browser) {
 
 		await openPracticeForm(phone, 'kapalbhati')
 		await saveForm(phone)
-		const preview = await previewLogImport(laptop, await exportLog(phone))
+		const rawSync = await exportLog(phone)
+		// Strip embedded config so laptop imports only Revisions without the new Practice in its Catalog.
+		const revOnlyLines = rawSync.buffer.toString('utf8').trim().split('\n').slice(1)
+		const revOnlyFile = { name: 'revisions-only.jsonl', buffer: Buffer.from(`${revOnlyLines.join('\n')}\n`, 'utf8') }
+		const preview = await previewLogImport(laptop, revOnlyFile)
 		const warnings = await byTestId(laptop, 'import-warnings').innerText()
 		assert(warnings.includes('kapalbhati'), `laptop: the preview warns about the unknown Practice, got ${JSON.stringify(warnings)}`)
 		assert((await preview.innerText()).includes('kapalbhati/minutes 1'), 'laptop: the preview shows the unknown Practice values')
@@ -838,20 +804,24 @@ async function runScenarios(browser) {
 		await saveForm(phone)
 
 		const file = await exportLog(phone)
-		const lines = file.buffer.subarray(3).toString('utf8').split('\r\n')
-		const header = lines[0].split(',')
-		assertEqual(header.indexOf('deviceId'), header.indexOf('device') + 1, 'the deviceId column follows device')
-		const rows = lines.slice(1).filter((l) => l !== '' && !l.includes('"')).map((l) => l.split(','))
-		const idsOf = (name) => [...new Set(rows.filter((r) => r[header.indexOf('device')] === name).map((r) => r[header.indexOf('deviceId')]))]
+		const revs = file.buffer
+			.toString('utf8')
+			.trim()
+			.split('\n')
+			.slice(1)
+			.map((l) => JSON.parse(l))
+		const idsOf = (name) => [...new Set(revs.filter((r) => r.device === name).map((r) => r.deviceId))]
 		const phoneIds = idsOf('phone')
-		assertEqual(phoneIds.length, 1, `one deviceId on rows named phone, got ${JSON.stringify(phoneIds)}`)
+		assertEqual(phoneIds.length, 1, `one deviceId on Revisions named phone, got ${JSON.stringify(phoneIds)}`)
 		assert(/^d[0-9a-hjkmnp-tv-z]{10}$/.test(phoneIds[0]), `the phone's deviceId ${phoneIds[0]} is d plus 10 base32 characters`)
-		assertEqual(idsOf('pixel'), phoneIds, 'rows named pixel carry the deviceId of rows named phone')
+		assertEqual(idsOf('pixel'), phoneIds, 'Revisions named pixel carry the deviceId of Revisions named phone')
 		const laptopIds = idsOf('laptop')
-		assertEqual(laptopIds.length, 1, `one deviceId on rows named laptop, got ${JSON.stringify(laptopIds)}`)
+		assertEqual(laptopIds.length, 1, `one deviceId on Revisions named laptop, got ${JSON.stringify(laptopIds)}`)
 		assert(laptopIds[0] !== phoneIds[0], 'the laptop has its own deviceId')
 
 		await previewLogImport(laptop, file)
+		const cfgToggle = byTestId(laptop, 'import-sync-apply-config')
+		if ((await cfgToggle.count()) > 0 && (await cfgToggle.isChecked())) await cfgToggle.uncheck()
 		await confirmLogImport(laptop)
 		await syncLog(laptop, phone)
 		for (const device of [phone, laptop]) {
@@ -930,15 +900,10 @@ async function runScenarios(browser) {
 
 	await scenario('u', 'A Shoonya of 15.5 minutes from a spreadsheet saves after a note-only edit', async () => {
 		const phone = devices.phone
-		const text = (await exportLog(phone)).buffer.subarray(3).toString('utf8')
+		const text = (await exportCsv(phone)).buffer.subarray(3).toString('utf8')
 		const lines = text.split('\r\n')
-		const header = lines[0].split(',')
-		const added = header.map(() => '')
-		added[header.indexOf('practiceId')] = 'shoonya'
-		added[header.indexOf('performedAt')] = '2026-12-09T04:30:00+08:00'
-		added[header.indexOf('m:shoonya/minutes')] = '15.5'
-		lines.splice(lines.length - 1, 0, added.join(','))
-		const edited = { name: 'practice-log-decimal.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
+		lines.splice(lines.length - 1, 0, "2026-12-09,04:30,'+08:00,Shoonya,15.5,minutes=15.5,,")
+		const edited = { name: 'practice-entries-decimal.csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(lines.join('\r\n'), 'utf8')]) }
 		await previewLogImport(phone, edited)
 		assertEqual(await count(phone, 'Spreadsheet edits to save'), 1, 'phone: spreadsheet edits in the preview')
 		await confirmLogImport(phone)
@@ -1378,6 +1343,117 @@ async function runScenarios(browser) {
 		} finally {
 			await phone.page.setViewportSize({ width: 390, height: 844 })
 		}
+	})
+
+	await scenario('z5', 'Delta Sync exports only new Revisions and bundled Config toggle respects unchecked vs checked', async () => {
+		const { phone, laptop } = devices
+		// Establish a fresh Full Sync baseline on phone, then log one new Entry and rename Isha Kriya.
+		const fullFile = await exportLog(phone)
+		const fullLineCount = fullFile.buffer.toString('utf8').trim().split('\n').length
+		await openTab(phone, 'sync')
+		await waitForCount(byTestId(phone, 'export-sync-delta'), 0, 'phone: Delta Sync button hidden immediately after full export')
+
+		await openPracticeForm(phone, 'isha-kriya')
+		await byTestId(phone, 'note').fill('delta-sync-check')
+		await saveForm(phone)
+
+		await openTab(phone, 'settings')
+		await byTestId(phone, 'edit-practice-isha-kriya').locator('summary').click()
+		await byTestId(phone, 'practice-name-isha-kriya').fill('Isha Kriya Guided')
+		await byTestId(phone, 'catalog-save').click()
+		await waitForText(byTestId(phone, 'toast'), (t) => t.includes('Catalog saved'), 'phone: Catalog saved toast for Isha Kriya rename')
+
+		await openTab(phone, 'sync')
+		await waitForText(byTestId(phone, 'export-sync-delta'), (t) => t.includes('1 Revision'), 'phone: Delta Sync button shows 1 Revision')
+		const deltaFile = await download(phone, 'export-sync-delta')
+		assert(deltaFile.name.endsWith('-delta.jsonl'), `Delta Sync file name ${deltaFile.name}`)
+		const deltaLines = deltaFile.buffer.toString('utf8').trim().split('\n')
+		const deltaMeta = JSON.parse(deltaLines[0])
+		assertEqual(deltaMeta.mode, 'delta', 'Delta Sync meta mode is delta')
+		assert(Boolean(deltaMeta.since), 'Delta Sync meta includes since cursor')
+		assertEqual(deltaLines.length, 2, `Delta Sync has 1 meta + 1 Revision (full had ${fullLineCount})`)
+		await waitForCount(byTestId(phone, 'export-sync-delta'), 0, 'phone: Delta Sync button hidden after delta export')
+
+		// First import on laptop with bundled Config UNCHECKED: new Entry arrives, preview and local Catalog keep local name.
+		const preview1 = await previewLogImport(laptop, deltaFile)
+		await byTestId(laptop, 'import-delta-badge').waitFor()
+		await byTestId(laptop, 'import-sync-apply-config').uncheck()
+		assert(
+			(await preview1.locator('[data-testid="import-changes"]').innerText()).includes('Isha Kriya'),
+			'laptop: unchecked bundled Config previews with local Practice name',
+		)
+		assert(
+			!(await preview1.locator('[data-testid="import-changes"]').innerText()).includes('Isha Kriya Guided'),
+			'laptop: unchecked bundled Config does not preview incoming Practice name',
+		)
+		await confirmLogImport(laptop)
+		await openTab(laptop, 'today')
+		assertEqual((await byTestId(laptop, 'practice-isha-kriya').textContent())?.trim(), 'Isha Kriya', 'laptop: local Practice name unchanged when Config unchecked')
+		assert((await historyRows(laptop)).some((r) => r.text.includes('delta-sync-check')), 'laptop: delta Entry arrived in History')
+
+		// Re-import the same Delta Sync with bundled Config CHECKED: 0 new Revisions, button says Update Config.
+		await previewLogImport(laptop, deltaFile)
+		assert(await byTestId(laptop, 'import-sync-apply-config').isChecked(), 'laptop: bundled Config checkbox defaults to checked')
+		assertEqual((await byTestId(laptop, 'import-log-confirm').textContent())?.trim(), 'Update Config', 'laptop: confirm label for config-only Sync import')
+		await confirmLogImport(laptop)
+		await openTab(laptop, 'today')
+		assertEqual((await byTestId(laptop, 'practice-isha-kriya').textContent())?.trim(), 'Isha Kriya Guided', 'laptop: Practice name updated when Config checked')
+	})
+
+	await scenario('z6', 'History paginates at 50 Entries with Load more and exports all live rows to 8-column CSV', async () => {
+		const laptop = devices.laptop
+		const CROCK = '0123456789abcdefghjkmnpqrstvwxyz'
+		const crock = (n, len) => {
+			let s = ''
+			let v = n
+			for (let i = 0; i < len; i++) {
+				s = CROCK[v % 32] + s
+				v = Math.floor(v / 32)
+			}
+			return s
+		}
+		const lines = []
+		for (let i = 1; i <= 55; i++) {
+			const day = `2026-10-${String(1 + (i % 28)).padStart(2, '0')}`
+			const hh = String(6 + (i % 10)).padStart(2, '0')
+			const mm = String(i % 60).padStart(2, '0')
+			lines.push(
+				JSON.stringify({
+					revisionId: 'r' + crock(90000 + i, 16),
+					entryId: 'e' + crock(90000 + i, 12),
+					recordedAt: `2026-10-29T00:00:${String(i % 60).padStart(2, '0')}.${String(i).padStart(3, '0')}Z`,
+					device: 'archive',
+					deviceId: 'd0000000099',
+					practiceId: 'upa-yoga',
+					performedAt: `${day}T${hh}:${mm}:00+08:00`,
+					values: { 'upa-yoga/minutes': 10 },
+					...(i === 55 ? { note: 'pagination-tail-entry' } : {}),
+				}),
+			)
+		}
+		const batchFile = { name: 'archive-55.jsonl', buffer: Buffer.from(`${lines.join('\n')}\n`, 'utf8') }
+		await previewLogImport(laptop, batchFile)
+		assertEqual(await count(laptop, 'New Revisions from other devices'), 55, 'laptop: 55 archive Revisions planned')
+		await confirmLogImport(laptop)
+
+		await openTab(laptop, 'history')
+		const firstPageCount = await laptop.page.locator('[data-testid^="entry-"]').count()
+		assertEqual(firstPageCount, 50, 'laptop: History renders 50 Entries on page 1')
+		await byTestId(laptop, 'history-load-more').waitFor()
+		await byTestId(laptop, 'history-load-more').click()
+		await waitForCount(byTestId(laptop, 'history-load-more'), 0, 'laptop: Load more disappears once all Entries are shown')
+		const fullCount = await laptop.page.locator('[data-testid^="entry-"]').count()
+		assert(fullCount >= 60, `laptop: History shows all Entries after Load more, got ${fullCount}`)
+
+		await byTestId(laptop, 'history-search').fill('pagination-tail-entry')
+		await waitForCount(laptop.page.locator('[data-testid^="entry-"]'), 1, 'laptop: search finds the archive tail Entry')
+		await byTestId(laptop, 'history-search').fill('')
+		assertEqual(await laptop.page.locator('[data-testid^="entry-"]').count(), 50, 'laptop: clearing search resets History pagination back to 50')
+
+		const csv = await exportCsv(laptop)
+		const csvLines = csv.buffer.subarray(3).toString('utf8').trim().split('\r\n')
+		assertEqual(csvLines[0], EXPECTED_HEADER, 'laptop: exported CSV keeps 8-column header')
+		assertEqual(csvLines.length - 1, fullCount, 'laptop: exported CSV row count matches total live Entries')
 	})
 
 	await scenario('k', 'Every screen renders at 390 px wide in light and dark with no sideways scroll', async () => {

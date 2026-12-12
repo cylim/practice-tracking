@@ -700,6 +700,21 @@ textarea {
 	display: grid;
 	gap: 10px;
 }
+.check-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 8px 0 10px;
+	font-size: 14px;
+	color: var(--ink-2);
+	cursor: pointer;
+}
+.check-row input[type='checkbox'] {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--leaf);
+	flex: 0 0 auto;
+}
 @media (min-width: 520px) {
 	.button-stack {
 		grid-template-columns: 1fr 1fr;

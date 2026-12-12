@@ -4,10 +4,7 @@ import {
 	dayTotalMinutes,
 	displayPracticeName,
 	displayPracticeNameById,
-	entriesByDay,
-	formatDay,
 	formatTime,
-	localDate,
 	summarizeEntry,
 	today,
 	type EntryId,
@@ -16,6 +13,8 @@ import {
 	type RevisionId,
 } from '../../core/index'
 import { appStore } from '../../services/app-store'
+
+const PAGE_SIZE = 50
 
 interface HistoryEntryVM {
 	entryId: string
@@ -43,6 +42,7 @@ Page({
 		filterChips: [] as { id: string; label: string }[],
 		filterStatusText: '',
 		days: [] as HistoryDayVM[],
+		loadMoreLabel: '',
 		swipedId: '' as string,
 		toast: null as { message: string; detail?: string; actionLabel?: string } | null,
 		t: {} as Record<string, string>,
@@ -50,9 +50,11 @@ Page({
 
 	unsubscribe: null as (() => void) | null,
 	active: false,
+	pageLimit: PAGE_SIZE,
 	rowTouchStart: null as { id: string; x: number; y: number } | null,
 
 	onLoad() {
+		this.pageLimit = PAGE_SIZE
 		void appStore.init().then(() => {
 			if (this.active) this.refresh()
 		})
@@ -89,26 +91,24 @@ Page({
 		if (!app) return
 
 		const nowDay = today(new Date())
-		const allDaysCount = entriesByDay(app.currentEntries).length
-		const usedIds = new Set(app.currentEntries.map((e) => e.practiceId))
+		const allDaysCount = app.index.dayCount
+		const usedIds = app.index.usedPracticeIds()
 		const filterChips = app.config.catalog.practices
 			.filter((p) => usedIds.has(p.id))
 			.map((p) => ({ id: p.id, label: displayPracticeName(p, app.locale) }))
 
 		const activeFilter =
 			this.data.activeFilter === 'all' || usedIds.has(this.data.activeFilter as PracticeId) ? this.data.activeFilter : 'all'
-		const needle = this.data.query.trim().toLowerCase()
-		const filtered = app.currentEntries.filter((e) => {
-			if (activeFilter !== 'all' && e.practiceId !== activeFilter) return false
-			if (!needle) return true
-			const name = displayPracticeNameById(app.config.catalog, e.practiceId, app.locale).toLowerCase()
-			const summary = summarizeEntry(app.config.catalog, e.practiceId, e.values, app.locale).toLowerCase()
-			const dayStr = formatDay(localDate(e.performedAt), app.locale).toLowerCase()
-			return name.includes(needle) || summary.includes(needle) || e.note.toLowerCase().includes(needle) || dayStr.includes(needle)
+		const needle = this.data.query.trim()
+		const isFiltering = activeFilter !== 'all' || needle !== ''
+		const page = app.index.historyPage({
+			practiceId: activeFilter as PracticeId | 'all',
+			query: needle,
+			limit: this.pageLimit,
+			locale: app.locale,
 		})
 
-		const isFiltering = activeFilter !== 'all' || needle !== ''
-		const days: HistoryDayVM[] = entriesByDay(filtered).map(({ day, entries }) => {
+		const days: HistoryDayVM[] = page.days.map(({ day, entries }) => {
 			const totalMin = dayTotalMinutes(entries, app.config.catalog)
 			return {
 				day,
@@ -128,16 +128,17 @@ Page({
 
 		const entryCountText =
 			allDaysCount > 0
-				? `${m.history.entryCount(app.currentEntries.length)} · ${m.history.daysCount(allDaysCount)}`
-				: m.history.entryCount(app.currentEntries.length)
+				? `${m.history.entryCount(app.index.liveCount)} · ${m.history.daysCount(allDaysCount)}`
+				: m.history.entryCount(app.index.liveCount)
 
 		this.setData({
 			entryCountText,
-			hasEntries: app.currentEntries.length > 0,
+			hasEntries: app.index.liveCount > 0,
 			activeFilter,
 			filterChips,
-			filterStatusText: isFiltering ? m.history.showingFiltered(filtered.length, app.currentEntries.length) : '',
+			filterStatusText: isFiltering ? m.history.showingFiltered(page.totalMatches, app.index.liveCount) : '',
 			days,
+			loadMoreLabel: page.hasMore ? m.history.loadMore(page.totalMatches - page.shownCount) : '',
 			toast: state.toast
 				? {
 						message: state.toast.message,
@@ -159,22 +160,31 @@ Page({
 	},
 
 	onSearchInput(e: WechatMiniprogram.BaseEvent<{ value: string }>) {
+		this.pageLimit = PAGE_SIZE
 		this.setData({ query: e.detail.value })
 		this.refresh()
 	},
 
 	onClearSearch() {
+		this.pageLimit = PAGE_SIZE
 		this.setData({ query: '' })
 		this.refresh()
 	},
 
 	onSelectFilter(e: WechatMiniprogram.BaseEvent<Record<string, unknown>, { id: string }>) {
+		this.pageLimit = PAGE_SIZE
 		this.setData({ activeFilter: e.currentTarget.dataset.id })
 		this.refresh()
 	},
 
 	onClearFilters() {
+		this.pageLimit = PAGE_SIZE
 		this.setData({ query: '', activeFilter: 'all' })
+		this.refresh()
+	},
+
+	onLoadMore() {
+		this.pageLimit += PAGE_SIZE
 		this.refresh()
 	},
 

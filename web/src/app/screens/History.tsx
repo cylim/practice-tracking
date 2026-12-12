@@ -5,10 +5,8 @@ import {
 	dayTotalMinutes,
 	displayPracticeName,
 	displayPracticeNameById,
-	entriesByDay,
 	formatDay,
 	formatTime,
-	localDate,
 	summarizeEntry,
 	today,
 	type Entry,
@@ -22,14 +20,16 @@ import { useToast } from '../toast'
 import { useNow } from '../clock'
 
 const SWIPE_ACTION_WIDTH = 84
+const PAGE_SIZE = 50
 
 export function History() {
 	const app = useApp()
-	const { config, currentEntries, locale, messages } = app
+	const { config, index, locale, messages } = app
 	const toast = useToast()
 	const now = today(useNow())
 	const [query, setQuery] = useState('')
 	const [practiceFilter, setPracticeFilter] = useState<PracticeId | 'all'>('all')
+	const [pageLimit, setPageLimit] = useState(PAGE_SIZE)
 	const [swipedId, setSwipedId] = useState<EntryId | null>(null)
 	const [dragState, setDragState] = useState<{ id: EntryId; dx: number } | null>(null)
 	const touchRef = useRef<{ id: EntryId; x: number; y: number; base: number; lock: 'h' | 'v' | null; dx: number } | null>(null)
@@ -86,23 +86,24 @@ export function History() {
 		setDragState(null)
 	}
 
-	const usedPracticeIds = new Set(currentEntries.map((e) => e.practiceId))
+	const usedPracticeIds = index.usedPracticeIds()
 	const filterPractices = config.catalog.practices.filter((p) => usedPracticeIds.has(p.id))
 	const activeFilter = practiceFilter === 'all' || usedPracticeIds.has(practiceFilter) ? practiceFilter : 'all'
 
-	const needle = query.trim().toLowerCase()
-	const filteredEntries = currentEntries.filter((e) => {
-		if (activeFilter !== 'all' && e.practiceId !== activeFilter) return false
-		if (!needle) return true
-		const name = displayPracticeNameById(config.catalog, e.practiceId, locale).toLowerCase()
-		const summary = summarizeEntry(config.catalog, e.practiceId, e.values, locale).toLowerCase()
-		const dayStr = formatDay(localDate(e.performedAt), locale).toLowerCase()
-		return name.includes(needle) || summary.includes(needle) || e.note.toLowerCase().includes(needle) || dayStr.includes(needle)
-	})
-
-	const allDaysCount = entriesByDay(currentEntries).length
-	const days = entriesByDay(filteredEntries)
+	const needle = query.trim()
 	const isFiltering = activeFilter !== 'all' || needle !== ''
+	const allDaysCount = index.dayCount
+	const page = index.historyPage({ practiceId: activeFilter, query: needle, limit: pageLimit, locale })
+	const days = page.days
+
+	const updateQuery = (next: string) => {
+		setQuery(next)
+		setPageLimit(PAGE_SIZE)
+	}
+	const updateFilter = (next: PracticeId | 'all') => {
+		setPracticeFilter(next)
+		setPageLimit(PAGE_SIZE)
+	}
 
 	return (
 		<div className="screen" data-testid="screen-history">
@@ -121,12 +122,12 @@ export function History() {
 				}
 			>
 				<p className="screen-sub">
-					{messages.history.entryCount(currentEntries.length)}
+					{messages.history.entryCount(index.liveCount)}
 					{allDaysCount > 0 ? ` · ${messages.history.daysCount(allDaysCount)}` : ''}
 				</p>
 			</ScreenHeader>
 
-			{currentEntries.length > 0 && (
+			{index.liveCount > 0 && (
 				<div className="history-controls">
 					<div className="search-box">
 						<SearchIcon size={17} />
@@ -137,11 +138,11 @@ export function History() {
 							value={query}
 							placeholder={messages.history.searchPlaceholder}
 							aria-label={messages.history.searchPlaceholder}
-							onChange={(e) => setQuery(e.currentTarget.value)}
+							onChange={(e) => updateQuery(e.currentTarget.value)}
 							data-testid="history-search"
 						/>
 						{query && (
-							<button type="button" className="search-clear" aria-label={messages.common.clear} onClick={() => setQuery('')}>
+							<button type="button" className="search-clear" aria-label={messages.common.clear} onClick={() => updateQuery('')}>
 								×
 							</button>
 						)}
@@ -151,7 +152,7 @@ export function History() {
 							<button
 								type="button"
 								className={activeFilter === 'all' ? 'chip chip-active' : 'chip'}
-								onClick={() => setPracticeFilter('all')}
+								onClick={() => updateFilter('all')}
 								data-testid="history-filter-all"
 							>
 								{messages.history.filterAll}
@@ -161,7 +162,7 @@ export function History() {
 									key={p.id}
 									type="button"
 									className={activeFilter === p.id ? 'chip chip-active' : 'chip'}
-									onClick={() => setPracticeFilter(p.id)}
+									onClick={() => updateFilter(p.id)}
 									data-testid={`history-filter-${p.id}`}
 								>
 									{displayPracticeName(p, locale)}
@@ -171,13 +172,13 @@ export function History() {
 					)}
 					{isFiltering && (
 						<p className="fine filter-status" data-testid="history-filter-status">
-							{messages.history.showingFiltered(filteredEntries.length, currentEntries.length)}
+							{messages.history.showingFiltered(page.totalMatches, index.liveCount)}
 						</p>
 					)}
 				</div>
 			)}
 
-			{currentEntries.length === 0 ? (
+			{index.liveCount === 0 ? (
 				<Empty>{messages.history.empty}</Empty>
 			) : days.length === 0 ? (
 				<div className="empty-box" data-testid="history-no-matches">
@@ -186,86 +187,98 @@ export function History() {
 						type="button"
 						className="btn btn-small"
 						onClick={() => {
-							setQuery('')
-							setPracticeFilter('all')
+							updateQuery('')
+							updateFilter('all')
 						}}
 					>
 						{messages.history.clearFilters}
 					</button>
 				</div>
 			) : (
-				days.map(({ day, entries }) => {
-					const label = dayLabel(day, now, locale)
-					const totalMin = dayTotalMinutes(entries, config.catalog)
-					return (
-						<section key={day} className="history-day" aria-label={formatDay(day, locale)}>
-							<div className="history-date-row">
-								<h2 className="history-date">
-									<span>{label}</span>
-									<span className="history-date-count">{entries.length}</span>
-									{totalMin !== null && totalMin > 0 && (
-										<span className="history-date-min">· {messages.format.formatDurationShort(totalMin)}</span>
-									)}
-								</h2>
-								<button
-									type="button"
-									className="day-add-btn"
-									aria-label={messages.history.addOnDayAria(label)}
-									onClick={() => navigate({ screen: 'new-entry', day })}
-									data-testid={`history-add-day-${day}`}
-								>
-									<PlusIcon size={14} />
-								</button>
-							</div>
-							<ul className="entry-list">
-								{entries.map((entry) => {
-									const isOpen = swipedId === entry.entryId
-									const isDragging = dragState?.id === entry.entryId
-									const offset = isDragging ? dragState.dx : isOpen ? -SWIPE_ACTION_WIDTH : 0
-									return (
-										<li key={entry.entryId} className={isOpen ? 'swipe-row is-swiped' : isDragging ? 'swipe-row is-dragging' : 'swipe-row'}>
-											<button
-												type="button"
-												className="swipe-delete-btn"
-												tabIndex={isOpen ? 0 : -1}
-												aria-hidden={!isOpen}
-												onClick={() => void deleteSwiped(entry)}
-												data-testid={`history-delete-${entry.entryId}`}
-											>
-												{messages.common.delete}
-											</button>
-											<button
-												type="button"
-												className={isDragging ? 'entry-row swipe-front swipe-dragging' : 'entry-row swipe-front'}
-												style={offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined}
-												onTouchStart={(e) => onRowTouchStart(entry.entryId, e)}
-												onTouchMove={onRowTouchMove}
-												onTouchEnd={onRowTouchEnd}
-												onTouchCancel={onRowTouchEnd}
-												onClick={() => {
-													if (isOpen) {
-														setSwipedId(null)
-														return
-													}
-													navigate({ screen: 'edit-entry', entryId: entry.entryId })
-												}}
-												data-testid={`entry-${entry.entryId}`}
-											>
-												<span className="entry-time">{formatTime(entry.performedAt)}</span>
-												<span className="entry-body">
-													<span className="entry-practice">{displayPracticeNameById(config.catalog, entry.practiceId, locale)}</span>
-													<span className="entry-summary">{summarizeEntry(config.catalog, entry.practiceId, entry.values, locale)}</span>
-													{entry.note && <span className="entry-note">{entry.note}</span>}
-												</span>
-												<ChevronRightIcon size={18} />
-											</button>
-										</li>
-									)
-								})}
-							</ul>
-						</section>
-					)
-				})
+				<>
+					{days.map(({ day, entries }) => {
+						const label = dayLabel(day, now, locale)
+						const totalMin = dayTotalMinutes(entries, config.catalog)
+						return (
+							<section key={day} className="history-day" aria-label={formatDay(day, locale)}>
+								<div className="history-date-row">
+									<h2 className="history-date">
+										<span>{label}</span>
+										<span className="history-date-count">{entries.length}</span>
+										{totalMin !== null && totalMin > 0 && (
+											<span className="history-date-min">· {messages.format.formatDurationShort(totalMin)}</span>
+										)}
+									</h2>
+									<button
+										type="button"
+										className="day-add-btn"
+										aria-label={messages.history.addOnDayAria(label)}
+										onClick={() => navigate({ screen: 'new-entry', day })}
+										data-testid={`history-add-day-${day}`}
+									>
+										<PlusIcon size={14} />
+									</button>
+								</div>
+								<ul className="entry-list">
+									{entries.map((entry) => {
+										const isOpen = swipedId === entry.entryId
+										const isDragging = dragState?.id === entry.entryId
+										const offset = isDragging ? dragState.dx : isOpen ? -SWIPE_ACTION_WIDTH : 0
+										return (
+											<li key={entry.entryId} className={isOpen ? 'swipe-row is-swiped' : isDragging ? 'swipe-row is-dragging' : 'swipe-row'}>
+												<button
+													type="button"
+													className="swipe-delete-btn"
+													tabIndex={isOpen ? 0 : -1}
+													aria-hidden={!isOpen}
+													onClick={() => void deleteSwiped(entry)}
+													data-testid={`history-delete-${entry.entryId}`}
+												>
+													{messages.common.delete}
+												</button>
+												<button
+													type="button"
+													className={isDragging ? 'entry-row swipe-front swipe-dragging' : 'entry-row swipe-front'}
+													style={offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined}
+													onTouchStart={(e) => onRowTouchStart(entry.entryId, e)}
+													onTouchMove={onRowTouchMove}
+													onTouchEnd={onRowTouchEnd}
+													onTouchCancel={onRowTouchEnd}
+													onClick={() => {
+														if (isOpen) {
+															setSwipedId(null)
+															return
+														}
+														navigate({ screen: 'edit-entry', entryId: entry.entryId })
+													}}
+													data-testid={`entry-${entry.entryId}`}
+												>
+													<span className="entry-time">{formatTime(entry.performedAt)}</span>
+													<span className="entry-body">
+														<span className="entry-practice">{displayPracticeNameById(config.catalog, entry.practiceId, locale)}</span>
+														<span className="entry-summary">{summarizeEntry(config.catalog, entry.practiceId, entry.values, locale)}</span>
+														{entry.note && <span className="entry-note">{entry.note}</span>}
+													</span>
+													<ChevronRightIcon size={18} />
+												</button>
+											</li>
+										)
+									})}
+								</ul>
+							</section>
+						)
+					})}
+					{page.hasMore && (
+						<button
+							type="button"
+							className="btn section-more"
+							onClick={() => setPageLimit((n) => n + PAGE_SIZE)}
+							data-testid="history-load-more"
+						>
+							{messages.history.loadMore(page.totalMatches - page.shownCount)}
+						</button>
+					)}
+				</>
 			)}
 		</div>
 	)

@@ -51,9 +51,12 @@ export function beats(a: Revision, b: Revision): boolean {
 
 /** Extracts and sorts live Entries from an already-computed map of winning Revisions. */
 export function entriesFromWinners(winners: ReadonlyMap<EntryId, Revision>): Entry[] {
-	const out: Entry[] = []
-	for (const r of winners.values()) if (!r.deleted) out.push(r as Entry)
-	return out.sort((a, b) => instant(a.performedAt) - instant(b.performedAt))
+	const keyed: { readonly entry: Entry; readonly ms: number }[] = []
+	for (const r of winners.values()) {
+		if (!r.deleted) keyed.push({ entry: r as Entry, ms: instant(r.performedAt) })
+	}
+	keyed.sort((a, b) => a.ms - b.ms)
+	return keyed.map((x) => x.entry)
 }
 
 /** The live Entries: winning Revisions that are not deletes, sorted by `performedAt`. */
@@ -70,7 +73,9 @@ export function entriesByDay(entries: readonly Entry[]): { readonly day: LocalDa
 	const byDay = new Map<LocalDate, Entry[]>()
 	for (const entry of entries) {
 		const day = localDate(entry.performedAt)
-		byDay.set(day, [...(byDay.get(day) ?? []), entry])
+		const list = byDay.get(day)
+		if (list) list.push(entry)
+		else byDay.set(day, [entry])
 	}
 	return [...byDay]
 		.sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0))
@@ -82,8 +87,37 @@ export function localDate(t: LocalDateTime): LocalDate {
 	return t.slice(0, 10) as LocalDate
 }
 
+const digit2 = (s: string, i: number) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48)
+const digit4 = (s: string, i: number) => digit2(s, i) * 100 + digit2(s, i + 2)
+
 /** Milliseconds since the epoch for a local time with offset. */
 export function instant(t: LocalDateTime): number {
+	// Fast path for canonical LocalDateTime: YYYY-MM-DDTHH:MM:SS±HH:MM (25 chars).
+	if (
+		t.length === 25 &&
+		t.charCodeAt(4) === 45 &&
+		t.charCodeAt(7) === 45 &&
+		t.charCodeAt(10) === 84 &&
+		t.charCodeAt(13) === 58 &&
+		t.charCodeAt(16) === 58 &&
+		t.charCodeAt(22) === 58
+	) {
+		const signChar = t.charCodeAt(19)
+		if (signChar === 43 || signChar === 45) {
+			const sign = signChar === 43 ? 1 : -1
+			const y = digit4(t, 0)
+			const mo = digit2(t, 5)
+			const d = digit2(t, 8)
+			const h = digit2(t, 11)
+			const mi = digit2(t, 14)
+			const s = digit2(t, 17)
+			const oh = digit2(t, 20)
+			const om = digit2(t, 23)
+			if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && s >= 0 && s <= 59 && oh <= 14 && om <= 59) {
+				return Date.UTC(y, mo - 1, d, h, mi, s) - sign * (oh * 60 + om) * 60_000
+			}
+		}
+	}
 	return Date.parse(t)
 }
 
@@ -100,13 +134,21 @@ export function today(now: Date = new Date()): LocalDate {
 	return localDate(toLocalDateTime(now))
 }
 
+const ISO_WEEK_CACHE_MAX = 16_384
+const isoWeekCache = new Map<LocalDate, string>()
+
 /** ISO 8601 week of a date, such as `2026-W50`. Weeks start on Monday. */
 export function isoWeek(day: LocalDate): string {
+	const cached = isoWeekCache.get(day)
+	if (cached !== undefined) return cached
 	const [y, m, d] = day.split('-').map(Number) as [number, number, number]
 	const date = new Date(Date.UTC(y, m - 1, d))
 	const weekday = date.getUTCDay() || 7
 	date.setUTCDate(date.getUTCDate() + 4 - weekday)
 	const yearStart = Date.UTC(date.getUTCFullYear(), 0, 1)
 	const week = Math.ceil(((date.getTime() - yearStart) / 86_400_000 + 1) / 7)
-	return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
+	const result = `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
+	if (isoWeekCache.size >= ISO_WEEK_CACHE_MAX) isoWeekCache.clear()
+	isoWeekCache.set(day, result)
+	return result
 }

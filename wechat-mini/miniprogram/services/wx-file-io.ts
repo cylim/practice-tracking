@@ -2,23 +2,23 @@
 // Export writes to wx.env.USER_DATA_PATH and opens wx.shareFileMessage (falling back to clipboard).
 // Import uses wx.chooseMessageFile + FileSystemManager.readFileSync to read raw bytes.
 import { getMessages, type ExportFilePayload, type Locale } from '../core/index'
-import { REVISIONS_FILENAME, REVISIONS_TMP_FILENAME } from './wx-store'
+import { LEGACY_REVISIONS_FILENAME, REVISIONS_FILENAME, REVISIONS_TMP_FILENAME } from './wx-store'
 
 export interface PickedFile {
 	readonly name: string
 	readonly bytes: Uint8Array
 }
 
-const MAX_IMPORT_MB = 20
+const MAX_IMPORT_MB = 50
 const MAX_IMPORT_BYTES = MAX_IMPORT_MB * 1024 * 1024
-const PROTECTED_FILES = new Set([REVISIONS_FILENAME, REVISIONS_TMP_FILENAME])
+const PROTECTED_FILES = new Set([REVISIONS_FILENAME, REVISIONS_TMP_FILENAME, LEGACY_REVISIONS_FILENAME])
 
 function cleanupOldExports(fs: WechatMiniprogram.FileSystemManager, userDataPath: string, keepFileName: string): void {
 	if (typeof fs.readdirSync !== 'function') return
 	try {
 		for (const name of fs.readdirSync(userDataPath)) {
 			if (name === keepFileName || PROTECTED_FILES.has(name)) continue
-			if (!name.endsWith('.csv') && !name.endsWith('.json')) continue
+			if (!name.endsWith('.csv') && !name.endsWith('.json') && !name.endsWith('.jsonl')) continue
 			try {
 				fs.unlinkSync(`${userDataPath}/${name}`)
 			} catch {

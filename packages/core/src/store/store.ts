@@ -1,10 +1,12 @@
 // Abstract persistence interface implemented by Web IndexedDB and WeChat Mini Program storage.
-import type { Config, DeviceSettings, EntryId, Revision } from '../domain/types'
+import type { Config, DeviceSettings, EntryId, Revision, UtcDateTime } from '../domain/types'
 import type { Locale } from '../i18n/types'
 
 export interface Store {
 	/** Every Revision on this device. */
 	allRevisions(): Promise<Revision[]>
+	/** Optional indexed query for Revisions with `recordedAt > since`, used by Delta Sync. */
+	revisionsSince?(since: UtcDateTime): Promise<Revision[]>
 	/**
 	 * Adds Revisions when the Log still holds `basis` Revisions, checked in the same transaction, so no
 	 * other tab writes in between. A revisionId already present is skipped. Returns how many were new,

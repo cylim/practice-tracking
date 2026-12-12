@@ -7,6 +7,7 @@ import {
 	isLocale,
 	loadSnapshot,
 	type ConfigImportPreview,
+	type CsvImportPreview,
 	type LoadedSnapshot,
 	type Locale,
 	type LogImportPreview,
@@ -14,11 +15,13 @@ import {
 	type Messages,
 	type PracticeController,
 	type Store,
+	type SyncImportPreview,
+	type UnifiedImportPreview,
 } from '@practice-tracking/core'
 import { openStore } from '../store/db'
 import { downloadText } from './download'
 
-export type { ConfigImportPreview, LogImportPreview, LogImportResult }
+export type { ConfigImportPreview, CsvImportPreview, LogImportPreview, LogImportResult, SyncImportPreview, UnifiedImportPreview }
 
 export const WEB_DEFAULT_LOCALE: Locale = 'en'
 const LOCALE_HINT_KEY = 'pt:locale'
@@ -43,7 +46,7 @@ function writeCachedWebLocale(locale: Locale): void {
 
 export interface AppState extends PracticeController {
 	readonly messages: Messages
-	planLogImport(file: File): Promise<LogImportPreview>
+	planImport(file: File): Promise<UnifiedImportPreview>
 	planConfigImport(file: File): Promise<ConfigImportPreview>
 }
 
@@ -113,10 +116,9 @@ export function buildState(data: LoadedSnapshot, set: (changes: Partial<LoadedSn
 	const controller = createPracticeController(data, set, {
 		saveFile: (file) => downloadText(file.fileName, file.content, file.mimeType),
 	})
-	return {
-		...controller,
+	return Object.assign(Object.create(controller) as PracticeController, {
 		messages: getMessages(controller.locale),
-		planLogImport: async (file) => controller.planLogImportBytes(file.name, new Uint8Array(await file.arrayBuffer())),
-		planConfigImport: async (file) => controller.planConfigImportText(file.name, await file.text()),
-	}
+		planImport: async (file: File) => controller.planImportBytes(file.name, new Uint8Array(await file.arrayBuffer())),
+		planConfigImport: async (file: File) => controller.planConfigImportText(file.name, await file.text()),
+	})
 }

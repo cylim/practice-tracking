@@ -1,5 +1,7 @@
 # The log is an append-only CSV of revisions, merged by revision ID
 
+> Status: The file format in this ADR is superseded by [ADR 0003](./0003-ndjson-sync-and-live-csv.md) (one-file NDJSON sync plus 8-column live CSV). The revision model and merge rules below remain active.
+
 A practitioner logs on several devices with no server between them, so devices share data by exporting and importing files. We store the log as append-only revisions, and the CSV has one row per revision. Nothing is rewritten. An edit or a delete appends a revision with the same `entryId`, a new random `revisionId`, and a `parentRevisionId` that names the revision it replaced.
 
 ## Merge

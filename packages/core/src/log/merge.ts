@@ -1,8 +1,8 @@
-// Import planning and Log health checks. Rules: docs/adr/0001-append-only-csv-of-revisions.md.
+// Import planning and Log health checks.
 import { findPractice } from '../domain/catalog'
-import { beats, currentEntries, instant, normalizeNote, sameContent, winningRevisions, type Content } from '../domain/entries'
+import { beats, currentEntries, instant, localDate, normalizeNote, sameContent, winningRevisions, type Content } from '../domain/entries'
 import { entryIdFromText, measureKey, newRevisionId } from '../domain/ids'
-import type { Catalog, Entry, EntryId, MeasureDef, MeasureKey, MeasureValues, PracticeId, Revision, RevisionId } from '../domain/types'
+import type { Catalog, Entry, EntryId, LocalDate, MeasureDef, MeasureKey, MeasureValues, PracticeId, Revision, RevisionId } from '../domain/types'
 import { getMessages, type Locale, type Messages } from '../i18n/index'
 import { decodeWindows1252, encodeUtf8 } from '../platform/encoding'
 import type { ParsedLog, RowError } from './csv'
@@ -53,7 +53,7 @@ export interface ImportPlan {
 
 type Warning = { readonly line: number; readonly message: string }
 
-/** True when two copies of a Revision are equal as the checksum sees them. */
+/** True when two copies of a Revision are equal. */
 function sameRevision(a: Revision, b: Revision): boolean {
 	return (
 		a.v === b.v &&
@@ -67,29 +67,6 @@ function sameRevision(a: Revision, b: Revision): boolean {
 		a.pairedWith === b.pairedWith &&
 		sameContent({ ...a, deleted: false }, { ...b, deleted: false })
 	)
-}
-
-const contentOf = (r: Revision): Content =>
-	r.deleted
-		? { deleted: true, practiceId: r.practiceId, performedAt: r.performedAt, values: {}, note: '' }
-		: { deleted: false, practiceId: r.practiceId, performedAt: r.performedAt, values: r.values, note: r.note }
-
-/**
- * Applies the cells a spreadsheet changed in a superseded row (`from` became `to`)
- * to the current version `base`, so cells the Practitioner did not touch keep the newer values.
- */
-function applyRowEdits(base: Revision, from: Revision, to: Content): Content {
-	if (to.deleted) return to
-	if (from.deleted || base.deleted) return to
-	const pick = <K extends 'practiceId' | 'performedAt' | 'note'>(field: K): Content[K] => (to[field] !== from[field] ? to[field] : base[field])
-	const values: Record<MeasureKey, number> = { ...base.values }
-	for (const key of new Set([...Object.keys(from.values), ...Object.keys(to.values)] as MeasureKey[])) {
-		if (from.values[key] === to.values[key]) continue
-		const value = to.values[key]
-		if (value === undefined) delete values[key]
-		else values[key] = value
-	}
-	return { deleted: false, practiceId: pick('practiceId'), performedAt: pick('performedAt'), note: pick('note'), values }
 }
 
 /**
@@ -226,26 +203,43 @@ function diffWinners(before: Revision | undefined, after: Revision, catalog: Cat
 }
 
 /**
- * Plans the import of `parsed` into a device holding `local`.
- * An `edited` row becomes a new Revision whose parent is the row's revisionId, written by this device.
- * A `new` row becomes a new Entry. Importing the same file twice plans nothing the second time.
+ * Plans the import of `parsed` (either Sync NDJSON Revisions or Spreadsheet CSV rows) into a device holding `local`.
+ * - `intact` rows are imported verbatim after deduplication and ancestry checks.
+ * - `csv-entry` rows are diffed against the current live winner for `entryId`; if changed, a new edit Revision is planned.
+ * - `new` rows become new Entries with deterministic `entryId`s so re-importing the same CSV is idempotent.
  */
 export function planImport(local: readonly Revision[], parsed: ParsedLog, catalog: Catalog, ctx: WriteContext, locale: Locale = 'en'): ImportPlan {
 	const msg = getMessages(locale).logImport
 	const warnings: Warning[] = []
-	const localById = new Map(local.map((r) => [r.revisionId, r]))
+	const byId = new Map<RevisionId, Revision>()
+	const histories = new Map<EntryId, Revision[]>()
+	const beforeWinners = new Map<EntryId, Revision>()
+	const winnersByEntry = new Map<EntryId, Revision>()
+
+	const addLocal = (r: Revision) => {
+		byId.set(r.revisionId, r)
+		const h = histories.get(r.entryId)
+		if (h) h.push(r)
+		else histories.set(r.entryId, [r])
+		const cur = winnersByEntry.get(r.entryId)
+		if (!cur || beats(r, cur)) {
+			winnersByEntry.set(r.entryId, r)
+			beforeWinners.set(r.entryId, r)
+		}
+	}
+	for (const r of local) addLocal(r)
+
 	let alreadyPresent = 0
 	let unchangedEditedRows = 0
 	let skippedEditedRows = 0
 
-	// Intact rows. Content for a revisionId never depends on file order: a local copy wins,
-	// and two rows in the file that disagree are both left out.
+	// 1. Intact Revisions from Sync NDJSON files.
 	const fromFile = new Map<RevisionId, { readonly line: number; readonly revision: Revision }>()
 	const disputed = new Set<RevisionId>()
 	for (const row of parsed.rows) {
 		if (row.kind !== 'intact') continue
 		const r = row.revision
-		const held = localById.get(r.revisionId)
+		const held = byId.get(r.revisionId)
 		if (held) {
 			alreadyPresent++
 			if (!sameRevision(held, r)) {
@@ -261,7 +255,9 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		}
 	}
 	const candidates = [...fromFile.values()].filter((x) => !disputed.has(x.revision.revisionId))
-	const ancestry = new Map([...local, ...candidates.map((x) => x.revision)].map((r) => [r.revisionId, r]))
+	const ancestry = new Map<RevisionId, Revision>(byId)
+	for (const { revision } of candidates) ancestry.set(revision.revisionId, revision)
+
 	const errors: RowError[] = []
 	const incomingRows = candidates.filter(({ line, revision }) => {
 		if (revision.parentRevisionId !== null) {
@@ -276,123 +272,143 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 		return false
 	})
 	const incoming = incomingRows.map((x) => x.revision)
+
+	const practiceIds = new Set(catalog.practices.map((p) => p.id))
 	const unknownPractices = new Map<PracticeId, number>()
 	for (const { line, revision } of incomingRows) {
-		if (!revision.deleted && !findPractice(catalog, revision.practiceId) && !unknownPractices.has(revision.practiceId)) unknownPractices.set(revision.practiceId, line)
+		if (!revision.deleted && !practiceIds.has(revision.practiceId) && !unknownPractices.has(revision.practiceId)) {
+			unknownPractices.set(revision.practiceId, line)
+		}
 	}
 	for (const [practiceId, line] of unknownPractices) {
 		warnings.push({ line, message: msg.practiceNotInCatalogHint(practiceId) })
 	}
 
-	const byId = new Map<RevisionId, Revision>()
-	const histories = new Map<EntryId, Revision[]>()
-	const winnersByEntry = new Map<EntryId, Revision>()
-	const add = (r: Revision) => {
+	const touchedEntries = new Set<EntryId>()
+	const addIncomingOrEdit = (r: Revision) => {
 		byId.set(r.revisionId, r)
 		const h = histories.get(r.entryId)
 		if (h) h.push(r)
 		else histories.set(r.entryId, [r])
 		const cur = winnersByEntry.get(r.entryId)
 		if (!cur || beats(r, cur)) winnersByEntry.set(r.entryId, r)
+		touchedEntries.add(r.entryId)
 	}
-	for (const r of local) add(r)
-	for (const r of incoming) add(r)
+	for (const r of incoming) addIncomingOrEdit(r)
 
+	// 2. Spreadsheet CSV rows (`csv-entry` and `new`).
 	const spreadsheetEdits: Revision[] = []
+	let liveByDay: Map<LocalDate, Entry[]> | null = null
+	const ensureLiveByDay = (): Map<LocalDate, Entry[]> => {
+		if (!liveByDay) {
+			liveByDay = new Map()
+			for (const w of winnersByEntry.values()) {
+				if (w.deleted) continue
+				const day = localDate(w.performedAt)
+				const list = liveByDay.get(day)
+				if (list) list.push(w as Entry)
+				else liveByDay.set(day, [w as Entry])
+			}
+		}
+		return liveByDay
+	}
+
 	const write = (r: Revision) => {
 		spreadsheetEdits.push(r)
-		add(r)
-	}
-
-	// Edited rows go in the order of the Revisions they were exported from, oldest first, so a later Revision's row is
-	// applied last whatever the row order in the file. The stored original decides, since a spreadsheet may have
-	// rounded the row's recordedAt. New rows follow.
-	const exportedFrom = (row: { readonly found: Revision }) => byId.get(row.found.revisionId) ?? row.found
-	const editedRows = parsed.rows
-		.filter((row) => row.kind === 'edited')
-		.sort((x, y) => (beats(exportedFrom(x), exportedFrom(y)) ? 1 : beats(exportedFrom(y), exportedFrom(x)) ? -1 : 0))
-	const newRows = parsed.rows.filter((row) => row.kind === 'new')
-	for (const row of [...editedRows, ...newRows]) {
-		if (row.kind === 'edited') {
-			const found = row.found
-			const edited = contentOf(found)
-			const history = histories.get(found.entryId) ?? []
-			const winner = winnersByEntry.get(found.entryId)
-			const original = byId.get(found.revisionId)
-			if (!original || !winner) {
-				// Without the version the row was exported from, the cells the spreadsheet changed are unknown,
-				// and applying the whole row could undo a newer change. The edit arrives later through a device that has it.
-				warnings.push({
-					line: row.line,
-					message: msg.editedFromUnknownVersion(found.entryId),
-				})
-				skippedEditedRows++
-				continue
-			}
-			const superseded = original.revisionId !== winner.revisionId
-			const content = superseded ? applyRowEdits(winner, original, edited) : edited
-			// A Revision on the winner's line made from this row with the row's content (or its merged cells
-			// when applied to a superseded row) means an earlier import applied it, and any later Revision stands.
-			const applied = [...lineage(winner, byId)].some((r) => {
-				if (r.parentRevisionId === found.revisionId && sameContent(r, edited)) return true
-				if (!superseded || r.parentRevisionId === null || !beats(r, original)) return false
-				const parent = byId.get(r.parentRevisionId)
-				if (!parent || sameContent(parent, r)) return false
-				return sameContent(r, applyRowEdits(parent, original, edited))
-			})
-			if (applied || sameContent(original, edited) || sameContent(winner, content)) {
-				unchangedEditedRows++
-				continue
-			}
-			if (superseded) {
-				warnings.push({ line: row.line, message: msg.editedFromOlderVersion(found.entryId) })
-			}
-			warnings.push(...damageWarnings(row.line, original, edited, msg))
-			warnings.push(...contentWarnings(row.line, content, catalog, msg))
-			write({
-				v: 1,
-				revisionId: newRevisionId(),
-				entryId: found.entryId,
-				parentRevisionId: superseded ? winner.revisionId : found.revisionId,
-				recordedAt: nextRecordedAt(history, ctx),
-				device: ctx.device,
-				deviceId: ctx.deviceId,
-				deleted: content.deleted,
-				practiceId: content.practiceId,
-				performedAt: content.performedAt,
-				values: { ...content.values },
-				note: content.note,
-				pairedWith: found.pairedWith,
-			})
-		} else if (row.kind === 'new') {
-			if (row.deleted) {
-				warnings.push({ line: row.line, message: msg.newRowMarkedDeleted })
-				continue
-			}
-			const draft = row.draft
-			const asContent: Content = { practiceId: draft.practiceId, performedAt: draft.performedAt, values: draft.values, note: draft.note, deleted: false }
-			const entryId = newRowEntryId(asContent)
-			const existing = histories.has(entryId) || [...winnersByEntry.values()].some((w) => sameContent(w, asContent))
-			if (existing) {
-				alreadyPresent++
-				continue
-			}
-			warnings.push(...contentWarnings(row.line, asContent, catalog, msg))
-			write({ ...createEntry(draft, ctx), entryId })
+		addIncomingOrEdit(r)
+		if (liveByDay && !r.deleted) {
+			const day = localDate(r.performedAt)
+			const list = liveByDay.get(day)
+			if (list) list.push(r as Entry)
+			else liveByDay.set(day, [r as Entry])
 		}
 	}
 
-	const before = winningRevisions(local)
-	const after = winnersByEntry
-	const changedWinners = [...after.values()]
-		.filter((w) => before.get(w.entryId)?.revisionId !== w.revisionId)
-		.sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1))
+	const csvEntryRows = parsed.rows.filter((row) => row.kind === 'csv-entry')
+	const newRows = parsed.rows.filter((row) => row.kind === 'new')
+
+	for (const row of csvEntryRows) {
+		const winner = winnersByEntry.get(row.entryId)
+		if (!winner || winner.deleted) {
+			warnings.push({ line: row.line, message: msg.editedFromUnknownVersion(row.entryId) })
+			skippedEditedRows++
+			continue
+		}
+		// Preserve winner's seconds when CSV omitted seconds (e.g. Excel formatting 06:10:42 as 06:10)
+		// and date, hour, minute, and timezone offset still match.
+		let performedAt = row.draft.performedAt
+		if (
+			!row.timeHadSeconds &&
+			performedAt.slice(0, 16) === winner.performedAt.slice(0, 16) &&
+			performedAt.slice(19) === winner.performedAt.slice(19)
+		) {
+			performedAt = winner.performedAt
+		}
+		const content: Content = {
+			deleted: false,
+			practiceId: row.draft.practiceId,
+			performedAt,
+			values: row.draft.values,
+			note: row.draft.note,
+		}
+		if (sameContent(winner, content)) {
+			unchangedEditedRows++
+			continue
+		}
+		warnings.push(...damageWarnings(row.line, winner, content, msg))
+		warnings.push(...contentWarnings(row.line, content, catalog, msg))
+		const history = histories.get(row.entryId) ?? []
+		write({
+			v: 1,
+			revisionId: newRevisionId(),
+			entryId: row.entryId,
+			parentRevisionId: winner.revisionId,
+			recordedAt: nextRecordedAt(history, ctx),
+			device: ctx.device,
+			deviceId: ctx.deviceId,
+			deleted: false,
+			practiceId: content.practiceId,
+			performedAt: content.performedAt,
+			values: { ...content.values },
+			note: content.note,
+			pairedWith: winner.pairedWith,
+		})
+	}
+
+	for (const row of newRows) {
+		const draft = row.draft
+		const asContent: Content = {
+			practiceId: draft.practiceId,
+			performedAt: draft.performedAt,
+			values: draft.values,
+			note: draft.note,
+			deleted: false,
+		}
+		const entryId = newRowEntryId(asContent)
+		const dayEntries = ensureLiveByDay().get(localDate(draft.performedAt)) ?? []
+		const existing = histories.has(entryId) || dayEntries.some((w) => sameContent(w, asContent))
+		if (existing) {
+			alreadyPresent++
+			continue
+		}
+		warnings.push(...contentWarnings(row.line, asContent, catalog, msg))
+		write({ ...createEntry(draft, ctx), entryId })
+	}
+
+	// 3. Diff only touched Entries (O(|incoming| + |edits|), never scans the full 100k Log).
+	const changedWinners: Revision[] = []
+	for (const entryId of touchedEntries) {
+		const w = winnersByEntry.get(entryId)
+		if (w && beforeWinners.get(entryId)?.revisionId !== w.revisionId) changedWinners.push(w)
+	}
+	changedWinners.sort((a, b) => instant(a.performedAt) - instant(b.performedAt) || (a.entryId < b.entryId ? -1 : 1))
+
 	const lastLive = (r: Revision | undefined): Revision | undefined => {
 		if (r) for (const x of lineage(r, byId)) if (!x.deleted) return x
 		return undefined
 	}
 	const changes = changedWinners.flatMap((w) => {
-		const was = before.get(w.entryId)
+		const was = beforeWinners.get(w.entryId)
 		return diffWinners(was, w, catalog, lastLive(was))
 	})
 
@@ -417,6 +433,49 @@ export interface Conflict {
 
 const byOrder = (a: Revision, b: Revision) => (beats(a, b) ? -1 : beats(b, a) ? 1 : 0)
 
+/** Conflicts within one Entry's Revision history. */
+export function conflictsForEntry(entryId: EntryId, history: readonly Revision[]): Conflict[] {
+	if (history.length < 2) return []
+	const winner = winningRevisions(history).get(entryId)
+	if (!winner) return []
+	const byId = new Map<RevisionId, Revision>()
+	const children = new Map<RevisionId | null, Revision[]>()
+	for (const r of history) {
+		byId.set(r.revisionId, r)
+		const list = children.get(r.parentRevisionId)
+		if (list) list.push(r)
+		else children.set(r.parentRevisionId, [r])
+	}
+
+	const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId))
+	const losingAt = new Map<RevisionId | null, Revision[]>()
+	for (const leaf of history) {
+		if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue
+		// The same change made from the same version on the winner's line, such as one file imported on two devices.
+		const twin = (children.get(leaf.parentRevisionId) ?? []).some((s) => s !== leaf && winnerLine.has(s.revisionId) && sameContent(s, leaf))
+		if (twin) continue
+		// Walk up to where this branch leaves the winner's line.
+		let cur = leaf
+		for (const r of lineage(leaf, byId)) {
+			if (winnerLine.has(r.revisionId)) break
+			cur = r
+		}
+		const list = losingAt.get(cur.parentRevisionId)
+		if (list) list.push(leaf)
+		else losingAt.set(cur.parentRevisionId, [leaf])
+	}
+
+	const out: Conflict[] = []
+	for (const [parentRevisionId, sides] of children) {
+		if (sides.length < 2) continue
+		const losing = (losingAt.get(parentRevisionId) ?? []).sort(byOrder)
+		const [head, ...rest] = sides
+		if (losing.length === 0 && head && rest.every((r) => sameContent(r, head))) continue
+		out.push({ entryId, parentRevisionId, revisions: [...sides].sort(byOrder), losing })
+	}
+	return out
+}
+
 /**
  * Every Conflict in the Log (ADR 0001 merge step 3). A group of sides with the same content,
  * such as one answer given on two devices, is not a Conflict unless a branch below it still differs.
@@ -430,35 +489,8 @@ export function findConflicts(revisions: readonly Revision[]): Conflict[] {
 	}
 	const out: Conflict[] = []
 	for (const [entryId, history] of histories) {
-		const winner = winningRevisions(history).get(entryId)
-		if (!winner) continue
-		const byId = new Map(history.map((r) => [r.revisionId, r]))
-		const children = new Map<RevisionId | null, Revision[]>()
-		for (const r of history) children.set(r.parentRevisionId, [...(children.get(r.parentRevisionId) ?? []), r])
-
-		const winnerLine = new Set([...lineage(winner, byId)].map((r) => r.revisionId))
-		const losingAt = new Map<RevisionId | null, Revision[]>()
-		for (const leaf of history) {
-			if (children.has(leaf.revisionId) || leaf === winner || sameContent(leaf, winner)) continue
-			// The same change made from the same version on the winner's line, such as one file imported on two devices.
-			const twin = (children.get(leaf.parentRevisionId) ?? []).some((s) => s !== leaf && winnerLine.has(s.revisionId) && sameContent(s, leaf))
-			if (twin) continue
-			// Walk up to where this branch leaves the winner's line.
-			let cur = leaf
-			for (const r of lineage(leaf, byId)) {
-				if (winnerLine.has(r.revisionId)) break
-				cur = r
-			}
-			losingAt.set(cur.parentRevisionId, [...(losingAt.get(cur.parentRevisionId) ?? []), leaf])
-		}
-
-		for (const [parentRevisionId, sides] of children) {
-			if (sides.length < 2) continue
-			const losing = (losingAt.get(parentRevisionId) ?? []).sort(byOrder)
-			const [head, ...rest] = sides
-			if (losing.length === 0 && head && rest.every((r) => sameContent(r, head))) continue
-			out.push({ entryId, parentRevisionId, revisions: [...sides].sort(byOrder), losing })
-		}
+		if (history.length < 2) continue
+		for (const c of conflictsForEntry(entryId, history)) out.push(c)
 	}
 	return out.sort((a, b) => compareStrings(a.entryId, b.entryId) || compareStrings(a.parentRevisionId ?? '', b.parentRevisionId ?? ''))
 }

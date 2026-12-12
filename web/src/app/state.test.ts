@@ -1,10 +1,12 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+	buildLogIndex,
 	encodeLogCsv,
 	StaleDuplicateError,
 	type DeviceId,
 	type DeviceSettings,
+	type Entry,
 	type EntryDraft,
 	type LocalDateTime,
 	type MeasureKey,
@@ -43,7 +45,8 @@ afterEach(() => {
 async function openTab(store: Store, set: Parameters<typeof buildState>[1] = () => {}) {
 	opened.push(store)
 	const [revisions, config, settings, locale] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice(), store.getLocale()])
-	return buildState({ store, revisions, config, device: settings, locale: locale ?? 'en' }, set)
+	const index = buildLogIndex(revisions, config.catalog)
+	return buildState({ store, index, revisionVersion: index.version, config, device: settings, locale: locale ?? 'en' }, set)
 }
 
 async function storeWithDevice(name: string, settings: DeviceSettings) {
@@ -68,17 +71,21 @@ function interleaved(store: Store) {
 	return { store: wrapped as unknown as Store, arm: (run: () => Promise<unknown>) => void (otherTab = run) }
 }
 
-describe('exportLog', () => {
-	it("includes Revisions another tab saved after this tab loaded", async () => {
+describe('exportSync and exportLog', () => {
+	it('includes Revisions another tab saved after this tab loaded', async () => {
 		const name = freshName()
 		const tabA = await openTab(await storeWithDevice(name, device('phone', 'd0000000001')))
 		const tabB = await openTab(await openStore(name))
 		const saved = await tabB.logEntry(sck('from tab b'))
 
-		await tabA.exportLog()
+		await tabA.exportSync({ mode: 'full' })
+		const [syncCall] = vi.mocked(downloadText).mock.calls
+		expect(syncCall?.[1]).toContain(saved.revisionId)
 
-		const [call] = vi.mocked(downloadText).mock.calls
-		expect(call?.[1]).toContain(saved.revisionId)
+		vi.mocked(downloadText).mockClear()
+		await tabA.exportLog()
+		const [csvCall] = vi.mocked(downloadText).mock.calls
+		expect(csvCall?.[1]).toContain(saved.entryId)
 	})
 })
 
@@ -88,8 +95,9 @@ describe('applyLogImport', () => {
 		const tab = await openTab(store)
 		const original = await tab.logEntry(sck('before sunrise'))
 		const config = await store.getConfig()
-		const edited = (await encodeLogCsv([original], config.catalog)).replace('before sunrise', 'after sunrise')
-		const preview = await tab.planLogImport(new File([edited], 'log.csv'))
+		const edited = encodeLogCsv([original as Entry], config.catalog).replace('before sunrise', 'after sunrise')
+		const preview = await tab.planImport(new File([edited], 'log.csv'))
+		if (preview.kind !== 'csv') throw new Error('expected csv preview')
 		expect(preview.plan.spreadsheetEdits).toHaveLength(1)
 		return { store, original, preview }
 	}
@@ -153,7 +161,9 @@ describe('answerDuplicate', () => {
 		const second = await setup.logEntry(sck('second'))
 		const [kept, other] = first.entryId < second.entryId ? [first, second] : [second, first]
 		let shown: readonly Revision[] = []
-		const tabA = await openTab(await openStore(name), (changes) => void (shown = changes.revisions ?? shown))
+		const tabA = await openTab(await openStore(name), (changes) => {
+			if (changes.index) shown = changes.index.revisions
+		})
 		await (await openTab(await openStore(name))).deleteEntry(kept.entryId)
 		const before = await store.allRevisions()
 

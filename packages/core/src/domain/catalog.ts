@@ -1,5 +1,5 @@
 import { measureKey } from './ids'
-import type { Catalog, Config, GroupId, MeasureDef, MeasureId, MeasureKey, PracticeDef, PracticeId, Revision, StepDef, StepId, Unit } from './types'
+import type { Catalog, Config, GroupId, MeasureDef, MeasureId, MeasureKey, MeasureValues, PracticeDef, PracticeId, Revision, StepDef, StepId, Unit } from './types'
 
 const count = (id: string, unit: Unit, def: number, extra: { allowed?: number[]; multiplies?: string } = {}): MeasureDef => ({
 	kind: 'count',
@@ -90,6 +90,27 @@ export function defaultValues(p: PracticeDef): Record<MeasureKey, number> {
 	return values
 }
 
+/** Same calculation as `entryMinutes`, using a pre-resolved PracticeDef to avoid scanning the Catalog. */
+export function entryMinutesForPractice(values: MeasureValues, p: PracticeDef): number | null {
+	let minutes: number | null = null
+	const add = (n: number) => (minutes = (minutes ?? 0) + n)
+	const visit = (measures: readonly MeasureDef[], stepId?: StepId) => {
+		for (const m of measures) {
+			if (m.kind !== 'count') continue
+			const value = values[measureKey(p.id, m.id, stepId)]
+			if (value === undefined) continue
+			if (m.unit === 'minutes') add(value)
+			if (m.unit === 'seconds') {
+				const times = m.multiplies ? values[measureKey(p.id, m.multiplies, stepId)] : 1
+				if (times !== undefined) add((value * times) / 60)
+			}
+		}
+	}
+	visit(p.measures)
+	for (const s of p.steps) visit(s.measures, s.id)
+	return minutes
+}
+
 /**
  * Total minutes of one Entry, or null when its Practice records no time.
  * Minutes measures add up. A seconds measure that `multiplies` another measure
@@ -98,24 +119,7 @@ export function defaultValues(p: PracticeDef): Record<MeasureKey, number> {
  */
 export function entryMinutes(entry: Pick<Revision, 'practiceId' | 'values'>, catalog: Catalog): number | null {
 	const p = findPractice(catalog, entry.practiceId)
-	if (!p) return null
-	let minutes: number | null = null
-	const add = (n: number) => (minutes = (minutes ?? 0) + n)
-	const visit = (measures: readonly MeasureDef[], stepId?: StepId) => {
-		for (const m of measures) {
-			if (m.kind !== 'count') continue
-			const value = entry.values[measureKey(p.id, m.id, stepId)]
-			if (value === undefined) continue
-			if (m.unit === 'minutes') add(value)
-			if (m.unit === 'seconds') {
-				const times = m.multiplies ? entry.values[measureKey(p.id, m.multiplies, stepId)] : 1
-				if (times !== undefined) add((value * times) / 60)
-			}
-		}
-	}
-	visit(p.measures)
-	for (const s of p.steps) visit(s.measures, s.id)
-	return minutes
+	return p ? entryMinutesForPractice(entry.values, p) : null
 }
 
 /**

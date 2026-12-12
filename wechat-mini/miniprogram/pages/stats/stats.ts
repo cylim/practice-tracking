@@ -1,7 +1,6 @@
 import {
 	addDays,
 	buildHeatmapMonthLabels,
-	dayTotalMinutes,
 	describeHeatmapCell,
 	displayPracticeName,
 	displayPracticeNameById,
@@ -9,20 +8,15 @@ import {
 	formatDate,
 	formatDay,
 	formatPeriod,
-	heatmap,
 	HEATMAP_WEEKS,
 	heatmapLevel,
 	isCurrentOn,
 	isoWeek,
-	localDate,
-	mandalaProgress,
 	mandalaText,
 	measureTotalAmount,
 	measureTotalName,
 	practiceMeasureKeys,
-	streak,
 	today,
-	totals,
 	weekStart,
 	type HeatmapCell,
 	type LocalDate,
@@ -128,13 +122,17 @@ Page({
 		const day = today(new Date())
 		const locale = app.locale
 
-		const practicesWithEntries = app.config.catalog.practices.filter((p) => app.currentEntries.some((e) => e.practiceId === p.id))
-		const activeDayCount = new Set(app.currentEntries.map((e) => localDate(e.performedAt))).size
-		const totalMinutesAll = dayTotalMinutes(app.currentEntries, app.config.catalog)
+		const practicesWithEntries = app.config.catalog.practices.filter((p) => app.index.practiceCount(p.id) > 0)
+		const activeDayCount = app.index.dayCount
+		const monthlyRows = app.index.totals('month')
+		let totalMinutesAll: number | null = null
+		for (const row of monthlyRows) {
+			if (row.minutes !== null) totalMinutesAll = (totalMinutesAll ?? 0) + row.minutes
+		}
 		const kpis: { value: string; label: string }[] =
-			app.currentEntries.length > 0
+			app.index.liveCount > 0
 				? [
-						{ value: String(app.currentEntries.length), label: m.stats.overviewEntries },
+						{ value: String(app.index.liveCount), label: m.stats.overviewEntries },
 						{ value: String(activeDayCount), label: m.stats.overviewActiveDays },
 						totalMinutesAll !== null && totalMinutesAll > 0
 							? { value: m.format.formatDurationShort(totalMinutesAll), label: m.stats.overviewTime }
@@ -145,7 +143,7 @@ Page({
 		const mandalas: MandalaVM[] = []
 		for (const routine of app.config.routines) {
 			if (!isCurrentOn(routine, day) || !routine.mandala) continue
-			const progress = mandalaProgress(app.currentEntries, routine, day)
+			const progress = app.index.mandalaProgress(routine, day)
 			if (!progress) continue
 			mandalas.push({
 				id: routine.id,
@@ -157,15 +155,14 @@ Page({
 			})
 		}
 
-		const streaks: StreakVM[] = app.config.catalog.practices
-			.filter((p) => app.currentEntries.some((e) => e.practiceId === p.id))
+		const streaks: StreakVM[] = practicesWithEntries
 			.map((p) => {
-				const days = streak(app.currentEntries, p.id, day)
+				const days = app.index.streak(p.id, day)
 				return { id: p.id, days, unit: m.stats.streakDayUnit(days), name: displayPracticeName(p, locale) }
 			})
 			.sort((a, b) => b.days - a.days)
 
-		const cells = heatmap(app.currentEntries, app.config.routines, addDays(weekStart(day), -7 * (HEATMAP_WEEKS - 1)), day)
+		const cells = app.index.heatmap(app.config.routines, addDays(weekStart(day), -7 * (HEATMAP_WEEKS - 1)), day)
 		this.heatmapCells = cells
 		const maxEntries = Math.max(1, ...cells.map((c) => c.entryCount))
 		const columns = Math.ceil(cells.length / 7)
@@ -195,7 +192,7 @@ Page({
 
 		const by = this.data.totalsBy
 		const currentPeriod = by === 'week' ? isoWeek(day) : day.slice(0, 7)
-		const rows = totals(app.currentEntries, app.config.catalog, by)
+		const rows = by === 'week' ? app.index.totals('week') : monthlyRows
 		const periods = [...new Set([...rows.map((r) => r.period), currentPeriod])].sort()
 		this.periods = periods
 		if (!this.pickedPeriod.week) this.pickedPeriod.week = isoWeek(day)
@@ -243,7 +240,7 @@ Page({
 			canPrevPeriod: periodIdx > 0,
 			canNextPeriod: periodIdx < periods.length - 1,
 			totalRows,
-			totalsEmptyText: app.currentEntries.length > 0 ? m.stats.totalsEmptyPeriod(formatPeriod(period, locale)) : m.stats.totalsEmptyAll,
+			totalsEmptyText: app.index.liveCount > 0 ? m.stats.totalsEmptyPeriod(formatPeriod(period, locale)) : m.stats.totalsEmptyAll,
 			toast: state.toast
 				? {
 						message: state.toast.message,

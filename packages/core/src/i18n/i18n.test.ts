@@ -105,23 +105,23 @@ describe('seed catalog localization', () => {
 		expect(seedStepDefaultName('sck' as PracticeId, 'naga' as never, 'zh-CN')).toBe('纳加克里亚')
 	})
 
-	it('resolves both English and Chinese seed names during CSV new-row import', async () => {
+	it('resolves both English and Chinese seed names during CSV new-row import', () => {
 		expect(matchSeedPracticeByName('苏尼亚冥想', SEED_CATALOG)).toBe('shoonya')
 		expect(matchSeedPracticeByName('Shoonya Meditation', SEED_CATALOG)).toBe('shoonya')
 
-		const csv = 'practice,performedAt,m:shoonya/minutes\r\n苏尼亚冥想,2026-12-08T06:15:00+08:00,15\r\n'
-		const parsed = await parseLogCsv(csv, SEED_CATALOG)
+		const csv = 'date,time,tz,practice,values\r\n2026-12-08,06:15,+08:00,苏尼亚冥想,15\r\n'
+		const parsed = parseLogCsv(csv, SEED_CATALOG)
 		expect(parsed.errors).toEqual([])
 		expect(parsed.rows).toHaveLength(1)
 		expect(parsed.rows[0]?.kind === 'new' && parsed.rows[0].draft.practiceId).toBe('shoonya')
 	})
 
-	it('writes localized practice reading column on CSV export when zh-CN is passed', async () => {
+	it('writes localized practice column on CSV export when zh-CN is passed', () => {
 		const rev = createEntry(
 			{ practiceId: 'shoonya' as PracticeId, performedAt: '2026-12-08T06:15:00+08:00' as LocalDateTime, values: { ['shoonya/minutes' as MeasureKey]: 15 }, note: '' },
 			{ now: new Date('2026-12-08T06:15:00Z'), device: '微信', deviceId: 'd0000000001' as never },
 		)
-		const csv = await encodeLogCsv([rev], SEED_CATALOG, 'zh-CN')
+		const csv = encodeLogCsv([rev as never], SEED_CATALOG, 'zh-CN')
 		expect(csv).toContain('苏尼亚冥想')
 	})
 })
@@ -185,24 +185,25 @@ describe('zh-CN formatting and validation', () => {
 		expect(diffConfig(SEED_CONFIG, withRoutine, 'zh-CN')).toEqual(['新增每日计划 香巴维大手印 自 2026-12-08 起 每日 2 次'])
 	})
 
-	it('localizes CSV validation errors and import warnings in zh-CN', async () => {
-		const missingHeader = await parseLogCsv('practice,note\r\n苏尼亚冥想,hi\r\n', SEED_CATALOG, 'zh-CN')
-		expect(missingHeader.errors).toEqual([{ line: 1, message: '表头缺少 performedAt 列。' }])
+	it('localizes CSV validation errors and import warnings in zh-CN', () => {
+		const missingHeader = parseLogCsv('practice,note\r\n苏尼亚冥想,hi\r\n', SEED_CATALOG, 'zh-CN')
+		expect(missingHeader.errors).toEqual([{ line: 1, message: '表头必须包含 date 和 practice 列。' }])
 
-		const badRows = await parseLogCsv(
-			'practice,performedAt,m:shoonya/minutes,deleted\r\n苏尼亚冥想,not-a-date,15,0\r\n苏尼亚冥想,2026-12-08T06:15:00+08:00,abc,0\r\n未知练习,2026-12-08T06:15:00+08:00,15,0\r\n',
+		const badRows = parseLogCsv(
+			'date,time,tz,practice,values\r\nnot-a-date,06:15,+08:00,苏尼亚冥想,15\r\n2026-12-08,06:15,+08:00,苏尼亚冥想,minutes=abc\r\n2026-12-08,06:15,+08:00,未知练习,15\r\n',
 			SEED_CATALOG,
 			'zh-CN',
 		)
 		expect(badRows.errors.map((e) => e.message)).toEqual([
-			'performedAt “not-a-date” 不是有效的时间格式（例如 2026-12-08T06:10:00+08:00）。',
-			'm:shoonya/minutes 的值 “abc” 不是有效数字。',
+			'date “not-a-date” 不是有效的日期格式（例如 2026-12-08）。',
+			'minutes 的值 “abc” 不是有效数字。',
 			'练习目录中不存在练习 “未知练习”。',
 		])
 
-		const deletedNew = await parseLogCsv('practice,performedAt,deleted\r\n苏尼亚冥想,2026-12-08T06:15:00+08:00,1\r\n', SEED_CATALOG, 'zh-CN')
-		const plan = planImport([], deletedNew, SEED_CATALOG, { now: new Date('2026-12-08T06:15:00Z'), device: '微信', deviceId: 'd0000000001' as never }, 'zh-CN')
-		expect(plan.warnings).toEqual([{ line: 2, message: '新增行被标记为已删除，没有可删除的记录，已跳过。' }])
+		const badEntry = parseLogCsv('date,time,tz,practice,values,entryId\r\n2026-12-08,06:15,+08:00,苏尼亚冥想,15,e000000000099\r\n', SEED_CATALOG, 'zh-CN')
+		const plan = planImport([], badEntry, SEED_CATALOG, { now: new Date('2026-12-08T06:15:00Z'), device: '微信', deviceId: 'd0000000001' as never }, 'zh-CN')
+		expect(plan.warnings).toHaveLength(1)
+		expect(plan.warnings[0]?.message).toContain('e000000000099')
 	})
 
 	it('localizes Config JSON validation errors in zh-CN', () => {
