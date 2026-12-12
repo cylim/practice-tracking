@@ -159,6 +159,7 @@
 					</view>
 					<view wx:for="{{item.lines}}" wx:for-item="line" wx:key="index" class="change-line">{{line}}</view>
 				</view>
+				<button wx:if="{{logPreview.showMoreChangesLabel}}" class="btn btn-small btn-block" style="margin-top: 16rpx;" bindtap="onShowMoreChanges">{{logPreview.showMoreChangesLabel}}</button>
 			</view>
 
 			<view wx:if="{{logPreview.configErrors.length > 0}}">

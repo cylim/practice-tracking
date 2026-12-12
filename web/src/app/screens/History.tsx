@@ -28,7 +28,7 @@ export function History() {
 	const toast = useToast()
 	const now = today(useNow())
 	const [query, setQuery] = useState('')
-	const [practiceFilter, setPracticeFilter] = useState<PracticeId | 'all'>('all')
+	const [practiceFilter, setPracticeFilter] = useState<PracticeId | null>(null)
 	const [pageLimit, setPageLimit] = useState(PAGE_SIZE)
 	const [swipedId, setSwipedId] = useState<EntryId | null>(null)
 	const [dragState, setDragState] = useState<{ id: EntryId; dx: number } | null>(null)
@@ -88,19 +88,24 @@ export function History() {
 
 	const usedPracticeIds = index.usedPracticeIds()
 	const filterPractices = config.catalog.practices.filter((p) => usedPracticeIds.has(p.id))
-	const activeFilter = practiceFilter === 'all' || usedPracticeIds.has(practiceFilter) ? practiceFilter : 'all'
+	const activeFilter = practiceFilter === null || usedPracticeIds.has(practiceFilter) ? practiceFilter : null
 
 	const needle = query.trim()
-	const isFiltering = activeFilter !== 'all' || needle !== ''
+	const isFiltering = activeFilter !== null || needle !== ''
 	const allDaysCount = index.dayCount
-	const page = index.historyPage({ practiceId: activeFilter, query: needle, limit: pageLimit, locale })
+	const page = index.historyPage({
+		...(activeFilter !== null ? { practiceId: activeFilter } : {}),
+		query: needle,
+		limit: pageLimit,
+		locale,
+	})
 	const days = page.days
 
 	const updateQuery = (next: string) => {
 		setQuery(next)
 		setPageLimit(PAGE_SIZE)
 	}
-	const updateFilter = (next: PracticeId | 'all') => {
+	const updateFilter = (next: PracticeId | null) => {
 		setPracticeFilter(next)
 		setPageLimit(PAGE_SIZE)
 	}
@@ -147,12 +152,12 @@ export function History() {
 							</button>
 						)}
 					</div>
-					{(filterPractices.length > 1 || activeFilter !== 'all') && (
+					{(filterPractices.length > 1 || activeFilter !== null) && (
 						<div className="filter-chips" role="group" aria-label={messages.entryForm.practiceLabel}>
 							<button
 								type="button"
-								className={activeFilter === 'all' ? 'chip chip-active' : 'chip'}
-								onClick={() => updateFilter('all')}
+								className={activeFilter === null ? 'chip chip-active' : 'chip'}
+								onClick={() => updateFilter(null)}
 								data-testid="history-filter-all"
 							>
 								{messages.history.filterAll}
@@ -188,7 +193,7 @@ export function History() {
 						className="btn btn-small"
 						onClick={() => {
 							updateQuery('')
-							updateFilter('all')
+							updateFilter(null)
 						}}
 					>
 						{messages.history.clearFilters}

@@ -304,6 +304,7 @@ export const EN_MESSAGES: Messages = {
 		countRowErrors: 'Rows with errors',
 		noEntryChanges: 'No Entry on this device changes.',
 		entriesChangeHeading: (count) => `${pluralEn(count, 'Entry', 'Entries')} change`,
+		showMoreChanges: (shown, total) => `Show more (${shown} of ${total} shown)`,
 		configImportHint: "Importing replaces this device's Catalog, Defaults, and Routines. Your Log and device name stay as they are.",
 		configMatchesLocal: 'This Config matches the one on this device.',
 		replaceConfigButton: 'Replace Config',
@@ -488,6 +489,10 @@ export const EN_MESSAGES: Messages = {
 			`${practiceName} ${times} since ${since}${mandala ? `, ${mandala}` : ''}${until !== undefined ? `, ended ${until}` : ''}`,
 		routinePracticeChange: (before, after) => `Practice ${before} → ${after}`,
 		routineSinceChange: (before, after) => `since ${before} → ${after}`,
+		reorderGroups: 'Reorder Groups',
+		reorderPractices: 'Reorder Practices',
+		reorderSteps: (practiceName) => `Reorder Steps in ${practiceName}`,
+		reorderRoutines: 'Reorder Routines',
 	},
 	logImport: {
 		headerMissingDate: 'The header must have date and practice columns.',
@@ -516,6 +521,8 @@ export const EN_MESSAGES: Messages = {
 		invalidRevisionId: (column, text) => `${column} "${text}" is not a Revision id.`,
 		newRowMissingPractice: 'The new row has neither a practiceId nor a practice name.',
 		unknownCatalogPractice: (nameOrId) => `The Catalog has no Practice "${nameOrId}".`,
+		ambiguousPracticeName: (name, ids) =>
+			`"${name}" matches more than one Practice (${ids.join(', ')}). Write "${name} [${ids[0] ?? 'id'}]" or set practiceId.`,
 		unknownPracticeWarning: (practiceId) => `Unknown practice "${practiceId}".`,
 		measureOutsideAllowed: (key, value, allowed) => `${key} is ${value}, which is not one of ${allowed.join(', ')}.`,
 		noteLostNonAscii: (after, before) => `The note "${after}" has "?" where it had "${before}". The spreadsheet may have lost non-ASCII text.`,

@@ -18,7 +18,7 @@ import type {
 	Revision,
 	UtcDateTime,
 } from '../domain/types'
-import { displayPracticeName, getMessages, matchSeedPracticeByName, type Locale, type Messages } from '../i18n/index'
+import { displayPracticeName, getMessages, matchPracticesByName, type Locale, type Messages } from '../i18n/index'
 import { decodeUtf8Fatal, decodeWindows1252 } from '../platform/encoding'
 
 /**
@@ -36,6 +36,8 @@ export type ParsedRow =
 			readonly draft: EntryDraft
 			readonly timeHadSeconds: boolean
 			readonly tzExplicit: boolean
+			/** Columns absent from the CSV header, so edits preserve existing values instead of clearing them. */
+			readonly omittedFields?: { readonly values?: boolean; readonly note?: boolean }
 	  }
 	| { readonly kind: 'new'; readonly line: number; readonly draft: EntryDraft }
 
@@ -97,10 +99,14 @@ export function encodeLogCsv(entries: readonly Entry[], catalog: Catalog, locale
 	const practiceMap = new Map<PracticeId, PracticeDef>()
 	const practiceNameMap = new Map<PracticeId, string>()
 	const practiceKeyOrder = new Map<PracticeId, readonly MeasureKey[]>()
+	const displayNameCounts = new Map<string, number>()
 	for (const p of catalog.practices) {
 		practiceMap.set(p.id, p)
-		practiceNameMap.set(p.id, displayPracticeName(p, locale))
+		const name = displayPracticeName(p, locale)
+		practiceNameMap.set(p.id, name)
 		practiceKeyOrder.set(p.id, practiceMeasureKeys(p))
+		const lower = name.toLowerCase()
+		displayNameCounts.set(lower, (displayNameCounts.get(lower) ?? 0) + 1)
 	}
 
 	const lines: string[] = [CSV_COLUMNS.join(',')]
@@ -110,10 +116,12 @@ export function encodeLogCsv(entries: readonly Entry[], catalog: Catalog, locale
 		const time = sec === '00' ? e.performedAt.slice(11, 16) : e.performedAt.slice(11, 19)
 		const tz = guardText(e.performedAt.slice(19))
 		const p = practiceMap.get(e.practiceId)
-		const practiceName = guardText(practiceNameMap.get(e.practiceId) ?? e.practiceId)
+		const baseName = practiceNameMap.get(e.practiceId) ?? e.practiceId
+		const needsDisambiguation = p !== undefined && (displayNameCounts.get(baseName.toLowerCase()) ?? 0) > 1
+		const practiceName = guardText(needsDisambiguation ? `${baseName} [${e.practiceId}]` : baseName)
 		const mins = p ? entryMinutesForPractice(e.values, p) : null
 		const minutes = mins === null ? '' : String(Math.round(mins * 100) / 100)
-		const values = formatValuesCell(e.practiceId, e.values, practiceKeyOrder.get(e.practiceId))
+		const values = guardText(formatValuesCell(e.practiceId, e.values, practiceKeyOrder.get(e.practiceId), p, catalog))
 		const note = guardText(normalizeNote(e.note))
 
 		lines.push(
@@ -123,13 +131,40 @@ export function encodeLogCsv(entries: readonly Entry[], catalog: Catalog, locale
 	return BOM + lines.join('\r\n') + '\r\n'
 }
 
+function encodeValueKey(key: string): string {
+	return key.replace(/%/g, '%25').replace(/;/g, '%3B').replace(/=/g, '%3D')
+}
+
+function decodeValueKey(raw: string): string {
+	return raw.replace(/%3D/gi, '=').replace(/%3B/gi, ';').replace(/%25/gi, '%')
+}
+
 /**
  * Formats an Entry's MeasureValues into a compact human-readable cell such as
  * `cycles=1` or `slow/cycles=3; fast/cycles=6`.
- * Strips the `<practiceId>/` prefix for the Practice's own keys; preserves foreign keys verbatim.
+ * Strips the `<practiceId>/` prefix for the Practice's own keys; prefixes ambiguous foreign keys with `/`.
  */
-export function formatValuesCell(practiceId: PracticeId, values: MeasureValues, preferredOrder?: readonly MeasureKey[]): string {
+export function formatValuesCell(
+	practiceId: PracticeId,
+	values: MeasureValues,
+	preferredOrder?: readonly MeasureKey[],
+	practice?: PracticeDef,
+	catalog?: Catalog,
+): string {
 	const prefix = `${practiceId}/`
+	const formatKey = (key: string): string => {
+		if (key.startsWith(prefix)) {
+			const stripped = key.slice(prefix.length)
+			// Avoid collision with the leading `/` foreign-key marker.
+			return encodeValueKey(stripped.startsWith('/') ? `/${key}` : stripped)
+		}
+		// Foreign key: if parsing it unprefixed would rewrite it under `practiceId/`, mark it verbatim with leading `/`.
+		const needsVerbatimPrefix =
+			key.startsWith('/') ||
+			!key.includes('/') ||
+			(catalog !== undefined && expandShortKey(key, practiceId, practice, catalog) !== key)
+		return encodeValueKey(needsVerbatimPrefix ? `/${key}` : key)
+	}
 	const parts: string[] = []
 	const seen = new Set<string>()
 
@@ -138,8 +173,7 @@ export function formatValuesCell(practiceId: PracticeId, values: MeasureValues, 
 			const val = values[key]
 			if (val === undefined) continue
 			seen.add(key)
-			const shortKey = key.startsWith(prefix) ? key.slice(prefix.length) : key
-			parts.push(`${shortKey}=${String(Number(val))}`)
+			parts.push(`${formatKey(key)}=${String(Number(val))}`)
 		}
 	}
 
@@ -151,8 +185,7 @@ export function formatValuesCell(practiceId: PracticeId, values: MeasureValues, 
 	for (const key of remaining) {
 		const val = values[key as MeasureKey]
 		if (val === undefined) continue
-		const shortKey = key.startsWith(prefix) ? key.slice(prefix.length) : key
-		parts.push(`${shortKey}=${String(Number(val))}`)
+		parts.push(`${formatKey(key)}=${String(Number(val))}`)
 	}
 
 	return parts.join('; ')
@@ -241,8 +274,8 @@ function parseOffset(zone: string | undefined): number | null | undefined {
 		hours = Number(body)
 		minutes = 0
 	} else {
-		hours = Number(body.slice(0, 2))
-		minutes = Number(body.slice(2))
+		hours = Number(body.slice(0, -2))
+		minutes = Number(body.slice(-2))
 	}
 	if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 14 || minutes > 59) return undefined
 	return sign * (hours * 60 + minutes)
@@ -341,6 +374,9 @@ export function parseLogCsv(text: string, catalog: Catalog, locale: Locale = 'en
 		return { rows: [], errors: [{ line: header.line, message: msg.headerMissingDate }] }
 	}
 
+	const hasValuesCol = columns.has('values')
+	const hasNoteCol = columns.has('note')
+
 	const rows: ParsedRow[] = []
 	const errors: RowError[] = []
 	for (const record of data) {
@@ -350,7 +386,7 @@ export function parseLogCsv(text: string, catalog: Catalog, locale: Locale = 'en
 		}
 		try {
 			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote)
-			rows.push(parseCsvRow(record.line, cell, delimiter, catalog, msg))
+			rows.push(parseCsvRow(record.line, cell, { hasValuesCol, hasNoteCol }, delimiter, catalog, msg))
 		} catch (e) {
 			if (!(e instanceof RowProblem)) throw e
 			errors.push({ line: record.line, message: e.message })
@@ -362,6 +398,7 @@ export function parseLogCsv(text: string, catalog: Catalog, locale: Locale = 'en
 function parseCsvRow(
 	line: number,
 	cell: (name: string) => string,
+	presence: { readonly hasValuesCol: boolean; readonly hasNoteCol: boolean },
 	delimiter: string,
 	catalog: Catalog,
 	msg: Messages['logImport'],
@@ -426,7 +463,6 @@ function parseCsvRow(
 	let values: Record<MeasureKey, number>
 	if (rawValues === '') {
 		if (!isExisting && practiceDef) {
-			const minVal = rawMinutes !== '' ? parseMeasure(rawMinutes, delimiter) : null
 			const singleMinMeasure =
 				practiceDef.steps.length === 0 &&
 				practiceDef.measures.length === 1 &&
@@ -434,7 +470,9 @@ function parseCsvRow(
 				practiceDef.measures[0].unit === 'minutes'
 					? practiceDef.measures[0]
 					: null
-			if (minVal !== null && singleMinMeasure) {
+			if (rawMinutes !== '' && singleMinMeasure) {
+				const minVal = parseMeasure(rawMinutes, delimiter)
+				if (minVal === null) throw new RowProblem(msg.measureNotNumber('minutes', rawMinutes))
 				values = { [measureKey(practiceDef.id, singleMinMeasure.id)]: minVal }
 			} else {
 				values = defaultValues(practiceDef)
@@ -451,6 +489,13 @@ function parseCsvRow(
 	if (!isExisting) {
 		return { kind: 'new', line, draft: { practiceId, performedAt, values, note } }
 	}
+	const omittedFields =
+		!presence.hasValuesCol || !presence.hasNoteCol
+			? {
+					...(!presence.hasValuesCol ? { values: true as const } : {}),
+					...(!presence.hasNoteCol ? { note: true as const } : {}),
+				}
+			: undefined
 	return {
 		kind: 'csv-entry',
 		line,
@@ -458,6 +503,7 @@ function parseCsvRow(
 		draft: { practiceId, performedAt, values, note },
 		timeHadSeconds,
 		tzExplicit,
+		...(omittedFields ? { omittedFields } : {}),
 	}
 }
 
@@ -496,7 +542,7 @@ function parseValuesCell(
 		if (trimmed === '') continue
 		const eq = trimmed.indexOf('=')
 		if (eq <= 0) throw new RowProblem(msg.invalidValuesEntry(trimmed))
-		const keyPart = trimmed.slice(0, eq).trim()
+		const keyPart = decodeValueKey(trimmed.slice(0, eq).trim())
 		const valPart = trimmed.slice(eq + 1).trim()
 		if (keyPart === '' || valPart === '') throw new RowProblem(msg.invalidValuesEntry(trimmed))
 		const num = parseMeasure(valPart, delimiter)
@@ -508,6 +554,7 @@ function parseValuesCell(
 }
 
 function expandShortKey(keyPart: string, practiceId: PracticeId, practice: PracticeDef | undefined, catalog: Catalog): MeasureKey {
+	if (keyPart.startsWith('/')) return keyPart.slice(1) as MeasureKey
 	const prefix = `${practiceId}/`
 	if (keyPart.startsWith(prefix)) return keyPart as MeasureKey
 	const slashes = keyPart.split('/').length - 1
@@ -561,10 +608,18 @@ function resolvePractice(
 		if (allowUnknown) return practiceIdText as PracticeId
 	}
 	if (nameText !== '') {
+		const bracket = nameText.match(/^.+\s+\[([^[\]]+)\]$/)
+		if (bracket) {
+			const taggedId = bracket[1]!.trim() as PracticeId
+			const byTag = findPractice(catalog, taggedId)
+			if (byTag) return byTag.id
+			if (allowUnknown) return taggedId
+		}
 		const byExactId = findPractice(catalog, nameText as PracticeId)
 		if (byExactId) return byExactId.id
-		const byName = matchSeedPracticeByName(nameText, catalog)
-		if (byName) return byName
+		const matches = matchPracticesByName(nameText, catalog)
+		if (matches.length === 1) return matches[0]!
+		if (matches.length > 1) throw new RowProblem(msg.ambiguousPracticeName(nameText, matches))
 		if (allowUnknown) return nameText as PracticeId
 	}
 	if (practiceIdText === '' && nameText === '') throw new RowProblem(msg.newRowMissingPractice)

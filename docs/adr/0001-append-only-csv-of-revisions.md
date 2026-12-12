@@ -1,6 +1,6 @@
 # The log is an append-only CSV of revisions, merged by revision ID
 
-> Status: The file format in this ADR is superseded by [ADR 0003](./0003-ndjson-sync-and-live-csv.md) (one-file NDJSON sync plus 8-column live CSV). The revision model and merge rules below remain active.
+> Status: The file format, CSV row layout, and spreadsheet edit rules in this ADR are superseded by [ADR 0003](./0003-ndjson-sync-and-live-csv.md) (one-file NDJSON sync plus 8-column live CSV). The revision model and revision-merge rules below remain active for Sync `.jsonl` files.
 
 A practitioner logs on several devices with no server between them, so devices share data by exporting and importing files. We store the log as append-only revisions, and the CSV has one row per revision. Nothing is rewritten. An edit or a delete appends a revision with the same `entryId`, a new random `revisionId`, and a `parentRevisionId` that names the revision it replaced.
 
@@ -12,9 +12,9 @@ A practitioner logs on several devices with no server between them, so devices s
 
 A `parentRevisionId` that names a revision the device lacks is legal. One that leads back to its own revision, directly or through other revisions, is a row error at import, and the app stops any walk up the parents at a revision it has already visited.
 
-A device sets `recordedAt` to the later of its clock and 1 ms after the entry's latest revision, so an edit always sorts after the version it edits. It reads the entry's revisions from storage at write time, never from a copy held by the screen. Notes are stored in Unicode NFC form, so every device holds the same bytes. Importing the same file twice changes nothing, and two devices merge in either order to the same result.
+A device sets `recordedAt` to the later of its clock and 1 ms after the entry's latest revision, so an edit always sorts after the version it edits. It reads the entry's revisions from storage at write time, never from a copy held by the screen. Notes are stored in Unicode NFC form, so every device holds the same bytes. Importing the same Sync `.jsonl` file twice changes nothing, and two devices merge Sync files in either order to the same result. For 8-column live CSV files, each `entryId` row diffs against the current live winner (see [ADR 0003](./0003-ndjson-sync-and-live-csv.md)), so importing an older CSV after a later app edit restores the CSV's older content as a new edit revision.
 
-## The CSV row
+## The CSV row (superseded by ADR 0003)
 
 - Columns on the left are for reading and totals: `live`, `day`, `week`, `month`, `practice`, `totalMinutes`. Import ignores them.
 - `device` is the name the writing device had when it wrote the revision. It is a label for people, and the practitioner may rename the device later, so revisions from one device can carry different names.
@@ -26,7 +26,7 @@ A device sets `recordedAt` to the later of its clock and 1 ms after the entry's 
 - `v` is the row format version. Ids carry a letter prefix, so spreadsheets never read them as numbers.
 - The file is UTF-8 with a byte-order mark and RFC 4180 quoting, header included. A text cell that a person names, which is `note`, `device`, `practice`, or `practiceId`, gets one leading apostrophe on export when it starts with `=`, `+`, `-`, `@`, or an apostrophe, so a spreadsheet never runs it as a formula. Import removes that apostrophe, so `device` and `sum` round-trip unchanged. Measure cells stay numbers.
 
-## Spreadsheet edits
+## Spreadsheet edits (superseded by ADR 0003)
 
 The practitioner may edit the CSV in a spreadsheet and import it back. Import treats the file as follows:
 

@@ -38,7 +38,8 @@ const WARMUP_SLOW_CYCLES = 3
 const EMPTY_ENTRIES: readonly Entry[] = []
 
 export interface HistoryPageOptions {
-	readonly practiceId?: PracticeId | 'all'
+	/** Omit (or pass undefined) for all Practices; avoids colliding with a Practice whose ID is `all`. */
+	readonly practiceId?: PracticeId
 	readonly query?: string
 	readonly day?: LocalDate | null
 	readonly limit?: number
@@ -484,7 +485,7 @@ export class LogIndex {
 	 * When filtered by text `query`, scans newest-first and stops collecting at `limit` while counting matches.
 	 */
 	historyPage(options: HistoryPageOptions = {}): HistoryPage {
-		const practiceId = options.practiceId ?? 'all'
+		const practiceId = options.practiceId
 		const needle = (options.query ?? '').trim().toLowerCase()
 		const limit = Math.max(1, options.limit ?? 50)
 		const locale = options.locale ?? 'en'
@@ -504,9 +505,9 @@ export class LogIndex {
 
 		// Fast path: no text search query.
 		if (!needle) {
-			const totalMatches = practiceId === 'all' ? this._liveCount : this.practiceCount(practiceId)
+			const totalMatches = practiceId === undefined ? this._liveCount : this.practiceCount(practiceId)
 			if (totalMatches === 0) return { days: [], totalMatches: 0, shownCount: 0, hasMore: false }
-			const practiceDays = practiceId === 'all' ? null : this.practiceDayCounts.get(practiceId)
+			const practiceDays = practiceId === undefined ? null : this.practiceDayCounts.get(practiceId)
 			const days: HistoryDayGroup[] = []
 			let shownCount = 0
 			for (const day of this.sortedDays) {
@@ -514,7 +515,7 @@ export class LogIndex {
 				if (practiceDays && !practiceDays.has(dayNumber(day))) continue
 				const list = this.byDay.get(day)
 				if (!list || list.length === 0) continue
-				const matched = practiceId === 'all' ? list : list.filter((e) => e.practiceId === practiceId)
+				const matched = practiceId === undefined ? list : list.filter((e) => e.practiceId === practiceId)
 				if (matched.length === 0) continue
 				const remaining = limit - shownCount
 				const slice = matched.length <= remaining ? matched : matched.slice(0, remaining)
@@ -535,7 +536,7 @@ export class LogIndex {
 			return cached
 		}
 
-		const practiceDays = practiceId === 'all' ? null : this.practiceDayCounts.get(practiceId)
+		const practiceDays = practiceId === undefined ? null : this.practiceDayCounts.get(practiceId)
 		const days: HistoryDayGroup[] = []
 		let totalMatches = 0
 		let shownCount = 0
@@ -546,7 +547,7 @@ export class LogIndex {
 			const dayMatchesNeedle = formatDay(day, locale).toLowerCase().includes(needle)
 			let group: Entry[] | null = null
 			for (const e of list) {
-				if (practiceId !== 'all' && e.practiceId !== practiceId) continue
+				if (practiceId !== undefined && e.practiceId !== practiceId) continue
 				const hit =
 					dayMatchesNeedle ||
 					practiceNameLower(e.practiceId).includes(needle) ||
@@ -565,7 +566,7 @@ export class LogIndex {
 		return { days, totalMatches, shownCount, hasMore: shownCount < totalMatches }
 	}
 
-	/** Live Entries in chronological order, optionally bounded to `[from, to]` inclusive. */
+	/** Live Entries in chronological instant order, optionally bounded to `[from, to]` inclusive. */
 	entriesInDateRange(from?: LocalDate, to?: LocalDate): Entry[] {
 		const out: Entry[] = []
 		for (let i = this.sortedDays.length - 1; i >= 0; i--) {
@@ -578,6 +579,11 @@ export class LogIndex {
 				out.push(list[j]!)
 			}
 		}
+		out.sort((a, b) => {
+			const ia = this.instantByEntry.get(a.entryId) ?? instant(a.performedAt)
+			const ib = this.instantByEntry.get(b.entryId) ?? instant(b.performedAt)
+			return ia !== ib ? ia - ib : compareStrings(a.entryId, b.entryId)
+		})
 		return out
 	}
 
@@ -927,11 +933,11 @@ export class LogIndex {
 		setB.add(key)
 	}
 
-	private filterDayEntries(day: LocalDate, list: readonly Entry[], practiceId: PracticeId | 'all', needle: string, locale: Locale): Entry[] {
+	private filterDayEntries(day: LocalDate, list: readonly Entry[], practiceId: PracticeId | undefined, needle: string, locale: Locale): Entry[] {
 		const dayHit = needle !== '' && formatDay(day, locale).toLowerCase().includes(needle)
 		const out: Entry[] = []
 		for (const e of list) {
-			if (practiceId !== 'all' && e.practiceId !== practiceId) continue
+			if (practiceId !== undefined && e.practiceId !== practiceId) continue
 			if (needle) {
 				const hit =
 					dayHit ||

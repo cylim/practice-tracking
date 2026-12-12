@@ -21,7 +21,9 @@ export interface EncodeSyncOptions {
 	readonly exportedAt?: UtcDateTime
 	readonly device?: string
 	readonly deviceId?: DeviceId
-	/** When set, writes only Revisions with `recordedAt > since` and marks `mode: "delta"`. */
+	/** Explicit mode (`full` or `delta`). When set to `delta`, writes `revisions` as provided without re-filtering by `since`. */
+	readonly mode?: 'full' | 'delta'
+	/** Informational cursor timestamp (`Delta sync since ...`). When `mode` is omitted, filters `recordedAt > since`. */
 	readonly since?: UtcDateTime
 }
 
@@ -64,7 +66,8 @@ export function encodeRevisionLine(r: Revision): string {
  */
 export function encodeSyncJsonl(revisions: readonly Revision[], config: Config, options: EncodeSyncOptions = {}): string {
 	const { since, exportedAt, device, deviceId } = options
-	const filtered = since ? revisions.filter((r) => r.recordedAt > since) : revisions
+	const mode: 'full' | 'delta' = options.mode ?? (since ? 'delta' : 'full')
+	const filtered = options.mode === undefined && since ? revisions.filter((r) => r.recordedAt > since) : revisions
 	const sorted = [...filtered].sort((a, b) =>
 		a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : a.revisionId < b.revisionId ? -1 : a.revisionId > b.revisionId ? 1 : 0,
 	)
@@ -72,7 +75,7 @@ export function encodeSyncJsonl(revisions: readonly Revision[], config: Config, 
 	const meta: Record<string, unknown> = {
 		type: 'meta',
 		v: 2,
-		mode: since ? 'delta' : 'full',
+		mode,
 		...(since ? { since } : {}),
 		...(exportedAt ? { exportedAt } : {}),
 		...(device ? { device } : {}),

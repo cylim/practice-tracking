@@ -220,4 +220,20 @@ describe('LogIndex', () => {
 		expect(index.winners.get('e000000000000' as EntryId)).toBeUndefined()
 		expect(r1.revisionId).toBe(r1.revisionId as RevisionId)
 	})
+
+	it('sorts entriesInDateRange by UTC instant across extreme timezone offsets and keeps PracticeId "all" distinct from unfiltered', () => {
+		const dec9EarlyUtc = revise.createEntry(draft('shoonya', '2026-12-09T00:30:00+14:00', { 'shoonya/minutes': 15 }), devA('2026-12-08T10:31:00.000Z'))
+		const dec8LateUtc = revise.createEntry(draft('all', '2026-12-08T23:30:00-10:00', { 'all/minutes': 10 }), devA('2026-12-09T09:31:00.000Z'))
+		const index = buildLogIndex([dec8LateUtc, dec9EarlyUtc], SEED_CATALOG)
+
+		const ordered = index.entriesInDateRange()
+		expect(ordered.map((e) => e.entryId)).toEqual([dec9EarlyUtc.entryId, dec8LateUtc.entryId])
+
+		const onlyAllPractice = index.historyPage({ practiceId: 'all' as PracticeId })
+		expect(onlyAllPractice.totalMatches).toBe(1)
+		expect(onlyAllPractice.days[0]?.entries[0]?.entryId).toBe(dec8LateUtc.entryId)
+
+		const unfiltered = index.historyPage({})
+		expect(unfiltered.totalMatches).toBe(2)
+	})
 })

@@ -272,6 +272,7 @@ export interface Messages {
 		readonly countRowErrors: string
 		readonly noEntryChanges: string
 		readonly entriesChangeHeading: (count: number) => string
+		readonly showMoreChanges: (shown: number, total: number) => string
 		readonly configImportHint: string
 		readonly configMatchesLocal: string
 		readonly replaceConfigButton: string
@@ -442,6 +443,10 @@ export interface Messages {
 		readonly describeRoutine: (practiceName: string, times: string, since: string, mandala?: string, until?: string) => string
 		readonly routinePracticeChange: (before: string, after: string) => string
 		readonly routineSinceChange: (before: string, after: string) => string
+		readonly reorderGroups: string
+		readonly reorderPractices: string
+		readonly reorderSteps: (practiceName: string) => string
+		readonly reorderRoutines: string
 	}
 	readonly logImport: {
 		readonly headerMissingDate: string
@@ -470,6 +475,7 @@ export interface Messages {
 		readonly invalidRevisionId: (column: string, text: string) => string
 		readonly newRowMissingPractice: string
 		readonly unknownCatalogPractice: (nameOrId: string) => string
+		readonly ambiguousPracticeName: (name: string, ids: readonly string[]) => string
 		readonly unknownPracticeWarning: (practiceId: string) => string
 		readonly measureOutsideAllowed: (key: string, value: number, allowed: readonly number[]) => string
 		readonly noteLostNonAscii: (after: string, before: string) => string

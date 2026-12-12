@@ -28,6 +28,7 @@ interface LogPreviewVM {
 	counts: { label: string; n: number }[]
 	changesHeading: string
 	changes: { entryId: string; practiceName: string; time: string; isNew: boolean; lines: string[] }[]
+	showMoreChangesLabel: string
 	hasConfigDiff: boolean
 	applyConfig: boolean
 	configLines: readonly string[]
@@ -96,11 +97,13 @@ Page({
 	rawLogPreview: null as LogImportPreview | null,
 	rawConfigPreview: null as ConfigImportPreview | null,
 	applySyncConfig: true,
+	changeLimit: 100,
 
 	onLoad() {
 		this.rawLogPreview = null
 		this.rawConfigPreview = null
 		this.applySyncConfig = true
+		this.changeLimit = 100
 		void appStore.init().then(() => {
 			if (this.active) this.refresh()
 		})
@@ -138,7 +141,7 @@ Page({
 		const locale = app.locale
 		const rowErrors = [...preview.errors, ...preview.plan.errors].sort((x, y) => x.line - y.line)
 		const revTotal = preview.plan.incoming.length + preview.plan.spreadsheetEdits.length
-		const hasConfigDiff = preview.kind === 'sync' && preview.config !== null && preview.configLines.length > 0
+		const hasConfigDiff = preview.kind === 'sync' && preview.config !== null && preview.hasConfigDiff
 		const willApplyConfig = hasConfigDiff && this.applySyncConfig
 		const effectiveCatalog = willApplyConfig && preview.kind === 'sync' && preview.config ? preview.config.catalog : app.config.catalog
 
@@ -151,7 +154,7 @@ Page({
 		const changes: LogPreviewVM['changes'] = []
 		let count = 0
 		for (const [entryId, list] of groups) {
-			if (count >= 100) break
+			if (count >= this.changeLimit) break
 			const first = list[0]
 			if (!first) continue
 			count++
@@ -206,6 +209,7 @@ Page({
 			],
 			changesHeading: m.sync.entriesChangeHeading(groups.size),
 			changes,
+			showMoreChangesLabel: changes.length < groups.size ? m.sync.showMoreChanges(changes.length, groups.size) : '',
 			hasConfigDiff,
 			applyConfig: willApplyConfig,
 			configLines: preview.kind === 'sync' ? preview.configLines : [],
@@ -257,7 +261,7 @@ Page({
 
 		const status = exportStatus(app.device?.lastExportedAt ?? null, app.index.liveCount, new Date(), app.locale)
 		const resolved = app.conflicts.filter((c) => !app.openConflicts.includes(c))
-		const showDeltaButton = Boolean(app.device?.lastExportedAt && app.pendingDeltaCount > 0)
+		const showDeltaButton = Boolean(app.device?.lastSyncAt && app.pendingDeltaCount > 0)
 
 		const configPreviewVM = this.rawConfigPreview
 			? this.rawConfigPreview.ok
@@ -405,7 +409,8 @@ Page({
 		} else {
 			this.rawConfigPreview = null
 			this.rawLogPreview = unified
-			this.applySyncConfig = unified.kind === 'sync' && unified.config !== null && unified.configLines.length > 0
+			this.changeLimit = 100
+			this.applySyncConfig = unified.kind === 'sync' && unified.config !== null && unified.hasConfigDiff
 		}
 		this.setData({ showPaste: false })
 		this.refresh()
@@ -443,6 +448,11 @@ Page({
 		}
 	},
 
+	onShowMoreChanges() {
+		this.changeLimit += 100
+		this.refresh()
+	},
+
 	onSwitchApplySyncConfig(e: WechatMiniprogram.BaseEvent<{ value: boolean }>) {
 		this.applySyncConfig = Boolean(e.detail.value)
 		this.refresh()
@@ -463,7 +473,7 @@ Page({
 		const preview = this.rawLogPreview
 		if (!state.controller || !preview) return
 		const revTotal = preview.plan.incoming.length + preview.plan.spreadsheetEdits.length
-		const withConfig = preview.kind === 'sync' && this.applySyncConfig && preview.config !== null && preview.configLines.length > 0
+		const withConfig = preview.kind === 'sync' && this.applySyncConfig && preview.config !== null && preview.hasConfigDiff
 		if (revTotal === 0 && !withConfig) {
 			this.onCancelLogPreview()
 			return

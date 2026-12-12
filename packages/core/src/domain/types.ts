@@ -126,6 +126,10 @@ export interface DeviceSettings {
 	/** Made once when the Practitioner first names the device. A rename keeps it. */
 	readonly deviceId: DeviceId
 	readonly lastExportedAt: UtcDateTime | null
+	/** Set only by a completed v2 Sync (.jsonl) export so legacy v1 CSV timestamps never trigger a v2 delta. */
+	readonly lastSyncAt?: UtcDateTime | null
+	/** Monotonic local ingestion cursor captured at the last v2 Sync export. */
+	readonly lastSyncCursor?: number | null
 }
 
 export type MeasureValues = Readonly<Record<MeasureKey, number>>

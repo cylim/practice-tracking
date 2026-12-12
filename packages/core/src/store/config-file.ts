@@ -334,6 +334,23 @@ function parseRoutine(x: unknown, i: number, practiceIds: ReadonlySet<string>, e
 	}
 }
 
+/** Exact structural equality between two Configs, including ordered lists such as Steps and Routines. */
+export function configsEqual(before: Config, after: Config): boolean {
+	return JSON.stringify(configToJsonObject(before)) === JSON.stringify(configToJsonObject(after))
+}
+
+function orderChanged(beforeIds: readonly string[], afterIds: readonly string[]): boolean {
+	const afterSet = new Set(afterIds)
+	const sharedBefore = beforeIds.filter((id) => afterSet.has(id))
+	const beforeSet = new Set(sharedBefore)
+	const sharedAfter = afterIds.filter((id) => beforeSet.has(id))
+	if (sharedBefore.length !== sharedAfter.length) return false
+	for (let i = 0; i < sharedBefore.length; i++) {
+		if (sharedBefore[i] !== sharedAfter[i]) return true
+	}
+	return false
+}
+
 /** Human-readable lines for the import preview, such as "Rename Practice sck: X → Y". */
 export function diffConfig(before: Config, after: Config, locale: Locale = 'en'): string[] {
 	const d = getMessages(locale).configDiff
@@ -358,6 +375,14 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
 	}
 	const newGroups = byId(after.catalog.groups)
 	for (const g of before.catalog.groups) if (!newGroups.has(g.id)) lines.push(d.removeGroup(displayGroupName(g, locale)))
+	if (
+		orderChanged(
+			before.catalog.groups.map((g) => g.id),
+			after.catalog.groups.map((g) => g.id),
+		)
+	) {
+		lines.push(d.reorderGroups)
+	}
 
 	const groupName = (id: GroupId) => {
 		const found = newGroups.get(id) ?? oldGroups.get(id)
@@ -396,9 +421,25 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
 		}
 		const newSteps = byId(p.steps)
 		for (const s of old.steps) if (!newSteps.has(s.id)) lines.push(d.removeStep(displayStepName(p.id, s, locale), pName))
+		if (
+			orderChanged(
+				old.steps.map((s) => s.id),
+				p.steps.map((s) => s.id),
+			)
+		) {
+			lines.push(d.reorderSteps(pName))
+		}
 	}
 	const newPractices = byId(after.catalog.practices)
 	for (const p of before.catalog.practices) if (!newPractices.has(p.id)) lines.push(d.removePractice(displayPracticeName(p, locale)))
+	if (
+		orderChanged(
+			before.catalog.practices.map((p) => p.id),
+			after.catalog.practices.map((p) => p.id),
+		)
+	) {
+		lines.push(d.reorderPractices)
+	}
 
 	const practiceName = (id: string) => {
 		const found = newPractices.get(id) ?? oldPractices.get(id)
@@ -418,6 +459,14 @@ export function diffConfig(before: Config, after: Config, locale: Locale = 'en')
 	}
 	const newRoutines = byId(after.routines)
 	for (const r of before.routines) if (!newRoutines.has(r.id)) lines.push(d.removeRoutine(describeRoutine(r, practiceName(r.practiceId), locale)))
+	if (
+		orderChanged(
+			before.routines.map((r) => r.id),
+			after.routines.map((r) => r.id),
+		)
+	) {
+		lines.push(d.reorderRoutines)
+	}
 	return lines
 }
 

@@ -31,7 +31,7 @@ export function Sync() {
 	const status = exportStatus(app.device?.lastExportedAt ?? null, index.liveCount, now, locale)
 	const resolved = app.conflicts.filter((c) => !app.openConflicts.includes(c))
 	const hasAlerts = app.openConflicts.length > 0 || app.duplicates.length > 0
-	const showDelta = Boolean(app.device?.lastExportedAt && app.pendingDeltaCount > 0)
+	const showDelta = Boolean(app.device?.lastSyncAt && app.pendingDeltaCount > 0)
 	const importPlanRef = useRef<((file: File) => void) | null>(null)
 	const [dragging, setDragging] = useState(false)
 
@@ -217,7 +217,7 @@ function UnifiedImport({ planRef }: { planRef: MutableRefObject<((file: File) =>
 		setPreview(p)
 		setReplanned(again)
 		if (!again && p && p.kind === 'sync') {
-			setApplyConfig(p.config !== null && p.configLines.length > 0)
+			setApplyConfig(p.config !== null && p.hasConfigDiff)
 		}
 	}
 
@@ -249,7 +249,7 @@ function UnifiedImport({ planRef }: { planRef: MutableRefObject<((file: File) =>
 		setSaving(true)
 		const op = ++opRef.current
 		try {
-			const withConfig = p.kind === 'sync' && applyConfig && p.config !== null && p.configLines.length > 0
+			const withConfig = p.kind === 'sync' && applyConfig && p.config !== null && p.hasConfigDiff
 			const result = await app.applyLogImport(p, { applyConfig: withConfig })
 			if (op !== opRef.current) return
 			if ('replanned' in result) show(result.replanned, true)
@@ -362,7 +362,7 @@ function UnifiedImport({ planRef }: { planRef: MutableRefObject<((file: File) =>
 
 	const rowErrors = [...preview.errors, ...preview.plan.errors].sort((x, y) => x.line - y.line)
 	const revTotal = importTotal(preview.plan)
-	const hasConfigDiff = preview.kind === 'sync' && preview.config !== null && preview.configLines.length > 0
+	const hasConfigDiff = preview.kind === 'sync' && preview.config !== null && preview.hasConfigDiff
 	const willApplyConfig = hasConfigDiff && applyConfig
 	const effectiveCatalog = willApplyConfig && preview.kind === 'sync' && preview.config ? preview.config.catalog : app.config.catalog
 	const nothingToDo = revTotal === 0 && !willApplyConfig
@@ -492,6 +492,7 @@ function PlanCounts({ plan, errorCount }: { plan: ImportPlan; errorCount: number
 
 function ChangeList({ changes, catalog }: { changes: readonly FieldChange[]; catalog: Catalog }) {
 	const { winners, locale, messages } = useApp()
+	const [limit, setLimit] = useState(100)
 	if (changes.length === 0) return <p className="fine">{messages.sync.noEntryChanges}</p>
 	const groups = new Map<EntryId, FieldChange[]>()
 	for (const c of changes) {
@@ -499,11 +500,13 @@ function ChangeList({ changes, catalog }: { changes: readonly FieldChange[]; cat
 		if (list) list.push(c)
 		else groups.set(c.entryId, [c])
 	}
+	const entries = [...groups]
+	const shown = entries.slice(0, limit)
 	return (
 		<div className="preview-group">
 			<h4 className="preview-heading">{messages.sync.entriesChangeHeading(groups.size)}</h4>
 			<ul className="change-list" data-testid="import-changes">
-				{[...groups].slice(0, 100).map(([entryId, list]) => {
+				{shown.map(([entryId, list]) => {
 					const first = list[0]
 					if (!first) return null
 					const existing = winners.get(entryId)
@@ -529,6 +532,16 @@ function ChangeList({ changes, catalog }: { changes: readonly FieldChange[]; cat
 					)
 				})}
 			</ul>
+			{shown.length < entries.length && (
+				<button
+					type="button"
+					className="btn btn-small section-more"
+					onClick={() => setLimit((n) => n + 100)}
+					data-testid="import-changes-more"
+				>
+					{messages.sync.showMoreChanges(shown.length, entries.length)}
+				</button>
+			)}
 		</div>
 	)
 }

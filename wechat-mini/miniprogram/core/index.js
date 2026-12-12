@@ -994,6 +994,7 @@ var EN_MESSAGES = {
 		countRowErrors: "Rows with errors",
 		noEntryChanges: "No Entry on this device changes.",
 		entriesChangeHeading: (count) => `${pluralEn(count, "Entry", "Entries")} change`,
+		showMoreChanges: (shown, total) => `Show more (${shown} of ${total} shown)`,
 		configImportHint: "Importing replaces this device's Catalog, Defaults, and Routines. Your Log and device name stay as they are.",
 		configMatchesLocal: "This Config matches the one on this device.",
 		replaceConfigButton: "Replace Config",
@@ -1183,7 +1184,11 @@ var EN_MESSAGES = {
 		noMandala: "no Mandala",
 		describeRoutine: (practiceName, times, since, mandala, until) => `${practiceName} ${times} since ${since}${mandala ? `, ${mandala}` : ""}${until !== void 0 ? `, ended ${until}` : ""}`,
 		routinePracticeChange: (before, after) => `Practice ${before} → ${after}`,
-		routineSinceChange: (before, after) => `since ${before} → ${after}`
+		routineSinceChange: (before, after) => `since ${before} → ${after}`,
+		reorderGroups: "Reorder Groups",
+		reorderPractices: "Reorder Practices",
+		reorderSteps: (practiceName) => `Reorder Steps in ${practiceName}`,
+		reorderRoutines: "Reorder Routines"
 	},
 	logImport: {
 		headerMissingDate: "The header must have date and practice columns.",
@@ -1212,6 +1217,10 @@ var EN_MESSAGES = {
 		invalidRevisionId: (column, text) => `${column} "${text}" is not a Revision id.`,
 		newRowMissingPractice: "The new row has neither a practiceId nor a practice name.",
 		unknownCatalogPractice: (nameOrId) => `The Catalog has no Practice "${nameOrId}".`,
+		ambiguousPracticeName: (name, ids) => {
+			var _ids$;
+			return `"${name}" matches more than one Practice (${ids.join(", ")}). Write "${name} [${(_ids$ = ids[0]) !== null && _ids$ !== void 0 ? _ids$ : "id"}]" or set practiceId.`;
+		},
 		unknownPracticeWarning: (practiceId) => `Unknown practice "${practiceId}".`,
 		measureOutsideAllowed: (key, value, allowed) => `${key} is ${value}, which is not one of ${allowed.join(", ")}.`,
 		noteLostNonAscii: (after, before) => `The note "${after}" has "?" where it had "${before}". The spreadsheet may have lost non-ASCII text.`,
@@ -1630,6 +1639,7 @@ var ZH_CN_MESSAGES = {
 		countRowErrors: "存在错误的行",
 		noEntryChanges: "本设备上的记录没有任何变化。",
 		entriesChangeHeading: (count) => `共 ${count} 条记录有变更`,
+		showMoreChanges: (shown, total) => `显示更多（已显示 ${shown} / ${total}）`,
 		configImportHint: "导入将替换本设备的目录、默认值和每日计划；你的日志和设备名称保持不变。",
 		configMatchesLocal: "该配置与当前设备完全一致。",
 		replaceConfigButton: "替换配置",
@@ -1813,7 +1823,11 @@ var ZH_CN_MESSAGES = {
 		noMandala: "无曼陀罗",
 		describeRoutine: (practiceName, times, since, mandala, until) => `${practiceName} 自 ${since} 起 ${times}${mandala ? `，${mandala}` : ""}${until !== void 0 ? `，已于 ${until} 停用` : ""}`,
 		routinePracticeChange: (before, after) => `练习 ${before} → ${after}`,
-		routineSinceChange: (before, after) => `开始日期 ${before} → ${after}`
+		routineSinceChange: (before, after) => `开始日期 ${before} → ${after}`,
+		reorderGroups: "调整分组顺序",
+		reorderPractices: "调整练习顺序",
+		reorderSteps: (practiceName) => `调整「${practiceName}」的步骤顺序`,
+		reorderRoutines: "调整每日计划顺序"
 	},
 	logImport: {
 		headerMissingDate: "表头必须包含 date 和 practice 列。",
@@ -1842,6 +1856,10 @@ var ZH_CN_MESSAGES = {
 		invalidRevisionId: (column, text) => `${column} “${text}” 不是有效的版本 ID。`,
 		newRowMissingPractice: "新增行既没有 practiceId，也没有练习名称。",
 		unknownCatalogPractice: (nameOrId) => `练习目录中不存在练习 “${nameOrId}”。`,
+		ambiguousPracticeName: (name, ids) => {
+			var _ids$;
+			return `“${name}”匹配多个练习（${ids.join("、")}），请写为“${name} [${(_ids$ = ids[0]) !== null && _ids$ !== void 0 ? _ids$ : "id"}]”或填写 practiceId。`;
+		},
 		unknownPracticeWarning: (practiceId) => `未知练习 “${practiceId}”。`,
 		measureOutsideAllowed: (key, value, allowed) => `${key} 的值为 ${value}，不在允许值（${allowed.join("、")}）范围内。`,
 		noteLostNonAscii: (after, before) => `备注 “${after}” 中出现了 “?”，原内容为 “${before}”，表格软件可能丢失了非 ASCII 字符。`,
@@ -2062,15 +2080,21 @@ function localizeCatalog(catalog, locale = "en") {
 		}))
 	};
 }
-/** Resolves a Practice name in either English or Chinese to its PracticeId, when it exists in `catalog`. */
-function matchSeedPracticeByName(nameText, catalog) {
+/** Returns every PracticeId in `catalog` whose stored, English, or Chinese display name matches `nameText`. */
+function matchPracticesByName(nameText, catalog) {
 	const target = nameText.trim().toLowerCase();
-	if (!target) return void 0;
+	if (!target) return [];
+	const out = [];
 	for (const p of catalog.practices) {
 		const enName = displayPracticeName(p, "en").toLowerCase();
 		const zhName = displayPracticeName(p, "zh-CN").toLowerCase();
-		if (p.name.toLowerCase() === target || enName === target || zhName === target) return p.id;
+		if (p.name.toLowerCase() === target || enName === target || zhName === target) out.push(p.id);
 	}
+	return out;
+}
+/** Resolves a Practice name in either English or Chinese to its PracticeId, when it exists in `catalog`. */
+function matchSeedPracticeByName(nameText, catalog) {
+	return matchPracticesByName(nameText, catalog)[0];
 }
 function stepSeedKey(practiceId, stepId) {
 	return `${practiceId}/${stepId}`;
@@ -2608,12 +2632,6 @@ function* lineage(start, byId) {
 		cur = parent;
 	}
 }
-/** True when following parentRevisionId from `r` leads back to `r`. */
-function ownAncestor(r, byId) {
-	let last = r;
-	for (const x of lineage(r, byId)) last = x;
-	return last.parentRevisionId === r.revisionId;
-}
 /** True when `after` is `before`'s UTF-8 bytes read as Windows-1252, such as "நல்லது" turned into "à®¨à®²à¯...". */
 function noteMisdecoded(before, after) {
 	return /[\u0080-\u{10ffff}]/u.test(before) && decodeWindows1252(encodeUtf8(before)) === after;
@@ -2774,6 +2792,32 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 	const ancestry = new Map(byId);
 	for (const { revision } of candidates) ancestry.set(revision.revisionId, revision);
 	const errors = [];
+	const cycleState = /* @__PURE__ */ new Map();
+	const isOwnAncestor = (start) => {
+		const cached = cycleState.get(start.revisionId);
+		if (cached !== void 0) return cached === 3;
+		const path = [];
+		const pathIndex = /* @__PURE__ */ new Map();
+		let cur = start;
+		while (cur) {
+			const st = cycleState.get(cur.revisionId);
+			if (st === 1) {
+				const cycleStart = pathIndex.get(cur.revisionId);
+				for (let i = 0; i < path.length; i++) cycleState.set(path[i], i >= cycleStart ? 3 : 2);
+				return cycleState.get(start.revisionId) === 3;
+			}
+			if (st !== void 0) break;
+			pathIndex.set(cur.revisionId, path.length);
+			cycleState.set(cur.revisionId, 1);
+			path.push(cur.revisionId);
+			if (cur.parentRevisionId === null) break;
+			const parent = ancestry.get(cur.parentRevisionId);
+			if (!parent || parent.entryId !== start.entryId) break;
+			cur = parent;
+		}
+		for (const id of path) cycleState.set(id, 2);
+		return false;
+	};
 	const incomingRows = candidates.filter(({ line, revision }) => {
 		if (revision.parentRevisionId !== null) {
 			const parent = ancestry.get(revision.parentRevisionId);
@@ -2785,7 +2829,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 				return false;
 			}
 		}
-		if (!ownAncestor(revision, ancestry)) return true;
+		if (!isOwnAncestor(revision)) return true;
 		errors.push({
 			line,
 			message: msg.revisionOwnAncestor(revision.revisionId)
@@ -2839,7 +2883,7 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 	const csvEntryRows = parsed.rows.filter((row) => row.kind === "csv-entry");
 	const newRows = parsed.rows.filter((row) => row.kind === "new");
 	for (const row of csvEntryRows) {
-		var _histories$get;
+		var _row$omittedFields, _row$omittedFields2, _histories$get;
 		const winner = winnersByEntry.get(row.entryId);
 		if (!winner || winner.deleted) {
 			warnings.push({
@@ -2855,8 +2899,8 @@ function planImport(local, parsed, catalog, ctx, locale = "en") {
 			deleted: false,
 			practiceId: row.draft.practiceId,
 			performedAt,
-			values: row.draft.values,
-			note: row.draft.note
+			values: ((_row$omittedFields = row.omittedFields) === null || _row$omittedFields === void 0 ? void 0 : _row$omittedFields.values) ? winner.values : row.draft.values,
+			note: ((_row$omittedFields2 = row.omittedFields) === null || _row$omittedFields2 === void 0 ? void 0 : _row$omittedFields2.note) ? winner.note : row.draft.note
 		};
 		if (sameContent(winner, content)) {
 			unchangedEditedRows++;
@@ -3451,8 +3495,8 @@ var LogIndex = class {
 	* When filtered by text `query`, scans newest-first and stops collecting at `limit` while counting matches.
 	*/
 	historyPage(options = {}) {
-		var _options$practiceId, _options$query, _options$limit, _options$locale;
-		const practiceId = (_options$practiceId = options.practiceId) !== null && _options$practiceId !== void 0 ? _options$practiceId : "all";
+		var _options$query, _options$limit, _options$locale;
+		const practiceId = options.practiceId;
 		const needle = ((_options$query = options.query) !== null && _options$query !== void 0 ? _options$query : "").trim().toLowerCase();
 		const limit = Math.max(1, (_options$limit = options.limit) !== null && _options$limit !== void 0 ? _options$limit : 50);
 		const locale = (_options$locale = options.locale) !== null && _options$locale !== void 0 ? _options$locale : "en";
@@ -3472,14 +3516,14 @@ var LogIndex = class {
 			};
 		}
 		if (!needle) {
-			const totalMatches = practiceId === "all" ? this._liveCount : this.practiceCount(practiceId);
+			const totalMatches = practiceId === void 0 ? this._liveCount : this.practiceCount(practiceId);
 			if (totalMatches === 0) return {
 				days: [],
 				totalMatches: 0,
 				shownCount: 0,
 				hasMore: false
 			};
-			const practiceDays = practiceId === "all" ? null : this.practiceDayCounts.get(practiceId);
+			const practiceDays = practiceId === void 0 ? null : this.practiceDayCounts.get(practiceId);
 			const days = [];
 			let shownCount = 0;
 			for (const day of this.sortedDays) {
@@ -3487,7 +3531,7 @@ var LogIndex = class {
 				if (practiceDays && !practiceDays.has(dayNumber$1(day))) continue;
 				const list = this.byDay.get(day);
 				if (!list || list.length === 0) continue;
-				const matched = practiceId === "all" ? list : list.filter((e) => e.practiceId === practiceId);
+				const matched = practiceId === void 0 ? list : list.filter((e) => e.practiceId === practiceId);
 				if (matched.length === 0) continue;
 				const remaining = limit - shownCount;
 				const slice = matched.length <= remaining ? matched : matched.slice(0, remaining);
@@ -3513,7 +3557,7 @@ var LogIndex = class {
 			}
 			return cached;
 		};
-		const practiceDays = practiceId === "all" ? null : this.practiceDayCounts.get(practiceId);
+		const practiceDays = practiceId === void 0 ? null : this.practiceDayCounts.get(practiceId);
 		const days = [];
 		let totalMatches = 0;
 		let shownCount = 0;
@@ -3524,7 +3568,7 @@ var LogIndex = class {
 			const dayMatchesNeedle = formatDay(day, locale).toLowerCase().includes(needle);
 			let group = null;
 			for (const e of list) {
-				if (practiceId !== "all" && e.practiceId !== practiceId) continue;
+				if (practiceId !== void 0 && e.practiceId !== practiceId) continue;
 				if (!(dayMatchesNeedle || practiceNameLower(e.practiceId).includes(needle) || e.note !== "" && e.note.toLowerCase().includes(needle) || summarizeEntry(this._catalog, e.practiceId, e.values, locale).toLowerCase().includes(needle))) continue;
 				totalMatches++;
 				if (shownCount < limit) {
@@ -3545,7 +3589,7 @@ var LogIndex = class {
 			hasMore: shownCount < totalMatches
 		};
 	}
-	/** Live Entries in chronological order, optionally bounded to `[from, to]` inclusive. */
+	/** Live Entries in chronological instant order, optionally bounded to `[from, to]` inclusive. */
 	entriesInDateRange(from, to) {
 		const out = [];
 		for (let i = this.sortedDays.length - 1; i >= 0; i--) {
@@ -3556,6 +3600,12 @@ var LogIndex = class {
 			if (!list) continue;
 			for (let j = list.length - 1; j >= 0; j--) out.push(list[j]);
 		}
+		out.sort((a, b) => {
+			var _this$instantByEntry$7, _this$instantByEntry$8;
+			const ia = (_this$instantByEntry$7 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$7 !== void 0 ? _this$instantByEntry$7 : instant(a.performedAt);
+			const ib = (_this$instantByEntry$8 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$8 !== void 0 ? _this$instantByEntry$8 : instant(b.performedAt);
+			return ia !== ib ? ia - ib : compareStrings(a.entryId, b.entryId);
+		});
 		return out;
 	}
 	/** Revisions written strictly after `since`, for delta sync exports. */
@@ -3705,8 +3755,8 @@ var LogIndex = class {
 		}
 	}
 	compareDayEntryDesc(a, b) {
-		var _this$instantByEntry$7, _this$instantByEntry$8;
-		const diff = ((_this$instantByEntry$7 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$7 !== void 0 ? _this$instantByEntry$7 : 0) - ((_this$instantByEntry$8 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$8 !== void 0 ? _this$instantByEntry$8 : 0);
+		var _this$instantByEntry$9, _this$instantByEntry$10;
+		const diff = ((_this$instantByEntry$9 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$9 !== void 0 ? _this$instantByEntry$9 : 0) - ((_this$instantByEntry$10 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$10 !== void 0 ? _this$instantByEntry$10 : 0);
 		if (diff !== 0) return diff;
 		if (a.recordedAt !== b.recordedAt) return a.recordedAt < b.recordedAt ? 1 : -1;
 		return compareStrings(b.entryId, a.entryId);
@@ -3742,7 +3792,7 @@ var LogIndex = class {
 		bucket.set(e.entryId, e);
 	}
 	removeLiveFromStructures(e) {
-		var _this$practiceLiveCou4, _this$instantByEntry$9;
+		var _this$practiceLiveCou4, _this$instantByEntry$11;
 		this._liveCount--;
 		const day = localDate(e.performedAt);
 		const dayList = this.byDay.get(day);
@@ -3765,7 +3815,7 @@ var LogIndex = class {
 		const pTotal = ((_this$practiceLiveCou4 = this.practiceLiveCounts.get(e.practiceId)) !== null && _this$practiceLiveCou4 !== void 0 ? _this$practiceLiveCou4 : 1) - 1;
 		if (pTotal <= 0) this.practiceLiveCounts.delete(e.practiceId);
 		else this.practiceLiveCounts.set(e.practiceId, pTotal);
-		const oldMs = (_this$instantByEntry$9 = this.instantByEntry.get(e.entryId)) !== null && _this$instantByEntry$9 !== void 0 ? _this$instantByEntry$9 : instant(e.performedAt);
+		const oldMs = (_this$instantByEntry$11 = this.instantByEntry.get(e.entryId)) !== null && _this$instantByEntry$11 !== void 0 ? _this$instantByEntry$11 : instant(e.performedAt);
 		const bucketKey = Math.floor(oldMs / DUPLICATE_WINDOW_MS);
 		const bucket = this.utcBuckets.get(bucketKey);
 		if (bucket) {
@@ -3774,7 +3824,7 @@ var LogIndex = class {
 		}
 	}
 	refreshDuplicatesForEntry(entryId) {
-		var _this$instantByEntry$10;
+		var _this$instantByEntry$12;
 		const existingKeys = this.duplicateKeysByEntry.get(entryId);
 		if (existingKeys) {
 			for (const key of existingKeys) {
@@ -3794,7 +3844,7 @@ var LogIndex = class {
 		const winner = this._winners.get(entryId);
 		if (!winner || winner.deleted) return;
 		const entry = winner;
-		const ms = (_this$instantByEntry$10 = this.instantByEntry.get(entryId)) !== null && _this$instantByEntry$10 !== void 0 ? _this$instantByEntry$10 : instant(entry.performedAt);
+		const ms = (_this$instantByEntry$12 = this.instantByEntry.get(entryId)) !== null && _this$instantByEntry$12 !== void 0 ? _this$instantByEntry$12 : instant(entry.performedAt);
 		const bucketKey = Math.floor(ms / DUPLICATE_WINDOW_MS);
 		for (let b = bucketKey - 1; b <= bucketKey + 1; b++) {
 			const bucket = this.utcBuckets.get(b);
@@ -3806,10 +3856,10 @@ var LogIndex = class {
 		}
 	}
 	maybeRecordDuplicate(a, b) {
-		var _this$instantByEntry$11, _this$instantByEntry$12, _this$earliestByEntry2, _this$earliestByEntry3;
+		var _this$instantByEntry$13, _this$instantByEntry$14, _this$earliestByEntry2, _this$earliestByEntry3;
 		if (a.practiceId !== b.practiceId) return;
-		const msA = (_this$instantByEntry$11 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$11 !== void 0 ? _this$instantByEntry$11 : instant(a.performedAt);
-		const msB = (_this$instantByEntry$12 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$12 !== void 0 ? _this$instantByEntry$12 : instant(b.performedAt);
+		const msA = (_this$instantByEntry$13 = this.instantByEntry.get(a.entryId)) !== null && _this$instantByEntry$13 !== void 0 ? _this$instantByEntry$13 : instant(a.performedAt);
+		const msB = (_this$instantByEntry$14 = this.instantByEntry.get(b.entryId)) !== null && _this$instantByEntry$14 !== void 0 ? _this$instantByEntry$14 : instant(b.performedAt);
 		if (Math.abs(msA - msB) > DUPLICATE_WINDOW_MS) return;
 		if (((_this$earliestByEntry2 = this.earliestByEntry.get(a.entryId)) === null || _this$earliestByEntry2 === void 0 ? void 0 : _this$earliestByEntry2.deviceId) === ((_this$earliestByEntry3 = this.earliestByEntry.get(b.entryId)) === null || _this$earliestByEntry3 === void 0 ? void 0 : _this$earliestByEntry3.deviceId)) return;
 		const key = pairKey(a.entryId, b.entryId);
@@ -3839,7 +3889,7 @@ var LogIndex = class {
 		const dayHit = needle !== "" && formatDay(day, locale).toLowerCase().includes(needle);
 		const out = [];
 		for (const e of list) {
-			if (practiceId !== "all" && e.practiceId !== practiceId) continue;
+			if (practiceId !== void 0 && e.practiceId !== practiceId) continue;
 			if (needle) {
 				if (!(dayHit || displayPracticeNameById(this._catalog, e.practiceId, locale).toLowerCase().includes(needle) || e.note !== "" && e.note.toLowerCase().includes(needle) || summarizeEntry(this._catalog, e.practiceId, e.values, locale).toLowerCase().includes(needle))) continue;
 			}
@@ -4163,22 +4213,28 @@ function encodeLogCsv(entries, catalog, locale = "en", options = {}) {
 	const practiceMap = /* @__PURE__ */ new Map();
 	const practiceNameMap = /* @__PURE__ */ new Map();
 	const practiceKeyOrder = /* @__PURE__ */ new Map();
+	const displayNameCounts = /* @__PURE__ */ new Map();
 	for (const p of catalog.practices) {
+		var _displayNameCounts$ge;
 		practiceMap.set(p.id, p);
-		practiceNameMap.set(p.id, displayPracticeName(p, locale));
+		const name = displayPracticeName(p, locale);
+		practiceNameMap.set(p.id, name);
 		practiceKeyOrder.set(p.id, practiceMeasureKeys(p));
+		const lower = name.toLowerCase();
+		displayNameCounts.set(lower, ((_displayNameCounts$ge = displayNameCounts.get(lower)) !== null && _displayNameCounts$ge !== void 0 ? _displayNameCounts$ge : 0) + 1);
 	}
 	const lines = [CSV_COLUMNS.join(",")];
 	for (const e of filtered) {
-		var _practiceNameMap$get;
+		var _practiceNameMap$get, _displayNameCounts$ge2;
 		const date = e.performedAt.slice(0, 10);
 		const time = e.performedAt.slice(17, 19) === "00" ? e.performedAt.slice(11, 16) : e.performedAt.slice(11, 19);
 		const tz = guardText(e.performedAt.slice(19));
 		const p = practiceMap.get(e.practiceId);
-		const practiceName = guardText((_practiceNameMap$get = practiceNameMap.get(e.practiceId)) !== null && _practiceNameMap$get !== void 0 ? _practiceNameMap$get : e.practiceId);
+		const baseName = (_practiceNameMap$get = practiceNameMap.get(e.practiceId)) !== null && _practiceNameMap$get !== void 0 ? _practiceNameMap$get : e.practiceId;
+		const practiceName = guardText(p !== void 0 && ((_displayNameCounts$ge2 = displayNameCounts.get(baseName.toLowerCase())) !== null && _displayNameCounts$ge2 !== void 0 ? _displayNameCounts$ge2 : 0) > 1 ? `${baseName} [${e.practiceId}]` : baseName);
 		const mins = p ? entryMinutesForPractice(e.values, p) : null;
 		const minutes = mins === null ? "" : String(Math.round(mins * 100) / 100);
-		const values = formatValuesCell(e.practiceId, e.values, practiceKeyOrder.get(e.practiceId));
+		const values = guardText(formatValuesCell(e.practiceId, e.values, practiceKeyOrder.get(e.practiceId), p, catalog));
 		const note = guardText(normalizeNote(e.note));
 		lines.push([
 			date,
@@ -4193,21 +4249,33 @@ function encodeLogCsv(entries, catalog, locale = "en", options = {}) {
 	}
 	return BOM$1 + lines.join("\r\n") + "\r\n";
 }
+function encodeValueKey(key) {
+	return key.replace(/%/g, "%25").replace(/;/g, "%3B").replace(/=/g, "%3D");
+}
+function decodeValueKey(raw) {
+	return raw.replace(/%3D/gi, "=").replace(/%3B/gi, ";").replace(/%25/gi, "%");
+}
 /**
 * Formats an Entry's MeasureValues into a compact human-readable cell such as
 * `cycles=1` or `slow/cycles=3; fast/cycles=6`.
-* Strips the `<practiceId>/` prefix for the Practice's own keys; preserves foreign keys verbatim.
+* Strips the `<practiceId>/` prefix for the Practice's own keys; prefixes ambiguous foreign keys with `/`.
 */
-function formatValuesCell(practiceId, values, preferredOrder) {
+function formatValuesCell(practiceId, values, preferredOrder, practice, catalog) {
 	const prefix = `${practiceId}/`;
+	const formatKey = (key) => {
+		if (key.startsWith(prefix)) {
+			const stripped = key.slice(prefix.length);
+			return encodeValueKey(stripped.startsWith("/") ? `/${key}` : stripped);
+		}
+		return encodeValueKey(key.startsWith("/") || !key.includes("/") || catalog !== void 0 && expandShortKey(key, practiceId, practice, catalog) !== key ? `/${key}` : key);
+	};
 	const parts = [];
 	const seen = /* @__PURE__ */ new Set();
 	if (preferredOrder) for (const key of preferredOrder) {
 		const val = values[key];
 		if (val === void 0) continue;
 		seen.add(key);
-		const shortKey = key.startsWith(prefix) ? key.slice(prefix.length) : key;
-		parts.push(`${shortKey}=${String(Number(val))}`);
+		parts.push(`${formatKey(key)}=${String(Number(val))}`);
 	}
 	const remaining = [];
 	for (const key of Object.keys(values)) if (!seen.has(key)) remaining.push(key);
@@ -4215,8 +4283,7 @@ function formatValuesCell(practiceId, values, preferredOrder) {
 	for (const key of remaining) {
 		const val = values[key];
 		if (val === void 0) continue;
-		const shortKey = key.startsWith(prefix) ? key.slice(prefix.length) : key;
-		parts.push(`${shortKey}=${String(Number(val))}`);
+		parts.push(`${formatKey(key)}=${String(Number(val))}`);
 	}
 	return parts.join("; ");
 }
@@ -4278,8 +4345,8 @@ function parseOffset(zone) {
 		hours = Number(body);
 		minutes = 0;
 	} else {
-		hours = Number(body.slice(0, 2));
-		minutes = Number(body.slice(2));
+		hours = Number(body.slice(0, -2));
+		minutes = Number(body.slice(-2));
 	}
 	if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 14 || minutes > 59) return void 0;
 	return sign * (hours * 60 + minutes);
@@ -4337,6 +4404,8 @@ function parseLogCsv(text, catalog, locale = "en") {
 			message: msg.headerMissingDate
 		}]
 	};
+	const hasValuesCol = columns.has("values");
+	const hasNoteCol = columns.has("note");
 	const rows = [];
 	const errors = [];
 	for (const record of data) {
@@ -4347,7 +4416,10 @@ function parseLogCsv(text, catalog, locale = "en") {
 		};
 		try {
 			if (record.unterminated) throw new RowProblem(msg.unterminatedQuote);
-			rows.push(parseCsvRow(record.line, cell, delimiter, catalog, msg));
+			rows.push(parseCsvRow(record.line, cell, {
+				hasValuesCol,
+				hasNoteCol
+			}, delimiter, catalog, msg));
 		} catch (e) {
 			if (!(e instanceof RowProblem)) throw e;
 			errors.push({
@@ -4361,7 +4433,7 @@ function parseLogCsv(text, catalog, locale = "en") {
 		errors
 	};
 }
-function parseCsvRow(line, cell, delimiter, catalog, msg) {
+function parseCsvRow(line, cell, presence, delimiter, catalog, msg) {
 	const dateRaw = cell("date").trim();
 	const timeRaw = cell("time").trim();
 	const tzRaw = unguardText(cell("tz").trim()).trim();
@@ -4405,10 +4477,12 @@ function parseCsvRow(line, cell, delimiter, catalog, msg) {
 	if (rawValues === "") {
 		if (!isExisting && practiceDef) {
 			var _practiceDef$measures;
-			const minVal = rawMinutes !== "" ? parseMeasure$1(rawMinutes, delimiter) : null;
 			const singleMinMeasure = practiceDef.steps.length === 0 && practiceDef.measures.length === 1 && ((_practiceDef$measures = practiceDef.measures[0]) === null || _practiceDef$measures === void 0 ? void 0 : _practiceDef$measures.kind) === "count" && practiceDef.measures[0].unit === "minutes" ? practiceDef.measures[0] : null;
-			if (minVal !== null && singleMinMeasure) values = { [measureKey(practiceDef.id, singleMinMeasure.id)]: minVal };
-			else values = defaultValues(practiceDef);
+			if (rawMinutes !== "" && singleMinMeasure) {
+				const minVal = parseMeasure$1(rawMinutes, delimiter);
+				if (minVal === null) throw new RowProblem(msg.measureNotNumber("minutes", rawMinutes));
+				values = { [measureKey(practiceDef.id, singleMinMeasure.id)]: minVal };
+			} else values = defaultValues(practiceDef);
 		} else values = {};
 	} else values = parseValuesCell(rawValues, practiceId, practiceDef, catalog, delimiter, msg);
 	const note = normalizeNote(unguardText(cell("note")));
@@ -4422,6 +4496,10 @@ function parseCsvRow(line, cell, delimiter, catalog, msg) {
 			note
 		}
 	};
+	const omittedFields = !presence.hasValuesCol || !presence.hasNoteCol ? {
+		...!presence.hasValuesCol ? { values: true } : {},
+		...!presence.hasNoteCol ? { note: true } : {}
+	} : void 0;
 	return {
 		kind: "csv-entry",
 		line,
@@ -4433,7 +4511,8 @@ function parseCsvRow(line, cell, delimiter, catalog, msg) {
 			note
 		},
 		timeHadSeconds,
-		tzExplicit
+		tzExplicit,
+		...omittedFields ? { omittedFields } : {}
 	};
 }
 /**
@@ -4461,7 +4540,7 @@ function parseValuesCell(raw, practiceId, practice, catalog, delimiter, msg) {
 		if (trimmed === "") continue;
 		const eq = trimmed.indexOf("=");
 		if (eq <= 0) throw new RowProblem(msg.invalidValuesEntry(trimmed));
-		const keyPart = trimmed.slice(0, eq).trim();
+		const keyPart = decodeValueKey(trimmed.slice(0, eq).trim());
 		const valPart = trimmed.slice(eq + 1).trim();
 		if (keyPart === "" || valPart === "") throw new RowProblem(msg.invalidValuesEntry(trimmed));
 		const num = parseMeasure$1(valPart, delimiter);
@@ -4472,6 +4551,7 @@ function parseValuesCell(raw, practiceId, practice, catalog, delimiter, msg) {
 	return out;
 }
 function expandShortKey(keyPart, practiceId, practice, catalog) {
+	if (keyPart.startsWith("/")) return keyPart.slice(1);
 	const prefix = `${practiceId}/`;
 	if (keyPart.startsWith(prefix)) return keyPart;
 	const slashes = keyPart.split("/").length - 1;
@@ -4506,10 +4586,18 @@ function resolvePractice(practiceIdText, nameText, catalog, allowUnknown, msg) {
 		if (allowUnknown) return practiceIdText;
 	}
 	if (nameText !== "") {
+		const bracket = nameText.match(/^.+\s+\[([^[\]]+)\]$/);
+		if (bracket) {
+			const taggedId = bracket[1].trim();
+			const byTag = findPractice(catalog, taggedId);
+			if (byTag) return byTag.id;
+			if (allowUnknown) return taggedId;
+		}
 		const byExactId = findPractice(catalog, nameText);
 		if (byExactId) return byExactId.id;
-		const byName = matchSeedPracticeByName(nameText, catalog);
-		if (byName) return byName;
+		const matches = matchPracticesByName(nameText, catalog);
+		if (matches.length === 1) return matches[0];
+		if (matches.length > 1) throw new RowProblem(msg.ambiguousPracticeName(nameText, matches));
 		if (allowUnknown) return nameText;
 	}
 	if (practiceIdText === "" && nameText === "") throw new RowProblem(msg.newRowMissingPractice);
@@ -4957,6 +5045,19 @@ function parseRoutine(x, i, practiceIds, errors, msg) {
 		...mandala ? { mandala } : {}
 	};
 }
+/** Exact structural equality between two Configs, including ordered lists such as Steps and Routines. */
+function configsEqual(before, after) {
+	return JSON.stringify(configToJsonObject(before)) === JSON.stringify(configToJsonObject(after));
+}
+function orderChanged(beforeIds, afterIds) {
+	const afterSet = new Set(afterIds);
+	const sharedBefore = beforeIds.filter((id) => afterSet.has(id));
+	const beforeSet = new Set(sharedBefore);
+	const sharedAfter = afterIds.filter((id) => beforeSet.has(id));
+	if (sharedBefore.length !== sharedAfter.length) return false;
+	for (let i = 0; i < sharedBefore.length; i++) if (sharedBefore[i] !== sharedAfter[i]) return true;
+	return false;
+}
 /** Human-readable lines for the import preview, such as "Rename Practice sck: X → Y". */
 function diffConfig(before, after, locale = "en") {
 	const d = getMessages(locale).configDiff;
@@ -4980,6 +5081,7 @@ function diffConfig(before, after, locale = "en") {
 	}
 	const newGroups = byId(after.catalog.groups);
 	for (const g of before.catalog.groups) if (!newGroups.has(g.id)) lines.push(d.removeGroup(displayGroupName(g, locale)));
+	if (orderChanged(before.catalog.groups.map((g) => g.id), after.catalog.groups.map((g) => g.id))) lines.push(d.reorderGroups);
 	const groupName = (id) => {
 		var _newGroups$get;
 		const found = (_newGroups$get = newGroups.get(id)) !== null && _newGroups$get !== void 0 ? _newGroups$get : oldGroups.get(id);
@@ -5016,9 +5118,11 @@ function diffConfig(before, after, locale = "en") {
 		}
 		const newSteps = byId(p.steps);
 		for (const s of old.steps) if (!newSteps.has(s.id)) lines.push(d.removeStep(displayStepName(p.id, s, locale), pName));
+		if (orderChanged(old.steps.map((s) => s.id), p.steps.map((s) => s.id))) lines.push(d.reorderSteps(pName));
 	}
 	const newPractices = byId(after.catalog.practices);
 	for (const p of before.catalog.practices) if (!newPractices.has(p.id)) lines.push(d.removePractice(displayPracticeName(p, locale)));
+	if (orderChanged(before.catalog.practices.map((p) => p.id), after.catalog.practices.map((p) => p.id))) lines.push(d.reorderPractices);
 	const practiceName = (id) => {
 		var _newPractices$get;
 		const found = (_newPractices$get = newPractices.get(id)) !== null && _newPractices$get !== void 0 ? _newPractices$get : oldPractices.get(id);
@@ -5038,6 +5142,7 @@ function diffConfig(before, after, locale = "en") {
 	}
 	const newRoutines = byId(after.routines);
 	for (const r of before.routines) if (!newRoutines.has(r.id)) lines.push(d.removeRoutine(describeRoutine(r, practiceName(r.practiceId), locale)));
+	if (orderChanged(before.routines.map((r) => r.id), after.routines.map((r) => r.id))) lines.push(d.reorderRoutines);
 	return lines;
 }
 var MEASURE_FIELDS = [
@@ -5136,12 +5241,14 @@ function encodeRevisionLine(r) {
 * Encodes a complete or delta Sync `.jsonl` file containing Config + Revisions.
 */
 function encodeSyncJsonl(revisions, config, options = {}) {
+	var _options$mode;
 	const { since, exportedAt, device, deviceId } = options;
-	const sorted = [...since ? revisions.filter((r) => r.recordedAt > since) : revisions].sort((a, b) => a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : a.revisionId < b.revisionId ? -1 : a.revisionId > b.revisionId ? 1 : 0);
+	const mode = (_options$mode = options.mode) !== null && _options$mode !== void 0 ? _options$mode : since ? "delta" : "full";
+	const sorted = [...options.mode === void 0 && since ? revisions.filter((r) => r.recordedAt > since) : revisions].sort((a, b) => a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : a.revisionId < b.revisionId ? -1 : a.revisionId > b.revisionId ? 1 : 0);
 	const meta = {
 		type: "meta",
 		v: 2,
-		mode: since ? "delta" : "full",
+		mode,
 		...since ? { since } : {},
 		...exportedAt ? { exportedAt } : {},
 		...device ? { device } : {},
@@ -5710,58 +5817,72 @@ function firstWarmupWarning(drafts, existing, locale = "en") {
 }
 // packages/core/src/app/controller.ts
 async function loadSnapshot(store, defaultLocale) {
-	const [revisions, config, device, storedLocale] = await Promise.all([
+	const [revisions, config, device, storedLocale, cursor] = await Promise.all([
 		store.allRevisions(),
 		store.getConfig(),
 		store.getDevice(),
-		store.getLocale()
+		store.getLocale(),
+		store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)
 	]);
 	const index = buildLogIndex(revisions, config.catalog);
 	return {
 		store,
 		index,
 		revisionVersion: index.version,
+		syncCursor: cursor !== null && cursor !== void 0 ? cursor : revisions.length,
 		config,
 		device,
 		locale: storedLocale !== null && storedLocale !== void 0 ? storedLocale : defaultLocale
 	};
 }
-function createPracticeController(data, set, io) {
+function createPracticeController(data, set, io, getSnapshot) {
 	const { store, index, config, device, locale } = data;
+	const latestSnapshot = () => getSnapshot ? getSnapshot() : data;
 	const ctxFor = (d) => {
+		var _d$lastSyncAt;
 		if (!d) throw new Error("Name this device before logging.");
-		const minMs = d.lastExportedAt ? Date.parse(d.lastExportedAt) + 1 : 0;
+		const lastTs = (_d$lastSyncAt = d.lastSyncAt) !== null && _d$lastSyncAt !== void 0 ? _d$lastSyncAt : d.lastExportedAt;
+		const minMs = lastTs ? Date.parse(lastTs) + 1 : 0;
 		return {
 			now: new Date(Math.max(Date.now(), minMs)),
 			device: d.deviceName,
 			deviceId: d.deviceId
 		};
 	};
-	const reloadIndex = async (catalog = config.catalog) => {
-		const fresh = buildLogIndex(await store.allRevisions(), catalog);
+	const reloadIndex = async (catalog = latestSnapshot().config.catalog) => {
+		const [revisions, cursor] = await Promise.all([store.allRevisions(), store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)]);
+		const fresh = buildLogIndex(revisions, catalog);
 		set({
 			index: fresh,
-			revisionVersion: fresh.version
+			revisionVersion: fresh.version,
+			syncCursor: cursor !== null && cursor !== void 0 ? cursor : revisions.length
 		});
 		return fresh;
 	};
 	const reviseEntries = async (entryIds, build) => {
 		var _await$store$getDevic;
 		const latestDevice = (_await$store$getDevic = await store.getDevice()) !== null && _await$store$getDevic !== void 0 ? _await$store$getDevic : device;
-		const writeCtx = ctxFor(latestDevice);
+		if (!latestDevice) throw new Error("Name this device before logging.");
+		const cursorBefore = latestSnapshot().syncCursor;
 		let result;
 		try {
-			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, writeCtx));
+			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, ctxFor(latestDevice)));
 		} catch (err) {
 			try {
 				await reloadIndex();
 			} catch {}
 			throw err;
 		}
-		index.applyRevisions(result);
+		const delta = store.revisionsSinceCursor ? await store.revisionsSinceCursor(cursorBefore) : null;
+		const live = latestSnapshot();
+		if (delta && delta.revisions.length > 0) live.index.applyRevisions(delta.revisions);
+		live.index.applyRevisions(result);
+		const nextCursor = delta ? Math.max(live.syncCursor, delta.cursor) : live.index.revisionCount;
 		set({
-			revisionVersion: index.version,
-			...latestDevice && latestDevice !== device ? { device: latestDevice } : {}
+			index: live.index,
+			revisionVersion: live.index.version,
+			syncCursor: nextCursor,
+			...latestDevice !== device ? { device: latestDevice } : {}
 		});
 		return result;
 	};
@@ -5819,7 +5940,9 @@ function createPracticeController(data, set, io) {
 			return index.duplicates;
 		},
 		get pendingDeltaCount() {
-			return (device === null || device === void 0 ? void 0 : device.lastExportedAt) ? index.countRevisionsSince(device.lastExportedAt) : 0;
+			if (!(device === null || device === void 0 ? void 0 : device.lastSyncAt)) return 0;
+			if (device.lastSyncCursor !== void 0 && device.lastSyncCursor !== null) return Math.max(0, data.syncCursor - device.lastSyncCursor);
+			return index.countRevisionsSince(device.lastSyncAt);
 		},
 		history: (entryId) => index.history(entryId),
 		logEntry: (draft) => reviseEntry([], (_historyOf, writeCtx) => createEntry(draft, writeCtx)),
@@ -5860,7 +5983,9 @@ function createPracticeController(data, set, io) {
 			await setDevice({
 				deviceName: trimmed,
 				deviceId: (_latest$deviceId = latest === null || latest === void 0 ? void 0 : latest.deviceId) !== null && _latest$deviceId !== void 0 ? _latest$deviceId : newDeviceId(),
-				lastExportedAt: (_latest$lastExportedA = latest === null || latest === void 0 ? void 0 : latest.lastExportedAt) !== null && _latest$lastExportedA !== void 0 ? _latest$lastExportedA : null
+				lastExportedAt: (_latest$lastExportedA = latest === null || latest === void 0 ? void 0 : latest.lastExportedAt) !== null && _latest$lastExportedA !== void 0 ? _latest$lastExportedA : null,
+				...(latest === null || latest === void 0 ? void 0 : latest.lastSyncAt) !== void 0 ? { lastSyncAt: latest.lastSyncAt } : {},
+				...(latest === null || latest === void 0 ? void 0 : latest.lastSyncCursor) !== void 0 ? { lastSyncCursor: latest.lastSyncCursor } : {}
 			});
 		},
 		setLocale,
@@ -5870,17 +5995,34 @@ function createPracticeController(data, set, io) {
 			const exportedAt = now.toISOString();
 			const [latestConfig, latestDevice] = await Promise.all([store.getConfig(), store.getDevice()]);
 			const activeDevice = latestDevice !== null && latestDevice !== void 0 ? latestDevice : device;
-			const since = options.mode === "delta" && (activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.lastExportedAt) !== null && (activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.lastExportedAt) !== void 0 ? activeDevice.lastExportedAt : void 0;
-			const revisionsToExport = since ? store.revisionsSince ? await store.revisionsSince(since) : (await store.allRevisions()).filter((r) => r.recordedAt > since) : await store.allRevisions();
+			const hasV2Cursor = Boolean(activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.lastSyncAt);
+			const useDelta = options.mode === "delta" && hasV2Cursor;
+			const sinceAt = useDelta ? activeDevice.lastSyncAt : void 0;
+			const sinceCursor = useDelta ? activeDevice.lastSyncCursor : void 0;
+			let revisionsToExport;
+			let exportedCursor;
+			if (store.snapshotForSync) {
+				const snap = await store.snapshotForSync(useDelta ? sinceCursor : void 0);
+				revisionsToExport = snap.revisions;
+				exportedCursor = snap.cursor;
+			} else if (sinceAt) {
+				const all = await store.allRevisions();
+				revisionsToExport = all.filter((r) => r.recordedAt > sinceAt);
+				exportedCursor = all.length;
+			} else {
+				revisionsToExport = await store.allRevisions();
+				exportedCursor = revisionsToExport.length;
+			}
+			const mode = useDelta ? "delta" : "full";
 			const content = encodeSyncJsonl(revisionsToExport, latestConfig, {
+				mode,
 				exportedAt,
 				...activeDevice ? {
 					device: activeDevice.deviceName,
 					deviceId: activeDevice.deviceId
 				} : {},
-				...since ? { since } : {}
+				...sinceAt ? { since: sinceAt } : {}
 			});
-			const mode = since ? "delta" : "full";
 			const payload = {
 				fileName: syncFileName((_activeDevice$deviceN = activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.deviceName) !== null && _activeDevice$deviceN !== void 0 ? _activeDevice$deviceN : "", today(now), mode === "delta"),
 				content,
@@ -5892,10 +6034,15 @@ function createPracticeController(data, set, io) {
 			if (activeDevice) {
 				const updated = {
 					...activeDevice,
-					lastExportedAt: exportedAt
+					lastExportedAt: exportedAt,
+					lastSyncAt: exportedAt,
+					lastSyncCursor: exportedCursor
 				};
 				await store.setDevice(updated);
-				set({ device: updated });
+				set({
+					device: updated,
+					syncCursor: Math.max(latestSnapshot().syncCursor, exportedCursor)
+				});
 			}
 			return payload;
 		},
@@ -5907,12 +6054,13 @@ function createPracticeController(data, set, io) {
 				store.getConfig(),
 				store.getDevice()
 			]);
-			if (latestRevisions.length !== index.revisionCount) {
-				index.applyRevisions(latestRevisions);
-				set({ revisionVersion: index.version });
+			const live = latestSnapshot();
+			if (latestRevisions.length !== live.index.revisionCount) {
+				live.index.applyRevisions(latestRevisions);
+				set({ revisionVersion: live.index.version });
 			}
 			const activeDevice = latestDevice !== null && latestDevice !== void 0 ? latestDevice : device;
-			const csv = encodeLogCsv(index.entriesInDateRange(options.from, options.to), latestConfig.catalog, locale);
+			const csv = encodeLogCsv(live.index.entriesInDateRange(options.from, options.to), latestConfig.catalog, locale);
 			const payload = {
 				fileName: logFileName((_activeDevice$deviceN2 = activeDevice === null || activeDevice === void 0 ? void 0 : activeDevice.deviceName) !== null && _activeDevice$deviceN2 !== void 0 ? _activeDevice$deviceN2 : "", today(now)),
 				content: csv,
@@ -5941,20 +6089,26 @@ function createPracticeController(data, set, io) {
 					preview: planConfigImportText(fileName, text, latestConfig)
 				};
 			}
-			const [local, latestConfig, latestDevice] = await Promise.all([
+			const [local, latestConfig, latestDevice, cursor] = await Promise.all([
 				store.allRevisions(),
 				store.getConfig(),
-				store.getDevice()
+				store.getDevice(),
+				store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)
 			]);
-			if (local.length !== index.revisionCount) {
-				index.applyRevisions(local);
-				set({ revisionVersion: index.version });
+			const live = latestSnapshot();
+			if (local.length !== live.index.revisionCount) {
+				live.index.applyRevisions(local);
+				set({
+					revisionVersion: live.index.version,
+					syncCursor: cursor !== null && cursor !== void 0 ? cursor : local.length
+				});
 			}
 			const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
 			if (format === "sync-jsonl") {
 				var _parsed$config$catalo, _parsed$config;
 				const parsed = parseSyncJsonl(text, latestConfig, locale);
 				const plan = planImport(local, parsed, (_parsed$config$catalo = (_parsed$config = parsed.config) === null || _parsed$config === void 0 ? void 0 : _parsed$config.catalog) !== null && _parsed$config$catalo !== void 0 ? _parsed$config$catalo : latestConfig.catalog, writeCtx, locale);
+				const hasConfigDiff = parsed.config !== null && !configsEqual(latestConfig, parsed.config);
 				const configLines = parsed.config ? diffConfig(latestConfig, parsed.config, locale) : [];
 				return {
 					kind: "sync",
@@ -5964,6 +6118,8 @@ function createPracticeController(data, set, io) {
 					plan,
 					config: parsed.config,
 					configLines,
+					hasConfigDiff,
+					configBasis: JSON.stringify(configToJsonObject(latestConfig)),
 					configErrors: parsed.configErrors,
 					errors: parsed.errors,
 					basis: local.length
@@ -5981,55 +6137,88 @@ function createPracticeController(data, set, io) {
 			};
 		},
 		applyLogImport: async (preview, options = {}) => {
+			var _nextCursor;
 			const toAdd = [...preview.plan.incoming, ...preview.plan.spreadsheetEdits];
-			let saved = 0;
-			if (toAdd.length > 0) {
-				const res = await store.addRevisionsIfUnchanged(preview.basis, toAdd);
-				if (res === null) {
-					const [local, latestConfig, latestDevice] = await Promise.all([
-						store.allRevisions(),
-						store.getConfig(),
-						store.getDevice()
-					]);
-					const freshIndex = buildLogIndex(local, latestConfig.catalog);
-					set({
-						index: freshIndex,
-						revisionVersion: freshIndex.version,
-						config: latestConfig,
-						...latestDevice ? { device: latestDevice } : {}
-					});
-					const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
-					if (preview.kind === "sync") {
-						var _preview$config$catal, _preview$config;
-						const effectiveCatalog = (_preview$config$catal = (_preview$config = preview.config) === null || _preview$config === void 0 ? void 0 : _preview$config.catalog) !== null && _preview$config$catal !== void 0 ? _preview$config$catal : latestConfig.catalog;
-						const configLines = preview.config ? diffConfig(latestConfig, preview.config, locale) : [];
-						return { replanned: {
-							...preview,
-							configLines,
-							plan: planImport(local, preview.parsed, effectiveCatalog, writeCtx, locale),
-							basis: local.length
-						} };
-					}
+			const wantsConfig = Boolean(preview.kind === "sync" && options.applyConfig && preview.config && preview.hasConfigDiff);
+			const replan = async () => {
+				const [local, latestConfig, latestDevice, cursor] = await Promise.all([
+					store.allRevisions(),
+					store.getConfig(),
+					store.getDevice(),
+					store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(void 0)
+				]);
+				const freshIndex = buildLogIndex(local, latestConfig.catalog);
+				set({
+					index: freshIndex,
+					revisionVersion: freshIndex.version,
+					syncCursor: cursor !== null && cursor !== void 0 ? cursor : local.length,
+					config: latestConfig,
+					...latestDevice ? { device: latestDevice } : {}
+				});
+				const writeCtx = ctxFor(latestDevice !== null && latestDevice !== void 0 ? latestDevice : device);
+				if (preview.kind === "sync") {
+					var _preview$config$catal, _preview$config;
+					const effectiveCatalog = (_preview$config$catal = (_preview$config = preview.config) === null || _preview$config === void 0 ? void 0 : _preview$config.catalog) !== null && _preview$config$catal !== void 0 ? _preview$config$catal : latestConfig.catalog;
+					const hasConfigDiff = preview.config !== null && !configsEqual(latestConfig, preview.config);
+					const configLines = preview.config ? diffConfig(latestConfig, preview.config, locale) : [];
 					return { replanned: {
 						...preview,
-						plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
+						configLines,
+						hasConfigDiff,
+						configBasis: JSON.stringify(configToJsonObject(latestConfig)),
+						plan: planImport(local, preview.parsed, effectiveCatalog, writeCtx, locale),
 						basis: local.length
 					} };
 				}
-				saved = res;
-				index.applyRevisions(toAdd);
-			}
+				return { replanned: {
+					...preview,
+					plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
+					basis: local.length
+				} };
+			};
+			let saved = 0;
 			let configUpdated = false;
-			let nextConfig = config;
-			if (preview.kind === "sync" && options.applyConfig && preview.config && preview.configLines.length > 0) {
-				await store.setConfig(preview.config);
-				if (preview.config.catalog !== index.catalog) index.setCatalog(preview.config.catalog);
-				nextConfig = preview.config;
-				configUpdated = true;
+			let nextCursor;
+			if (toAdd.length > 0 || wantsConfig) {
+				if (store.commitImport) {
+					const commitRes = await store.commitImport({
+						basis: preview.basis,
+						revisions: toAdd,
+						...wantsConfig && preview.kind === "sync" && preview.config ? { configUpdate: {
+							expectedConfigJson: preview.configBasis,
+							nextConfig: preview.config
+						} } : {}
+					});
+					if (!commitRes.ok) return replan();
+					saved = commitRes.saved;
+					configUpdated = commitRes.configUpdated;
+					nextCursor = commitRes.cursor;
+				} else {
+					if (wantsConfig && preview.kind === "sync") {
+						const latestConfig = await store.getConfig();
+						if (JSON.stringify(configToJsonObject(latestConfig)) !== preview.configBasis) return replan();
+					}
+					if (toAdd.length > 0) {
+						const res = await store.addRevisionsIfUnchanged(preview.basis, toAdd);
+						if (res === null) return replan();
+						saved = res;
+					}
+					if (wantsConfig && preview.kind === "sync" && preview.config) {
+						await store.setConfig(preview.config);
+						configUpdated = true;
+					}
+				}
+			}
+			const live = latestSnapshot();
+			if (toAdd.length > 0) live.index.applyRevisions(toAdd);
+			if (configUpdated && preview.kind === "sync" && preview.config) {
+				if (preview.config.catalog !== live.index.catalog) live.index.setCatalog(preview.config.catalog);
 			}
 			set({
-				revisionVersion: index.version,
-				...configUpdated ? { config: nextConfig } : {}
+				index: live.index,
+				revisionVersion: live.index.version,
+				syncCursor: (_nextCursor = nextCursor) !== null && _nextCursor !== void 0 ? _nextCursor : live.index.revisionCount,
+				...configUpdated && preview.kind === "sync" && preview.config ? { config: preview.config } : {}
 			});
 			return {
 				saved,
@@ -6067,6 +6256,7 @@ exports.canTurnBackOn = canTurnBackOn;
 exports.catalogProblems = catalogProblems;
 exports.configFileName = configFileName;
 exports.configToJsonObject = configToJsonObject;
+exports.configsEqual = configsEqual;
 exports.conflictsForEntry = conflictsForEntry;
 exports.createEntry = createEntry;
 exports.createPracticeController = createPracticeController;
@@ -6140,6 +6330,7 @@ exports.localizeCatalog = localizeCatalog;
 exports.logFileName = logFileName;
 exports.mandalaProgress = mandalaProgress;
 exports.mandalaText = mandalaText;
+exports.matchPracticesByName = matchPracticesByName;
 exports.matchSeedPracticeByName = matchSeedPracticeByName;
 exports.measureKey = measureKey;
 exports.measureLabel = measureLabel;

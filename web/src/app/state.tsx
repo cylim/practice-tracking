@@ -1,6 +1,6 @@
 // Web React adapter over the shared PracticeController in @practice-tracking/core.
 // Default language for Web is English ('en').
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
 	createPracticeController,
 	getMessages,
@@ -93,12 +93,26 @@ export function AppProvider({ children, loading, failed }: { children: ReactNode
 	}, [])
 
 	const data = state.status === 'ready' ? state.data : null
+	const latestDataRef = useRef<LoadedSnapshot | null>(null)
+	useEffect(() => {
+		latestDataRef.current = data
+	}, [data])
+	const getLatestSnapshot = useCallback(
+		(fallback: LoadedSnapshot) => latestDataRef.current ?? fallback,
+		[],
+	)
 	const value = useMemo(() => {
 		if (!data) return null
 		// Functional update, so two writes that finish together both land.
-		const patch = (changes: Partial<LoadedSnapshot>) => setState((s) => (s.status === 'ready' ? { status: 'ready', data: { ...s.data, ...changes } } : s))
-		return buildState(data, patch)
-	}, [data])
+		const patch = (changes: Partial<LoadedSnapshot>) =>
+			setState((s) => {
+				if (s.status !== 'ready') return s
+				const next = { ...s.data, ...changes }
+				latestDataRef.current = next
+				return { status: 'ready', data: next }
+			})
+		return buildState(data, patch, () => getLatestSnapshot(data))
+	}, [data, getLatestSnapshot])
 
 	useEffect(() => {
 		if (value) {
@@ -112,10 +126,19 @@ export function AppProvider({ children, loading, failed }: { children: ReactNode
 	return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }
 
-export function buildState(data: LoadedSnapshot, set: (changes: Partial<LoadedSnapshot>) => void): AppState {
-	const controller = createPracticeController(data, set, {
-		saveFile: (file) => downloadText(file.fileName, file.content, file.mimeType),
-	})
+export function buildState(
+	data: LoadedSnapshot,
+	set: (changes: Partial<LoadedSnapshot>) => void,
+	getSnapshot?: () => LoadedSnapshot,
+): AppState {
+	const controller = createPracticeController(
+		data,
+		set,
+		{
+			saveFile: (file) => downloadText(file.fileName, file.content, file.mimeType),
+		},
+		getSnapshot,
+	)
 	return Object.assign(Object.create(controller) as PracticeController, {
 		messages: getMessages(controller.locale),
 		planImport: async (file: File) => controller.planImportBytes(file.name, new Uint8Array(await file.arrayBuffer())),

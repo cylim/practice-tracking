@@ -38,7 +38,7 @@ Page({
 		entryCountText: '',
 		hasEntries: false,
 		query: '',
-		activeFilter: 'all' as string,
+		activeFilter: '' as string,
 		filterChips: [] as { id: string; label: string }[],
 		filterStatusText: '',
 		days: [] as HistoryDayVM[],
@@ -98,11 +98,11 @@ Page({
 			.map((p) => ({ id: p.id, label: displayPracticeName(p, app.locale) }))
 
 		const activeFilter =
-			this.data.activeFilter === 'all' || usedIds.has(this.data.activeFilter as PracticeId) ? this.data.activeFilter : 'all'
+			this.data.activeFilter === '' || usedIds.has(this.data.activeFilter as PracticeId) ? this.data.activeFilter : ''
 		const needle = this.data.query.trim()
-		const isFiltering = activeFilter !== 'all' || needle !== ''
+		const isFiltering = activeFilter !== '' || needle !== ''
 		const page = app.index.historyPage({
-			practiceId: activeFilter as PracticeId | 'all',
+			...(activeFilter !== '' ? { practiceId: activeFilter as PracticeId } : {}),
 			query: needle,
 			limit: this.pageLimit,
 			locale: app.locale,
@@ -179,7 +179,7 @@ Page({
 
 	onClearFilters() {
 		this.pageLimit = PAGE_SIZE
-		this.setData({ query: '', activeFilter: 'all' })
+		this.setData({ query: '', activeFilter: '' })
 		this.refresh()
 	},
 

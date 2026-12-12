@@ -46,7 +46,8 @@ async function openTab(store: Store, set: Parameters<typeof buildState>[1] = () 
 	opened.push(store)
 	const [revisions, config, settings, locale] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice(), store.getLocale()])
 	const index = buildLogIndex(revisions, config.catalog)
-	return buildState({ store, index, revisionVersion: index.version, config, device: settings, locale: locale ?? 'en' }, set)
+	const syncCursor = store.currentSyncCursor ? await store.currentSyncCursor() : revisions.length
+	return buildState({ store, index, revisionVersion: index.version, syncCursor, config, device: settings, locale: locale ?? 'en' }, set)
 }
 
 async function storeWithDevice(name: string, settings: DeviceSettings) {

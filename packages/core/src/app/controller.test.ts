@@ -317,4 +317,86 @@ describe('createPracticeController', () => {
 		expect(created.device).toBe('pixel')
 		expect(snap.device?.deviceName).toBe('pixel')
 	})
+
+	it('ignores legacy v1 lastExportedAt for delta sync until a v2 full export completes, and reconciles cross-tab writes', async () => {
+		const revisions: Revision[] = []
+		let config = SEED_CONFIG
+		let device: DeviceSettings | null = {
+			deviceName: 'phone',
+			deviceId: 'd0000000001' as DeviceId,
+			lastExportedAt: '2026-12-08T00:00:00.000Z' as Revision['recordedAt'],
+		}
+		const store: Store = {
+			allRevisions: async () => [...revisions],
+			currentSyncCursor: async () => revisions.length,
+			snapshotForSync: async (sinceCursor) => ({
+				revisions: sinceCursor !== undefined && sinceCursor !== null ? revisions.slice(sinceCursor) : [...revisions],
+				cursor: revisions.length,
+			}),
+			revisionsSinceCursor: async (cursor) => ({
+				revisions: revisions.slice(cursor),
+				cursor: revisions.length,
+			}),
+			addRevisionsIfUnchanged: async (basis, incoming) => {
+				if (revisions.length !== basis) return null
+				revisions.push(...incoming)
+				return incoming.length
+			},
+			reviseEntries: async (entryIds, build) => {
+				const allowed = new Set(entryIds)
+				const built = build((id) => (allowed.has(id) ? revisions.filter((r) => r.entryId === id) : []))
+				revisions.push(...built)
+				return built
+			},
+			getConfig: async () => config,
+			setConfig: async (next) => {
+				config = next
+			},
+			getDevice: async () => device,
+			setDevice: async (next) => {
+				device = next
+			},
+			getLocale: async () => 'en',
+			setLocale: async () => {},
+			close: () => {},
+		}
+
+		let snapA = await loadSnapshot(store, 'en')
+		let snapB = await loadSnapshot(store, 'en')
+		const ctrlA = () =>
+			createPracticeController(
+				snapA,
+				(patch) => {
+					snapA = { ...snapA, ...patch }
+				},
+				{ saveFile: () => {} },
+				() => snapA,
+			)
+		const ctrlB = () =>
+			createPracticeController(
+				snapB,
+				(patch) => {
+					snapB = { ...snapB, ...patch }
+				},
+				{ saveFile: () => {} },
+				() => snapB,
+			)
+
+		// Even though legacy lastExportedAt is set, pendingDeltaCount is 0 and delta falls back to full until v2 sync runs.
+		await ctrlA().logEntry(shoonyaDraft('2026-12-08T06:00:00+08:00'))
+		expect(ctrlA().pendingDeltaCount).toBe(0)
+		const firstExport = await ctrlA().exportSync({ mode: 'delta' })
+		expect(firstExport.mode).toBe('full')
+		expect(firstExport.revisionCount).toBe(1)
+
+		// Tab B writes an Entry; Tab A's next write reconciles Tab B's Entry into Tab A's index.
+		await ctrlB().logEntry(shoonyaDraft('2026-12-08T07:00:00+08:00'))
+		await ctrlA().logEntry(shoonyaDraft('2026-12-08T08:00:00+08:00'))
+		expect(ctrlA().currentEntries).toHaveLength(3)
+		expect(ctrlA().pendingDeltaCount).toBe(2)
+
+		const deltaExport = await ctrlA().exportSync({ mode: 'delta' })
+		expect(deltaExport.mode).toBe('delta')
+		expect(deltaExport.revisionCount).toBe(2)
+	})
 })

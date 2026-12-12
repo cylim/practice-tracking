@@ -512,4 +512,36 @@ describe('Revisions whose parentRevisionId leads back to themselves', () => {
 		expect(plan.errors).toHaveLength(1)
 		expect(plan.errors[0]?.message).toContain(first.revisionId)
 	})
+
+	it('preserves existing values and note when an imported CSV omits those columns', () => {
+		const existing = createEntry({ ...shoonya('06:30'), note: 'keep me' }, phone('2026-12-07T22:31:00.000Z'))
+		const csv = `date,time,tz,practice,entryId\r\n2026-12-08,06:30,'+08:00,Shoonya Meditation,${existing.entryId}\r\n`
+		const plan = planImport([existing], parseLogCsv(csv, SEED_CATALOG), SEED_CATALOG, laptop('2026-12-08T00:00:00.000Z'))
+		expect(plan.spreadsheetEdits).toEqual([])
+		expect(plan.unchangedEditedRows).toBe(1)
+
+		const movedTime = `date,time,tz,practice,entryId\r\n2026-12-08,07:00,'+08:00,Shoonya Meditation,${existing.entryId}\r\n`
+		const editedPlan = planImport([existing], parseLogCsv(movedTime, SEED_CATALOG), SEED_CATALOG, laptop('2026-12-08T00:05:00.000Z'))
+		expect(editedPlan.spreadsheetEdits).toHaveLength(1)
+		expect(editedPlan.spreadsheetEdits[0]?.values).toEqual(existing.values)
+		expect(editedPlan.spreadsheetEdits[0]?.note).toBe('keep me')
+	})
+
+	it('validates a long linear ancestry chain in linear time while still rejecting cycles', () => {
+		const chain = [first]
+		let prev = first
+		for (let i = 1; i < 5000; i++) {
+			const next = {
+				...first,
+				revisionId: rid(`r${String(i).padStart(16, '0')}`),
+				parentRevisionId: prev.revisionId,
+				recordedAt: utc(`2026-12-08T00:${String(Math.floor(i / 600)).padStart(2, '0')}:${String(Math.floor((i % 600) / 10)).padStart(2, '0')}.${String((i % 10) * 100).padStart(3, '0')}Z`),
+			}
+			chain.push(next)
+			prev = next
+		}
+		const plan = planImport([], exported(chain), SEED_CATALOG, phone('2026-12-09T00:00:00.000Z'))
+		expect(plan.errors).toEqual([])
+		expect(plan.incoming).toHaveLength(5000)
+	})
 })

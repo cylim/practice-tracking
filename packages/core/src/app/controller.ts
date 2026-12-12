@@ -11,7 +11,7 @@ import { planImport, type Conflict, type DuplicatePair, type ImportPlan } from '
 import * as revise from '../log/revise'
 import type { DuplicateAnswer, WriteContext } from '../log/revise'
 import { detectImportFormat, encodeSyncJsonl, parseSyncJsonl, type SyncMeta } from '../log/sync-file'
-import { diffConfig, encodeConfigJson, parseConfigJson } from '../store/config-file'
+import { configsEqual, configToJsonObject, diffConfig, encodeConfigJson, parseConfigJson } from '../store/config-file'
 import type { Store } from '../store/store'
 import { configFileName, logFileName, syncFileName } from './format'
 
@@ -35,6 +35,10 @@ export interface SyncImportPreview {
 	readonly plan: ImportPlan
 	readonly config: Config | null
 	readonly configLines: readonly string[]
+	/** True when `config` differs structurally from the local Config (including ordering). */
+	readonly hasConfigDiff: boolean
+	/** Serialized canonical JSON of the local Config when this preview was planned. */
+	readonly configBasis: string
 	readonly configErrors: readonly string[]
 	readonly errors: readonly RowError[]
 	readonly basis: number
@@ -72,6 +76,8 @@ export interface LoadedSnapshot {
 	readonly index: LogIndex
 	/** Monotonic counter bumped whenever `index` is mutated, so UI frameworks re-render without copying 100k maps. */
 	readonly revisionVersion: number
+	/** Monotonic local ingestion cursor matching the store's append sequence. */
+	readonly syncCursor: number
 	readonly config: Config
 	readonly device: DeviceSettings | null
 	readonly locale: Locale
@@ -127,32 +133,47 @@ export interface PracticeController {
 }
 
 export async function loadSnapshot(store: Store, defaultLocale: Locale): Promise<LoadedSnapshot> {
-	const [revisions, config, device, storedLocale] = await Promise.all([
+	const [revisions, config, device, storedLocale, cursor] = await Promise.all([
 		store.allRevisions(),
 		store.getConfig(),
 		store.getDevice(),
 		store.getLocale(),
+		store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(undefined),
 	])
 	const index = buildLogIndex(revisions, config.catalog)
-	return { store, index, revisionVersion: index.version, config, device, locale: storedLocale ?? defaultLocale }
+	return {
+		store,
+		index,
+		revisionVersion: index.version,
+		syncCursor: cursor ?? revisions.length,
+		config,
+		device,
+		locale: storedLocale ?? defaultLocale,
+	}
 }
 
 export function createPracticeController(
 	data: LoadedSnapshot,
 	set: (changes: Partial<LoadedSnapshot>) => void,
 	io: ControllerIO,
+	getSnapshot?: () => LoadedSnapshot,
 ): PracticeController {
 	const { store, index, config, device, locale } = data
+	const latestSnapshot = (): LoadedSnapshot => (getSnapshot ? getSnapshot() : data)
 	const ctxFor = (d: DeviceSettings | null): WriteContext => {
 		if (!d) throw new Error('Name this device before logging.')
-		// Guarantee any write after an export sorts strictly after `lastExportedAt` so Delta Sync never misses it.
-		const minMs = d.lastExportedAt ? Date.parse(d.lastExportedAt) + 1 : 0
+		const lastTs = d.lastSyncAt ?? d.lastExportedAt
+		const minMs = lastTs ? Date.parse(lastTs) + 1 : 0
 		return { now: new Date(Math.max(Date.now(), minMs)), device: d.deviceName, deviceId: d.deviceId }
 	}
 
-	const reloadIndex = async (catalog = config.catalog): Promise<LogIndex> => {
-		const fresh = buildLogIndex(await store.allRevisions(), catalog)
-		set({ index: fresh, revisionVersion: fresh.version })
+	const reloadIndex = async (catalog = latestSnapshot().config.catalog): Promise<LogIndex> => {
+		const [revisions, cursor] = await Promise.all([
+			store.allRevisions(),
+			store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(undefined),
+		])
+		const fresh = buildLogIndex(revisions, catalog)
+		set({ index: fresh, revisionVersion: fresh.version, syncCursor: cursor ?? revisions.length })
 		return fresh
 	}
 
@@ -161,10 +182,12 @@ export function createPracticeController(
 		build: (historyOf: (entryId: EntryId) => Revision[], writeCtx: WriteContext) => T,
 	): Promise<T> => {
 		const latestDevice = (await store.getDevice()) ?? device
-		const writeCtx = ctxFor(latestDevice)
+		if (!latestDevice) throw new Error('Name this device before logging.')
+		const cursorBefore = latestSnapshot().syncCursor
 		let result: T
 		try {
-			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, writeCtx))
+			// Compute `now` inside the write transaction callback so committed Revisions never receive a pre-transaction timestamp.
+			result = await store.reviseEntries(entryIds, (historyOf) => build(historyOf, ctxFor(latestDevice)))
 		} catch (err) {
 			try {
 				await reloadIndex()
@@ -173,10 +196,19 @@ export function createPracticeController(
 			}
 			throw err
 		}
-		index.applyRevisions(result)
+		// Reconcile any Revisions committed by other browser tabs since `cursorBefore`, and apply onto the live published index.
+		const delta = store.revisionsSinceCursor ? await store.revisionsSinceCursor(cursorBefore) : null
+		const live = latestSnapshot()
+		if (delta && delta.revisions.length > 0) {
+			live.index.applyRevisions(delta.revisions)
+		}
+		live.index.applyRevisions(result)
+		const nextCursor = delta ? Math.max(live.syncCursor, delta.cursor) : live.index.revisionCount
 		set({
-			revisionVersion: index.version,
-			...(latestDevice && latestDevice !== device ? { device: latestDevice } : {}),
+			index: live.index,
+			revisionVersion: live.index.version,
+			syncCursor: nextCursor,
+			...(latestDevice !== device ? { device: latestDevice } : {}),
 		})
 		return result
 	}
@@ -233,7 +265,11 @@ export function createPracticeController(
 			return index.duplicates
 		},
 		get pendingDeltaCount() {
-			return device?.lastExportedAt ? index.countRevisionsSince(device.lastExportedAt) : 0
+			if (!device?.lastSyncAt) return 0
+			if (device.lastSyncCursor !== undefined && device.lastSyncCursor !== null) {
+				return Math.max(0, data.syncCursor - device.lastSyncCursor)
+			}
+			return index.countRevisionsSince(device.lastSyncAt)
 		},
 		history: (entryId) => index.history(entryId),
 		logEntry: (draft) => reviseEntry([], (_historyOf, writeCtx) => revise.createEntry(draft, writeCtx)),
@@ -270,7 +306,13 @@ export function createPracticeController(
 			const trimmed = name.trim()
 			if (trimmed === '') throw new Error('Device name cannot be blank.')
 			const latest = (await store.getDevice()) ?? device
-			await setDevice({ deviceName: trimmed, deviceId: latest?.deviceId ?? newDeviceId(), lastExportedAt: latest?.lastExportedAt ?? null })
+			await setDevice({
+				deviceName: trimmed,
+				deviceId: latest?.deviceId ?? newDeviceId(),
+				lastExportedAt: latest?.lastExportedAt ?? null,
+				...(latest?.lastSyncAt !== undefined ? { lastSyncAt: latest.lastSyncAt } : {}),
+				...(latest?.lastSyncCursor !== undefined ? { lastSyncCursor: latest.lastSyncCursor } : {}),
+			})
 		},
 		setLocale,
 		exportSync: async (options = {}) => {
@@ -278,19 +320,34 @@ export function createPracticeController(
 			const exportedAt = now.toISOString() as UtcDateTime
 			const [latestConfig, latestDevice] = await Promise.all([store.getConfig(), store.getDevice()])
 			const activeDevice = latestDevice ?? device
-			const useDelta = options.mode === 'delta' && activeDevice?.lastExportedAt !== null && activeDevice?.lastExportedAt !== undefined
-			const since = useDelta ? activeDevice.lastExportedAt! : undefined
-			const revisionsToExport = since
-				? store.revisionsSince
-					? await store.revisionsSince(since)
-					: (await store.allRevisions()).filter((r) => r.recordedAt > since)
-				: await store.allRevisions()
+			// Only use delta mode after a v2 Sync export has established `lastSyncAt` (never from legacy v1 CSV `lastExportedAt`).
+			const hasV2Cursor = Boolean(activeDevice?.lastSyncAt)
+			const useDelta = options.mode === 'delta' && hasV2Cursor
+			const sinceAt = useDelta ? activeDevice!.lastSyncAt! : undefined
+			const sinceCursor = useDelta ? activeDevice!.lastSyncCursor : undefined
+
+			let revisionsToExport: Revision[]
+			let exportedCursor: number
+			if (store.snapshotForSync) {
+				const snap = await store.snapshotForSync(useDelta ? sinceCursor : undefined)
+				revisionsToExport = snap.revisions
+				exportedCursor = snap.cursor
+			} else if (sinceAt) {
+				const all = await store.allRevisions()
+				revisionsToExport = all.filter((r) => r.recordedAt > sinceAt)
+				exportedCursor = all.length
+			} else {
+				revisionsToExport = await store.allRevisions()
+				exportedCursor = revisionsToExport.length
+			}
+
+			const mode: 'full' | 'delta' = useDelta ? 'delta' : 'full'
 			const content = encodeSyncJsonl(revisionsToExport, latestConfig, {
+				mode,
 				exportedAt,
 				...(activeDevice ? { device: activeDevice.deviceName, deviceId: activeDevice.deviceId } : {}),
-				...(since ? { since } : {}),
+				...(sinceAt ? { since: sinceAt } : {}),
 			})
-			const mode: 'full' | 'delta' = since ? 'delta' : 'full'
 			const payload: SyncExportResult = {
 				fileName: syncFileName(activeDevice?.deviceName ?? '', today(now), mode === 'delta'),
 				content,
@@ -300,21 +357,27 @@ export function createPracticeController(
 			}
 			await io.saveFile(payload)
 			if (activeDevice) {
-				const updated: DeviceSettings = { ...activeDevice, lastExportedAt: exportedAt }
+				const updated: DeviceSettings = {
+					...activeDevice,
+					lastExportedAt: exportedAt,
+					lastSyncAt: exportedAt,
+					lastSyncCursor: exportedCursor,
+				}
 				await store.setDevice(updated)
-				set({ device: updated })
+				set({ device: updated, syncCursor: Math.max(latestSnapshot().syncCursor, exportedCursor) })
 			}
 			return payload
 		},
 		exportLog: async (options = {}) => {
 			const now = new Date()
 			const [latestRevisions, latestConfig, latestDevice] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
-			if (latestRevisions.length !== index.revisionCount) {
-				index.applyRevisions(latestRevisions)
-				set({ revisionVersion: index.version })
+			const live = latestSnapshot()
+			if (latestRevisions.length !== live.index.revisionCount) {
+				live.index.applyRevisions(latestRevisions)
+				set({ revisionVersion: live.index.version })
 			}
 			const activeDevice = latestDevice ?? device
-			const entries = index.entriesInDateRange(options.from, options.to)
+			const entries = live.index.entriesInDateRange(options.from, options.to)
 			const csv = encodeLogCsv(entries, latestConfig.catalog, locale)
 			const payload: ExportFilePayload = {
 				fileName: logFileName(activeDevice?.deviceName ?? '', today(now)),
@@ -341,16 +404,23 @@ export function createPracticeController(
 				const latestConfig = await store.getConfig()
 				return { kind: 'config', preview: planConfigImportText(fileName, text, latestConfig) }
 			}
-			const [local, latestConfig, latestDevice] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
-			if (local.length !== index.revisionCount) {
-				index.applyRevisions(local)
-				set({ revisionVersion: index.version })
+			const [local, latestConfig, latestDevice, cursor] = await Promise.all([
+				store.allRevisions(),
+				store.getConfig(),
+				store.getDevice(),
+				store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(undefined),
+			])
+			const live = latestSnapshot()
+			if (local.length !== live.index.revisionCount) {
+				live.index.applyRevisions(local)
+				set({ revisionVersion: live.index.version, syncCursor: cursor ?? local.length })
 			}
 			const writeCtx = ctxFor(latestDevice ?? device)
 			if (format === 'sync-jsonl') {
 				const parsed = parseSyncJsonl(text, latestConfig, locale)
 				const effectiveCatalog = parsed.config?.catalog ?? latestConfig.catalog
 				const plan = planImport(local, parsed, effectiveCatalog, writeCtx, locale)
+				const hasConfigDiff = parsed.config !== null && !configsEqual(latestConfig, parsed.config)
 				const configLines = parsed.config ? diffConfig(latestConfig, parsed.config, locale) : []
 				return {
 					kind: 'sync',
@@ -360,6 +430,8 @@ export function createPracticeController(
 					plan,
 					config: parsed.config,
 					configLines,
+					hasConfigDiff,
+					configBasis: JSON.stringify(configToJsonObject(latestConfig)),
 					configErrors: parsed.configErrors,
 					errors: parsed.errors,
 					basis: local.length,
@@ -378,50 +450,94 @@ export function createPracticeController(
 		},
 		applyLogImport: async (preview, options = {}) => {
 			const toAdd = [...preview.plan.incoming, ...preview.plan.spreadsheetEdits]
-			let saved = 0
-			if (toAdd.length > 0) {
-				const res = await store.addRevisionsIfUnchanged(preview.basis, toAdd)
-				if (res === null) {
-					const [local, latestConfig, latestDevice] = await Promise.all([store.allRevisions(), store.getConfig(), store.getDevice()])
-					const freshIndex = buildLogIndex(local, latestConfig.catalog)
-					set({ index: freshIndex, revisionVersion: freshIndex.version, config: latestConfig, ...(latestDevice ? { device: latestDevice } : {}) })
-					const writeCtx = ctxFor(latestDevice ?? device)
-					if (preview.kind === 'sync') {
-						const effectiveCatalog = preview.config?.catalog ?? latestConfig.catalog
-						const configLines = preview.config ? diffConfig(latestConfig, preview.config, locale) : []
-						return {
-							replanned: {
-								...preview,
-								configLines,
-								plan: planImport(local, preview.parsed, effectiveCatalog, writeCtx, locale),
-								basis: local.length,
-							},
-						}
-					}
+			const wantsConfig = Boolean(preview.kind === 'sync' && options.applyConfig && preview.config && preview.hasConfigDiff)
+
+			const replan = async (): Promise<{ readonly replanned: LogImportPreview }> => {
+				const [local, latestConfig, latestDevice, cursor] = await Promise.all([
+					store.allRevisions(),
+					store.getConfig(),
+					store.getDevice(),
+					store.currentSyncCursor ? store.currentSyncCursor() : Promise.resolve(undefined),
+				])
+				const freshIndex = buildLogIndex(local, latestConfig.catalog)
+				set({
+					index: freshIndex,
+					revisionVersion: freshIndex.version,
+					syncCursor: cursor ?? local.length,
+					config: latestConfig,
+					...(latestDevice ? { device: latestDevice } : {}),
+				})
+				const writeCtx = ctxFor(latestDevice ?? device)
+				if (preview.kind === 'sync') {
+					const effectiveCatalog = preview.config?.catalog ?? latestConfig.catalog
+					const hasConfigDiff = preview.config !== null && !configsEqual(latestConfig, preview.config)
+					const configLines = preview.config ? diffConfig(latestConfig, preview.config, locale) : []
 					return {
 						replanned: {
 							...preview,
-							plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
+							configLines,
+							hasConfigDiff,
+							configBasis: JSON.stringify(configToJsonObject(latestConfig)),
+							plan: planImport(local, preview.parsed, effectiveCatalog, writeCtx, locale),
 							basis: local.length,
 						},
 					}
 				}
-				saved = res
-				index.applyRevisions(toAdd)
+				return {
+					replanned: {
+						...preview,
+						plan: planImport(local, preview.parsed, latestConfig.catalog, writeCtx, locale),
+						basis: local.length,
+					},
+				}
 			}
 
+			let saved = 0
 			let configUpdated = false
-			let nextConfig = config
-			if (preview.kind === 'sync' && options.applyConfig && preview.config && preview.configLines.length > 0) {
-				await store.setConfig(preview.config)
-				if (preview.config.catalog !== index.catalog) index.setCatalog(preview.config.catalog)
-				nextConfig = preview.config
-				configUpdated = true
+			let nextCursor: number | undefined
+
+			if (toAdd.length > 0 || wantsConfig) {
+				if (store.commitImport) {
+					const commitRes = await store.commitImport({
+						basis: preview.basis,
+						revisions: toAdd,
+						...(wantsConfig && preview.kind === 'sync' && preview.config
+							? { configUpdate: { expectedConfigJson: preview.configBasis, nextConfig: preview.config } }
+							: {}),
+					})
+					if (!commitRes.ok) return replan()
+					saved = commitRes.saved
+					configUpdated = commitRes.configUpdated
+					nextCursor = commitRes.cursor
+				} else {
+					// Fallback for mock Stores without commitImport.
+					if (wantsConfig && preview.kind === 'sync') {
+						const latestConfig = await store.getConfig()
+						if (JSON.stringify(configToJsonObject(latestConfig)) !== preview.configBasis) return replan()
+					}
+					if (toAdd.length > 0) {
+						const res = await store.addRevisionsIfUnchanged(preview.basis, toAdd)
+						if (res === null) return replan()
+						saved = res
+					}
+					if (wantsConfig && preview.kind === 'sync' && preview.config) {
+						await store.setConfig(preview.config)
+						configUpdated = true
+					}
+				}
+			}
+
+			const live = latestSnapshot()
+			if (toAdd.length > 0) live.index.applyRevisions(toAdd)
+			if (configUpdated && preview.kind === 'sync' && preview.config) {
+				if (preview.config.catalog !== live.index.catalog) live.index.setCatalog(preview.config.catalog)
 			}
 
 			set({
-				revisionVersion: index.version,
-				...(configUpdated ? { config: nextConfig } : {}),
+				index: live.index,
+				revisionVersion: live.index.version,
+				syncCursor: nextCursor ?? live.index.revisionCount,
+				...(configUpdated && preview.kind === 'sync' && preview.config ? { config: preview.config } : {}),
 			})
 			return { saved, configUpdated }
 		},

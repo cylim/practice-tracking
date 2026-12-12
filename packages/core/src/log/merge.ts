@@ -98,13 +98,6 @@ function* lineage(start: Revision, byId: ReadonlyMap<RevisionId, Revision>): Gen
 	}
 }
 
-/** True when following parentRevisionId from `r` leads back to `r`. */
-function ownAncestor(r: Revision, byId: ReadonlyMap<RevisionId, Revision>): boolean {
-	let last = r
-	for (const x of lineage(r, byId)) last = x
-	return last.parentRevisionId === r.revisionId
-}
-
 /** True when `after` is `before`'s UTF-8 bytes read as Windows-1252, such as "நல்லது" turned into "à®¨à®²à¯...". */
 function noteMisdecoded(before: string, after: string): boolean {
 	return /[\u0080-\u{10ffff}]/u.test(before) && decodeWindows1252(encodeUtf8(before)) === after
@@ -259,6 +252,37 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 	for (const { revision } of candidates) ancestry.set(revision.revisionId, revision)
 
 	const errors: RowError[] = []
+	// Memoized cycle detection across all candidates: O(N) even on a 100k-revision linear chain.
+	// 1 = on active path, 2 = not its own ancestor, 3 = on a cycle (its own ancestor).
+	const cycleState = new Map<RevisionId, 1 | 2 | 3>()
+	const isOwnAncestor = (start: Revision): boolean => {
+		const cached = cycleState.get(start.revisionId)
+		if (cached !== undefined) return cached === 3
+		const path: RevisionId[] = []
+		const pathIndex = new Map<RevisionId, number>()
+		let cur: Revision | undefined = start
+		while (cur) {
+			const st = cycleState.get(cur.revisionId)
+			if (st === 1) {
+				const cycleStart = pathIndex.get(cur.revisionId)!
+				for (let i = 0; i < path.length; i++) {
+					cycleState.set(path[i]!, i >= cycleStart ? 3 : 2)
+				}
+				return cycleState.get(start.revisionId) === 3
+			}
+			if (st !== undefined) break
+			pathIndex.set(cur.revisionId, path.length)
+			cycleState.set(cur.revisionId, 1)
+			path.push(cur.revisionId)
+			if (cur.parentRevisionId === null) break
+			const parent = ancestry.get(cur.parentRevisionId)
+			if (!parent || parent.entryId !== start.entryId) break
+			cur = parent
+		}
+		for (const id of path) cycleState.set(id, 2)
+		return false
+	}
+
 	const incomingRows = candidates.filter(({ line, revision }) => {
 		if (revision.parentRevisionId !== null) {
 			const parent = ancestry.get(revision.parentRevisionId)
@@ -267,7 +291,7 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 				return false
 			}
 		}
-		if (!ownAncestor(revision, ancestry)) return true
+		if (!isOwnAncestor(revision)) return true
 		errors.push({ line, message: msg.revisionOwnAncestor(revision.revisionId) })
 		return false
 	})
@@ -348,8 +372,8 @@ export function planImport(local: readonly Revision[], parsed: ParsedLog, catalo
 			deleted: false,
 			practiceId: row.draft.practiceId,
 			performedAt,
-			values: row.draft.values,
-			note: row.draft.note,
+			values: row.omittedFields?.values ? winner.values : row.draft.values,
+			note: row.omittedFields?.note ? winner.note : row.draft.note,
 		}
 		if (sameContent(winner, content)) {
 			unchangedEditedRows++

@@ -3,11 +3,14 @@
 // wx.env.USER_DATA_PATH (up to 200 MB), so every logged Entry appends ~180 bytes in O(1)
 // instead of rewriting the full history. Config, device settings, and locale live in wx storage.
 import {
+	configToJsonObject,
 	encodeRevisionLine,
 	getMessages,
 	isLocale,
 	parseRevisionObject,
 	SEED_CONFIG,
+	type CommitImportOptions,
+	type CommitImportResult,
 	type Config,
 	type DeviceSettings,
 	type EntryId,
@@ -15,6 +18,7 @@ import {
 	type Revision,
 	type RevisionId,
 	type Store,
+	type SyncSnapshot,
 	type UtcDateTime,
 } from '../core/index'
 
@@ -210,6 +214,59 @@ export function createWxStore(adapter: WxStorageAdapter = createDefaultWxAdapter
 		allRevisions: () => serialized(() => [...ensureLoaded()]),
 
 		revisionsSince: (since: UtcDateTime) => serialized(() => ensureLoaded().filter((r) => r.recordedAt > since)),
+
+		currentSyncCursor: () => serialized(() => ensureLoaded().length),
+
+		snapshotForSync: (sinceCursor?: number | null): Promise<SyncSnapshot> =>
+			serialized(() => {
+				const list = ensureLoaded()
+				const revisions = sinceCursor !== undefined && sinceCursor !== null ? list.slice(Math.max(0, sinceCursor)) : [...list]
+				return { revisions, cursor: list.length }
+			}),
+
+		revisionsSinceCursor: (cursor: number): Promise<SyncSnapshot> =>
+			serialized(() => {
+				const list = ensureLoaded()
+				return { revisions: list.slice(Math.max(0, cursor)), cursor: list.length }
+			}),
+
+		commitImport: (options: CommitImportOptions): Promise<CommitImportResult> =>
+			serialized(() => {
+				const current = ensureLoaded()
+				if (current.length !== options.basis) return { ok: false }
+				let prevConfig: Config | null = null
+				if (options.configUpdate) {
+					const stored = adapter.getStorageSync(KEY_CONFIG)
+					const existing = isConfig(stored) ? stored : SEED_CONFIG
+					if (JSON.stringify(configToJsonObject(existing)) !== options.configUpdate.expectedConfigJson) {
+						return { ok: false }
+					}
+					prevConfig = clone(existing)
+				}
+				const toAdd: Revision[] = []
+				const seenInBatch = new Set<RevisionId>()
+				for (const r of options.revisions) {
+					if (idSetCache!.has(r.revisionId) || seenInBatch.has(r.revisionId)) continue
+					seenInBatch.add(r.revisionId)
+					toAdd.push(r)
+				}
+				if (options.configUpdate) {
+					adapter.setStorageSync(KEY_CONFIG, clone(options.configUpdate.nextConfig))
+				}
+				try {
+					appendRevisions(toAdd)
+				} catch (err) {
+					if (prevConfig !== null) {
+						try {
+							adapter.setStorageSync(KEY_CONFIG, prevConfig)
+						} catch {
+							// Best-effort rollback of Config if revision append fails.
+						}
+					}
+					throw err
+				}
+				return { ok: true, saved: toAdd.length, configUpdated: Boolean(options.configUpdate), cursor: current.length }
+			}),
 
 		addRevisionsIfUnchanged: (basis, incoming) =>
 			serialized(() => {
